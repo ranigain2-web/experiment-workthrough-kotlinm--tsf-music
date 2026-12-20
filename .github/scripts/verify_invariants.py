@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""
+Deterministic Anti-Cheat & Invariant Telemetry Gate for TSF-MUSIC Native Kotlin Port.
+
+Runs after `./gradlew testDebugUnitTest assembleDebug` and BEFORE git push:
+  1. Scans native/**/src/main/**/*.kt for forbidden stubs (`TODO(`, `NotImplementedError`,
+     empty `catch (...) {}`) and forbidden `Random` usage in `:core:mindbeat` / `:core:audio`.
+  2. Parses real JUnit XML test results under `native/**/build/test-results/**/*.xml`
+     and matches passing test names against the exact 220 invariant IDs in
+     `docs/native-port/INVARIANTS.md`.
+  3. Writes `/tmp/invariant-report.json` and `/tmp/invariant-summary.md`, and optionally
+     updates the live telemetry block in `WHATS_NOT_BUILT.md`.
+
+Exit codes:
+  0 = clean (or `native/` not yet scaffolded)
+  1 = anti-cheat violation found (stubs, empty catch, or forbidden Random)
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+INVARIANTS_DOC = Path("docs/native-port/INVARIANTS.md")
+TRACKER_DOC = Path("WHATS_NOT_BUILT.md")
+NATIVE_DIR = Path("native")
+APK_RELEASE_URL = "https://github.com/mua47105-hue/TSF-MUSIC/releases/tag/nightly-kotlin-debug"
+
+START_MARKER = "<!-- TELEMETRY:START -->"
+END_MARKER = "<!-- TELEMETRY:END -->"
+
+# Audit-reverted IDs (AUDIT_LOG.md @ 2f31996). A passing display name alone is
+# NOT evidence: these IDs remain uncounted until the owning module ships real
+# Kotlin code AND a lock test exercising the full clause. Remove an ID from
+# this set only in the same commit that restores its [x] in WHATS_NOT_BUILT.md.
+# Restored 2026-12-19 with the Android-library migration (P0 #3): E1/E3/E4/
+# E5/E8/E9/E12 now have full Kotlin implementations + lock tests on the real
+# Android SQLite backend, and A47 has real boot wiring. A33 (WebView/minter),
+# C3 (blame splits) and G8 (defensive-parse clauses) remain genuinely absent.
+REVERTED_IDS = {"A33", "G8"}
+
+
+def load_canonical_invariants(doc_path: Path) -> set[str]:
+    if not doc_path.exists():
+        return set()
+    text = doc_path.read_text(encoding="utf-8", errors="ignore")
+    # Match `- A1 · ...` or `- G8 · ...`
+    ids = set(re.findall(r"^\s*-\s+([A-G]\d+)\s*[·\-:]", text, flags=re.M))
+    if not ids:
+        ids = set(re.findall(r"\b([A-G]\d+)\b", text))
+    return ids
+
+
+def strip_line_comment(line: str) -> str:
+    idx = line.find("//")
+    return line[:idx] if idx != -1 else line
+
+
+def scan_kotlin_anti_cheat(native_dir: Path) -> list[dict]:
+    violations: list[dict] = []
+    if not native_dir.exists():
+        return violations
+
+    kt_files = sorted(native_dir.glob("**/src/main/**/*.kt"))
+    for path in kt_files:
+        rel = path.as_posix()
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        lines = text.splitlines()
+
+        in_block_comment = False
+        for lineno, raw_line in enumerate(lines, start=1):
+            line = raw_line
+            if in_block_comment:
+                if "*/" in line:
+                    line = line.split("*/", 1)[1]
+                    in_block_comment = False
+                else:
+                    continue
+            while "/*" in line:
+                before, rest = line.split("/*", 1)
+                if "*/" in rest:
+                    line = before + rest.split("*/", 1)[1]
+                else:
+                    line = before
+                    in_block_comment = True
+                    break
+
+            code = strip_line_comment(line)
+
+            if re.search(r"\bTODO\s*\(", code):
+                violations.append({"file": rel, "line": lineno, "rule": "NO_TODO_STUB", "snippet": raw_line.strip()[:120]})
+            if re.search(r"\bTODO\s*:|\bFIXME\b", raw_line):
+                violations.append({"file": rel, "line": lineno, "rule": "NO_TODO_COMMENT", "snippet": raw_line.strip()[:120]})
+            if re.search(r"\bNotImplementedError\b", code):
+                violations.append({"file": rel, "line": lineno, "rule": "NO_NOT_IMPLEMENTED", "snippet": raw_line.strip()[:120]})
+            # A one-line expression-bodied Boolean function returning the
+            # literal `false` is a production no-op stub (e.g. nativePrefetch).
+            if re.search(r"\bfun\s+\w+\s*\([^)]*\)\s*:\s*Boolean\s*=\s*false\b", code):
+                violations.append({"file": rel, "line": lineno, "rule": "NO_FALSE_STUB", "snippet": raw_line.strip()[:120]})
+
+            # Determinism law: no kotlin.random.Random or java.util.Random in mindbeat/audio main sources
+            if ("/core/mindbeat/src/main/" in rel or "/core/audio/src/main/" in rel):
+                if re.search(r"\b(kotlin\.random\.Random|java\.util\.Random|ThreadLocalRandom)\b", code):
+                    violations.append({"file": rel, "line": lineno, "rule": "DETERMINISM_NO_RANDOM", "snippet": raw_line.strip()[:120]})
+
+        # Catch bodies containing only whitespace and/or comments are silent
+        # failures, even though a regex for literally `{}` would pass them.
+        for m in re.finditer(r"catch\s*\([^)]*\)\s*\{([^}]*)\}", text, re.S):
+            body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+            body = re.sub(r"//[^\n]*", "", body)
+            if body.strip() == "":
+                lineno = text[: m.start()].count("\n") + 1
+                violations.append({
+                    "file": rel,
+                    "line": lineno,
+                    "rule": "NO_SILENT_CATCH",
+                    "snippet": " ".join(m.group(0).split())[:120],
+                })
+
+    return violations
+
+
+def parse_junit_results(native_dir: Path, canonical_ids: set[str]) -> dict:
+    total = 0
+    failed = 0
+    skipped = 0
+    verified_ids: set[str] = set()
+    xml_files = sorted(glob.glob(str(native_dir / "**" / "build" / "test-results" / "**" / "*.xml"), recursive=True))
+    # Android library modules emit the SAME tests under both `test` and
+    # `testDebugUnitTest`; count each (class, method) once (issue #11).
+    seen_cases: set[tuple[str, str]] = set()
+
+    for xml_file in xml_files:
+        try:
+            tree = ET.parse(xml_file)
+            root = tree.getroot()
+        except Exception:
+            continue
+
+        for tc in root.iter("testcase"):
+            key = (tc.attrib.get("classname", ""), tc.attrib.get("name", ""))
+            if key in seen_cases:
+                continue
+            seen_cases.add(key)
+            total += 1
+            has_failure = tc.find("failure") is not None or tc.find("error") is not None
+            has_skip = tc.find("skipped") is not None
+            if has_failure:
+                failed += 1
+                continue
+            if has_skip:
+                skipped += 1
+                continue
+            # Passing test: extract any canonical invariant IDs from name or classname
+            combined = f"{tc.attrib.get('classname', '')} {tc.attrib.get('name', '')}"
+            # Trailing '/' is excluded so "C3/C1 support" no longer credits C3.
+            for match in re.findall(r"(?<![A-Za-z0-9])([A-G]\d+)(?![A-Za-z0-9/])", combined):
+                if match in REVERTED_IDS:
+                    continue
+                if not canonical_ids or match in canonical_ids:
+                    verified_ids.add(match)
+
+    passed = max(0, total - failed - skipped)
+    return {
+        "xml_files": len(xml_files),
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "verified_ids": sorted(verified_ids),
+    }
+
+
+def make_bar(done: int, total: int, width: int = 12) -> str:
+    if total <= 0:
+        return "[" + "░" * width + "] 0%"
+    ratio = min(1.0, max(0.0, done / total))
+    filled = round(ratio * width)
+    pct = round(ratio * 100)
+    return f"[{'█' * filled}{'░' * (width - filled)}] {pct}%"
+
+
+def build_summary_md(canonical_ids: set[str], junit: dict, violations: list[dict]) -> str:
+    total_inv = len(canonical_ids) or 220
+    verified_set = set(junit["verified_ids"])
+    done_inv = len(verified_set)
+    bar = make_bar(done_inv, total_inv)
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    prefixes = ["A", "B", "C", "D", "E", "F", "G"]
+    slice_parts = []
+    for p in prefixes:
+        p_total = sum(1 for x in canonical_ids if x.startswith(p))
+        p_done = sum(1 for x in verified_set if x.startswith(p))
+        slice_parts.append(f"`{p}:{p_done}/{p_total}`")
+
+    cheat_status = "PASS (0 stubs, 0 forbidden RNG)" if not violations else f"FAIL ({len(violations)} violation(s))"
+    lines = [
+        f"### Live CI Telemetry (`{ts}`)",
+        f"- **Verified Invariants (from real JUnit XML):** `{done_inv} / {total_inv}` {bar}",
+        f"- **Slice Coverage:** {' · '.join(slice_parts)}",
+        f"- **JUnit Suite:** `{junit['passed']} passed` / `{junit['total']} total` (`{junit['failed']} failed`, `{junit['skipped']} skipped` across {junit['xml_files']} XML reports)",
+        f"- **Anti-Cheat Gate:** `{cheat_status}`",
+        f"- **Latest Debug APK:** [nightly-kotlin-debug Release]({APK_RELEASE_URL})",
+    ]
+    if violations:
+        lines.append("")
+        lines.append("#### Anti-Cheat Violations (Blocking Push)")
+        for v in violations[:20]:
+            lines.append(f"- `{v['file']}:{v['line']}` **[{v['rule']}]** `{v['snippet']}`")
+    return "\n".join(lines)
+
+
+def update_dashboard(tracker_path: Path, summary_md: str) -> None:
+    if not tracker_path.exists():
+        return
+    content = tracker_path.read_text(encoding="utf-8")
+    block = f"{START_MARKER}\n{summary_md}\n{END_MARKER}"
+    if START_MARKER in content and END_MARKER in content:
+        new_content = re.sub(
+            re.escape(START_MARKER) + r"[\s\S]*?" + re.escape(END_MARKER),
+            lambda _: block,
+            content,
+            count=1,
+        )
+    else:
+        # Insert right after the first H1 heading line
+        parts = content.split("\n", 1)
+        new_content = f"{parts[0]}\n\n{block}\n\n{parts[1]}" if len(parts) == 2 else f"{content}\n\n{block}\n"
+    tracker_path.write_text(new_content, encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--native-dir", default=str(NATIVE_DIR))
+    parser.add_argument("--invariants-doc", default=str(INVARIANTS_DOC))
+    parser.add_argument("--tracker-doc", default=str(TRACKER_DOC))
+    parser.add_argument("--update-dashboard", action="store_true")
+    parser.add_argument("--report-json", default="/tmp/invariant-report.json")
+    parser.add_argument("--summary-md", default="/tmp/invariant-summary.md")
+    args = parser.parse_args()
+
+    native_dir = Path(args.native_dir)
+    canonical_ids = load_canonical_invariants(Path(args.invariants_doc))
+    violations = scan_kotlin_anti_cheat(native_dir)
+    junit = parse_junit_results(native_dir, canonical_ids)
+    summary_md = build_summary_md(canonical_ids, junit, violations)
+
+    report = {
+        "canonical_count": len(canonical_ids),
+        "verified_count": len(junit["verified_ids"]),
+        "junit": junit,
+        "violations": violations,
+    }
+    Path(args.report_json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    Path(args.summary_md).write_text(summary_md + "\n", encoding="utf-8")
+
+    print(summary_md)
+
+    if args.update_dashboard:
+        update_dashboard(Path(args.tracker_doc), summary_md)
+
+    if native_dir.exists() and junit["total"] == 0:
+        print("ANTI-CHEAT GATE FAILED: no JUnit test cases were found.", file=sys.stderr)
+        return 1
+    if violations:
+        print(f"\nANTI-CHEAT GATE FAILED: {len(violations)} violation(s) detected.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,32 @@
+# 05 — artist regression: the v4.0.1 fix (artist pages resolve the real
+# photo, or fall back to honest initials — never a stranger's album cover).
+# Scrolls the Front Page until an artist tile is on screen, opens it,
+# requires the Collection screen to render, screenshots the header.
+appId: com.tsf.music
+name: "05 - artist page from front page shelf"
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "home-avatar"
+    timeout: 30000
+- scrollUntilVisible:
+    element:
+      id: "home-artist"
+    timeout: 60000
+    visibilityPercentage: 30
+- tapOn:
+    id: "home-artist"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: "collection-back"
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: 05-artist-page
+- tapOn:
+    id: "collection-back"
+- extendedWaitUntil:
+    visible:
+      text: "Front"
+    timeout: 15000

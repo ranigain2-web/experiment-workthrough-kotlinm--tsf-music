@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "TSF Music",
+    "slug": "tsf-music",
+    "version": "5.3.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "experiments": {
+      "asyncRoutes": true
+    },
+    "backgroundColor": "#F4F1EA",
+    "newArchEnabled": false,
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F4F1EA"
+    },
+    "android": {
+      "package": "com.tsf.music",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F4F1EA"
+      },
+      "permissions": [
+        "INTERNET",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "POST_NOTIFICATIONS"
+      ],
+      "versionCode": 1
+    },
+    "ios": {
+      "bundleIdentifier": "com.tsf.music",
+      "supportsTablet": false,
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ],
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait"
+        ]
+      }
+    },
+    "plugins": [
+      "expo-sqlite",
+      "./plugins/withWindowPolicy",
+      "./plugins/withHermesFlags"
+    ],
+    "extra": {
+      "router": {
+        "ln": true
+      }
+    }
+  }
+}
