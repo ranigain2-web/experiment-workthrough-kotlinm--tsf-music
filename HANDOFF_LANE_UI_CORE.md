@@ -958,3 +958,48 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     the icon controls the TS hit-slop equivalent (or next in-lane queue-sheet
     SMART VOL/HAPTICS/GENRE persistence seam) with focused Compose tests. No
     push performed (runner owns publication).
+
+- 2026-12-20T15:47Z — **Sixteenth slice — MiniPlayer progress track in flow
+  (Red→Green proven; local checkpoint).**
+  - **Behavior (`components/MiniPlayer.kt`):** changed the MiniPlayer card
+    root from overlay `Box` to `Column` and removed the progress track's
+    `Alignment.BottomStart` overlay. The 4dp acid track (`PROGRESS_TRACK`
+    `rgba(244,241,234,0.18)` + acid fill) now sits as a sibling below the
+    pressable row in normal flow, matching TS `MiniPlayer.tsx` (`progressTrack`
+    after the row, adding 4dp card height, `overflow: hidden`) instead of
+    painting over the row's bottom padding.
+  - **Tests:** added `ComponentComposeTest`
+    `F25_miniPlayer_progressTrackSitsInFlowBelowRow`: asserts row bottom ==
+    progress fill top (no overlay), 4dp fill height, and 25% fill width at
+    position 250 / duration 1000. Red proof before the layout fix: same test
+    failed at row-bottom vs fill-top with the old overlay; green targeted run
+    BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **155 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**765 passed / 765 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:47 UTC`).
+  - **Residual / out-of-lane blockers:** MiniPlayer icon `hitSlop={10}` is
+    still approximate: Compose's clickable 48dp minimum touch-target slack
+    already covers horizontal 10dp beyond the 7dp visual padding on the test
+    geometry, but vertical hitSlop outside the visual button is not added
+    (`expandedHitSlop` layout-wrapper attempt was clipped by outer coordinator
+    hit testing and was removed rather than shipping dead code). All earlier
+    residuals unchanged: Collection/Home/Search/Playlist row active/favorite
+    wiring + TrackMenu long-press; provider wiring for `lookupArtistPhoto` and
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()`; Player
+    SAVE→TrackMenu / SHARE capture-after-2s; queue-sheet SMART VOL/HAPTICS/
+    GENRE + smartShuffle/autoplay persistence; VIBE `sessionReadout`/
+    `vibeShift`; `PseudoVisualizer` D28 real-FFT wave; TS
+    `applyMetaOverride`/`armFlight` seams; F7/F10/F29/F30/F32 are
+    `:app`/integration-level.
+  - **Next bounded task:** extend the in-lane `PulsePlaybackEnv` seam
+    (defaulted members, no `:core:model` change) and wire queue-sheet SMART
+    SHUFFLE / AUTOPLAY / SMART VOL / HAPTICS / GENRE pills to provider state +
+    persistence hooks, with Red→Green PlayerScreen tests and hook fakes. No
+    push performed (runner owns publication).
