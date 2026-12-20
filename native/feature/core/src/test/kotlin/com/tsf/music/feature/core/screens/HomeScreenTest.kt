@@ -98,9 +98,8 @@ class HomeScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("home-ticker").assertExists()
         scrollHomeTo("quick-tile")
         compose.onAllNodesWithTag("quick-tile").assertCountEquals(3)
-        compose.onAllNodesWithTag("shelf-card").fetchSemanticsNodes().let {
-            assert(it.isNotEmpty()) { "expected mix shelf card to render" }
-        }
+        // fixture has exactly one mix and zero collections
+        compose.onAllNodesWithTag("shelf-card").assertCountEquals(1)
         scrollHomeTo("home-artist")
         compose.onNodeWithTag("home-artist").performClick()
         settle()

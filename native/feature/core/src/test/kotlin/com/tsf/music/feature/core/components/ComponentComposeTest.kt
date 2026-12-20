@@ -37,6 +37,7 @@ import com.tsf.music.feature.core.ui.PulseScaffold
 import com.tsf.music.feature.core.ui.PulseTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -103,6 +104,15 @@ class ComponentComposeTest : PulseComposeBase() {
         assertEquals(PulseTab.SEARCH, selectedCall)
         assertEquals(PulseTab.SEARCH, active)
         compose.onAllNodesWithTag("tab-navdot", useUnmergedTree = true).assertCountEquals(1)
+        // the single orange navdot must sit under the SELECTED tab, not a fixed one
+        val tabBounds = compose.onNodeWithTag("tab-search", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val dotBounds = compose.onNodeWithTag("tab-navdot", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "the single navdot must sit under the selected tab",
+            dotBounds.left >= tabBounds.left && dotBounds.right <= tabBounds.right,
+        )
     }
 
     @Test

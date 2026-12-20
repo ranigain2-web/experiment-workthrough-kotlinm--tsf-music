@@ -260,6 +260,9 @@ class LibraryLogicTest {
         assertEquals(10, BookmarkSpec.MOVE_TOLERANCE_PX)
         assertEquals(1000, BookmarkSpec.SNAP_MS)
         assertEquals(14, BookmarkSpec.DOT_HIT_PX)
+        // TS BOOKMARKS.dotDeletePx = 4 (narrow hold-to-DELETE radius, deliberately
+        // distinct from the generous 14px tap-to-JUMP radius).
+        assertEquals(4, BookmarkSpec.DOT_HOLD_PX)
 
         assertEquals("tum hi ho::arijit singh:65", bookmarkIdOf("tum hi ho::arijit singh", 65432.0))
         assertEquals("tum hi ho::arijit singh:65", bookmarkIdOf("tum hi ho::arijit singh", 65100.0))

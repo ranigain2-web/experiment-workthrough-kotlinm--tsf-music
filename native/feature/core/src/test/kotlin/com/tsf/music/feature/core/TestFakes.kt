@@ -316,6 +316,7 @@ class FakeCrateSource : PulseCrateSource {
     var getPlaylistError: Exception? = null
     var getPlaylistCalls = 0
     var getPlaylistGate:kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var pinGate:kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     var artistTracksHook: (String) -> List<Track> = { emptyList() }
     var searchHook: (String, Int) -> List<Track> = { _, _ -> emptyList() }
@@ -338,6 +339,7 @@ class FakeCrateSource : PulseCrateSource {
 
     override suspend fun setPlaylistPinned(id: String, pinned: Boolean): Boolean {
         pinnedCalls += id to pinned
+        pinGate?.await()
         pinError?.let { throw it }
         if (!pinResult) return false
         val current = playlists[id] ?: return false

@@ -110,7 +110,9 @@ object BookmarkSpec {
     const val MOVE_TOLERANCE_PX = 10
     const val SNAP_MS = 1000
     const val DOT_HIT_PX = 14
-    const val DOT_HOLD_PX = 6
+    /** Hold-to-DELETE radius (TS `dotDeletePx`) — deliberately narrow vs the
+     *  14px tap-to-JUMP radius so holding near a dot never silently deletes it. */
+    const val DOT_HOLD_PX = 4
 }
 
 data class Bookmark(

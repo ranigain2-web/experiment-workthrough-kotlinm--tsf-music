@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -41,11 +42,26 @@ class ComposeRuntimeProbeTest {
     }
 
     @Test
-    fun toastAutoHideDefaultAutoClock() {
+    fun toastAutoHideAfterExplicitDuration() {
         val controller = ToastController()
+        compose.mainClock.autoAdvance = false
         compose.setContent { ToastHost(controller) }
-        compose.runOnIdle { controller.show("AUTO", null, 3000L) }
+        compose.waitForIdle()
+        controller.show("AUTO", null, 3000L)
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
-        println("auto current=${controller.current?.message} nodes=" + compose.onAllNodesWithText("AUTO", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(
+            1,
+            compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            1,
+            compose.onAllNodesWithText("AUTO", useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+        assertNotNull(controller.current)
+
+        compose.mainClock.advanceTimeBy(3000L)
+        compose.waitForIdle()
+        assertNull(controller.current)
     }
 }

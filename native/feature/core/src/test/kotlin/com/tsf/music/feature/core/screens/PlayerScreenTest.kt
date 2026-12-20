@@ -33,7 +33,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [33], qualifiers = "w411dp-h1400dp")
@@ -144,8 +143,8 @@ class PlayerScreenTest : PulseComposeBase() {
 
         compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput { click(center) }
         settle()
-        assertTrue(env.seeks.isNotEmpty())
-        assertTrue(abs(env.seeks.last() - 100_000L) <= 2_000L)
+        assertEquals(1, env.seeks.size)
+        assertEquals(100_000L, env.seeks.last())
 
         compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput { longClick() }
         settle()
@@ -272,7 +271,7 @@ class PlayerScreenTest : PulseComposeBase() {
             "NO LYRICS FILED \u00B7 INSTRUMENTAL OR OFF-DESK \u2014 TAP TO RETRY",
         ).assertExists()
         val before = env.lyricsFetches
-        assertTrue(before >= 1)
+        assertEquals(1, before) // one LaunchedEffect fetch on load
         compose.onNodeWithTag("lyrics-miss-retry").performScrollTo().performClick()
         settle()
         settle()

@@ -81,6 +81,9 @@ class FocusEngine(
     var state: FocusState = FocusState()
         private set
 
+    /** Single-owner guard: a tick racing skipPhase must not double-fire the phase end. */
+    private var finishing = false
+
     fun arm(minutes: Int) {
         onFadeCleared()
         state = FocusState(
@@ -116,18 +119,24 @@ class FocusEngine(
     }
 
     private suspend fun finishPhase() {
-        val s = state
-        onFadeCleared()
-        if (s.phase == FocusPhase.FOCUS) {
-            onPause()
-            state = FocusState(
-                endAt = focusEndAt(FocusModeSpec.BREAK_MINUTES, now()),
-                minutes = FocusModeSpec.BREAK_MINUTES,
-                phase = FocusPhase.BREAK,
-                fading = false,
-            )
-        } else {
-            state = FocusState()
+        if (finishing) return // a tick racing skipPhase must not double-fire
+        finishing = true
+        try {
+            val s = state
+            onFadeCleared()
+            if (s.phase == FocusPhase.FOCUS) {
+                onPause()
+                state = FocusState(
+                    endAt = focusEndAt(FocusModeSpec.BREAK_MINUTES, now()),
+                    minutes = FocusModeSpec.BREAK_MINUTES,
+                    phase = FocusPhase.BREAK,
+                    fading = false,
+                )
+            } else {
+                state = FocusState()
+            }
+        } finally {
+            finishing = false
         }
     }
 

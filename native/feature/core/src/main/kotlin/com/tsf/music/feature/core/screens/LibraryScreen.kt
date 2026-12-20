@@ -412,8 +412,11 @@ fun LibraryScreen(
                         label = c.label,
                         active = chip == c,
                         onClick = {
+                            val wasCrates = chip == LibraryChip.CRATES
                             chip = c
-                            if (c == LibraryChip.CRATES) reloadCrates()
+                            // LaunchedEffect(chip) resolves on first entry; an already-selected
+                            // CRATES tap has no key change, so re-resolve explicitly (once).
+                            if (c == LibraryChip.CRATES && wasCrates) reloadCrates()
                         },
                         testId = "library-chip-${c.wire}",
                     )

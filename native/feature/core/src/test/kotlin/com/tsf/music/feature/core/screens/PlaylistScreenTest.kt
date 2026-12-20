@@ -115,6 +115,34 @@ class PlaylistScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F20_playlist_persistsBeforePinToast() {
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeCrateSource().apply {
+            playlists["pin-order"] = fixturePlaylist("pin-order", name = "Order Crate")
+            pinGate = gate
+        }
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "pin-order",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+
+        compose.onNodeWithTag("crate-pin").performClick()
+        settle()
+        // persistence has been attempted but is still in flight — no success toast yet
+        assertEquals(listOf("pin-order" to true), source.pinnedCalls)
+        compose.onNodeWithText("PINNED TO YOUR CRATES").assertDoesNotExist()
+
+        gate.complete(Unit)
+        waitLoaded()
+        compose.onNodeWithText("PINNED TO YOUR CRATES").assertExists()
+    }
+
+    @Test
     fun F20_playlist_pinFailureDoesNotLieOrReload() {
         val source = FakeCrateSource().apply {
             playlists["pin-fail"] = fixturePlaylist("pin-fail", name = "Pin Fail")

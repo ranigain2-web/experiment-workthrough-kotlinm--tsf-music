@@ -25,7 +25,6 @@ import com.tsf.music.feature.core.contracts.SmartCrates
 import com.tsf.music.feature.core.fixturePlaylist
 import com.tsf.music.feature.core.fixtureTrack
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -319,7 +318,7 @@ class LibraryScreenTest : PulseComposeBase() {
 
         clickTag("library-chip-crates")
         waitLoaded()
-        assertTrue("expected smart crates fetch", source.smartCratesCalls >= 1)
+        assertEquals(1, source.smartCratesCalls) // one chip tap resolves exactly once
         compose.onNodeWithText("Heavy Rotation").assertExists()
         compose.onNodeWithText("Forgotten Gems").assertExists()
         compose.onNodeWithText("The Graveyard").assertExists()
@@ -404,6 +403,6 @@ class LibraryScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("create-crate-save").performClick()
         waitLoaded()
         assertEquals(listOf("First Crate"), source.created)
-        assertTrue(source.loadCalls >= 3)
+        assertEquals(3, source.loadCalls) // initial load + retry + reload after create
     }
 }

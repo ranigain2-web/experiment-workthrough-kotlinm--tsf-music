@@ -3,6 +3,8 @@ package com.tsf.music.feature.core.player
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
 import com.tsf.music.feature.core.screens.ConcertSpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -387,6 +389,35 @@ class PlayerCoreTest {
         engine.cancel()
         assertNull(engine.state.phase)
         assertEquals(5, clears)
+    }
+
+    @DisplayName("F24: a tick racing skipPhase must fire the focus phase end only once")
+    @Test
+    fun f24_focusFinishIsSingleFireUnderRace() = runBlocking {
+        var clock = 100_000L
+        val enteredPause = CompletableDeferred<Unit>()
+        val releasePause = CompletableDeferred<Unit>()
+        var pauses = 0
+        val engine = FocusEngine(
+            now = { clock },
+            onPause = {
+                pauses += 1
+                enteredPause.complete(Unit)
+                releasePause.await()
+            },
+        )
+        engine.arm(25)
+        clock = engine.state.endAt!! // expired: tick will enter finishPhase
+
+        val tickJob = async { engine.tick() }
+        enteredPause.await() // first finishPhase is suspended inside onPause
+        val skipJob = async { engine.skipPhase() } // must be rejected by the guard
+        releasePause.complete(Unit)
+        tickJob.await()
+        skipJob.await()
+
+        assertEquals(1, pauses)
+        assertEquals(FocusPhase.BREAK, engine.state.phase)
     }
 
     @DisplayName("F24: playback rate nearest allowed (ties earlier, invalid -> 1.0)")

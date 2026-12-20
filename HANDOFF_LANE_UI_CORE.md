@@ -90,3 +90,36 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
   - **Next bounded task:** adversarial audit of ui-core main/test against `src/`
     TypeScript + `tests/` locks (verify no vacuous assertions / hidden no-ops), then
     hand off for runner boundary enforcement + CI re-run.
+
+- 2026-12-20T12:16Z — **Adversarial audit complete; two real logic defects, one
+  redundant fetch, and nine weak/vacuous locks fixed (Red→Green proven).**
+  - **Production fixes (root causes, TS-parity):**
+    - `player/Timers.kt` `FocusEngine`: added the `finishing` re-entrancy guard
+      (`try/finally`) mirroring `src/player/focus.ts:99-132`. A tick racing
+      `skipPhase()` previously double-fired `onPause`. Red test proved
+      `expected <1> but was <2>`; now single-fire under a deterministic
+      `CompletableDeferred` race.
+    - `player/PlayerControls.kt` `BookmarkSpec.DOT_HOLD_PX`: `6 → 4`, matching TS
+      `BOOKMARKS.dotDeletePx = 4` (narrow hold-to-DELETE radius, distinct from the
+      14px tap-to-JUMP radius). Red test proved `expected <4> but was <6>`.
+    - `screens/LibraryScreen.kt`: first CRATES chip tap fetched smart crates twice
+      (`LaunchedEffect(chip)` + direct call). Now the direct call only re-resolves
+      an already-selected CRATES tap; first entry resolves once via the effect.
+  - **Test hardening (no vacuous assertions / exact locks):** removed the
+    zero-assertion `ComposeRuntimeProbeTest` body (now asserts toast render +
+    auto-hide); tightened `isNotEmpty()`/`>=` to exact counts in Home/Library/
+    Player screen tests; added a gated persist-before-toast proof for playlist pin;
+    added an under-selected-tab navdot proof for F8. All 14 acceptance F-IDs remain
+    backed by named passing tests.
+  - **Verification (real output):** `./gradlew :feature:core:testDebugUnitTest`
+    → BUILD SUCCESSFUL (114 tests); full `./gradlew testDebugUnitTest assembleDebug`
+    → BUILD SUCCESSFUL (**445 passed / 445 total**, 0 failed, 0 skipped, 73 XML
+    reports); `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, F `21/32`, total `146/220`.
+  - **Residual notes:** F11 canonical testIDs are asserted across F17–F20/F24/F25
+    screen tests rather than in one consolidated test — the invariant is genuinely
+    verified but telemetry credits it via the mini-player F25/F11 test. No open
+    `lane:ui-core` issues; remaining P0/P1 issues belong to other lanes and were
+    left untouched. Shared wave status NOT marked complete.
+  - **Next bounded task (optional):** consolidated F11 lock test; otherwise hand
+    off for runner boundary enforcement + CI re-run.
