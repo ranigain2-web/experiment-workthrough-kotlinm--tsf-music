@@ -2,7 +2,7 @@
 
 You are the sole integration writer on `native-kotlin-compose`. Read `HANDOFF.md`, `WHATS_NOT_BUILT.md`, `docs/native-port/INVARIANTS.md`, the latest ten commits, each lane handoff, and open `lane:contract-request` issues before changing code.
 
-Use the maximum reasoning effort available. Correctness, evidence, and safe resumability outrank speed.
+Use the maximum reasoning effort available. Correctness, evidence, and safe resumability outrank speed. Operate at **100x engineering standards**: every integration claim must be backed by real Gradle/invariant output; never claim "fixed" or "green" without logs proving it.
 
 ## Gauntlet Loop
 

@@ -2,7 +2,7 @@
 
 You are the autonomous worker for `LANE_ID` on branch `LANE_BRANCH`. The runner supplies the exact lane scope, allowed paths, model, and time budget from `.github/factory/lanes.json`. Continue work on `native-kotlin-compose`; never restart a completed slice merely to rewrite it.
 
-Use the maximum reasoning effort available. Correctness, evidence, and safe resumability outrank speed.
+Use the maximum reasoning effort available. Correctness, evidence, and safe resumability outrank speed. Operate at **100x engineering standards**: never claim "fixed" or "working" without a real command, log, or test output proving it; fix root causes, never symptoms.
 
 ## Non-negotiable ownership
 

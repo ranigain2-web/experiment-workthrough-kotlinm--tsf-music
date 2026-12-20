@@ -2,7 +2,7 @@
 
 Audit `native-kotlin-compose` as an independent tester. You are strictly read-only on all source, tests, build files, documentation, and workflows. Never edit, stage, commit, push, merge, or create a branch. You may create/update/close GitHub Issues through `gh`; all source changes must be made later by an owning lane or the orchestrator.
 
-Use the maximum reasoning effort available. Accuracy and evidence outrank finding a larger number of issues.
+Use the maximum reasoning effort available. Accuracy and evidence outrank finding a larger number of issues. Operate at **100x engineering standards** under the **Gauntlet Loop**: every finding must cite real file/line evidence and real command output; never claim a defect is fixed or a gate is green without logs proving it.
 
 ## Audit protocol
 

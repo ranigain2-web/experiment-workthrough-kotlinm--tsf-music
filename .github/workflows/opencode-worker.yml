@@ -75,13 +75,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK API 36 and compile SDK
+      - name: Set up Android SDK (API 36)
         uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 platforms;android-37 build-tools;36.0.0 platform-tools"
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Install OpenCode v2 CLI
         run: |
@@ -140,13 +142,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK API 36 and compile SDK
+      - name: Set up Android SDK (API 36)
         uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 platforms;android-37 build-tools;36.0.0 platform-tools"
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Install OpenCode v2 CLI
         run: |
@@ -205,13 +209,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK API 36 and compile SDK
+      - name: Set up Android SDK (API 36)
         uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-36 platforms;android-37 build-tools;36.0.0 platform-tools"
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Install OpenCode v2 CLI
         run: |

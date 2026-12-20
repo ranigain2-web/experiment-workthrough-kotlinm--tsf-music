@@ -1,6 +1,8 @@
 name: OpenCode Autonomous Kotlin Builder
 
-# Thin wrapper kept identical on `main` and `native-kotlin-compose`.
+# Thin wrapper kept on `native-kotlin-compose` (manual workflow_dispatch only —
+# the legacy 8x/day watchdog cron was retired in favor of the 5-runner
+# Orchestrator + Workers + Tester factory).
 # All runner logic lives in `.github/scripts/run_opencode_builder.sh` on
 # `native-kotlin-compose` so updates take effect without touching `main`.
 #
@@ -46,9 +48,8 @@ on:
         description: 'Bypass 2-strike breaker / pause flag if true'
         required: false
         default: 'false'
-  # 8x/day watchdog cron (every 3h): wakes the 24/7 chain if paused/throttled
-  schedule:
-    - cron: '30 */3 * * *'
+  # Legacy 8x/day watchdog cron retired: the 5-runner factory
+  # (orchestrator + workers + tester) now owns all scheduled cadences.
 
 concurrency:
   group: opencode-kotlin-builder
