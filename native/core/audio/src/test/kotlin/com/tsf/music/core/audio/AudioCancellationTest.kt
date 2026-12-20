@@ -42,6 +42,8 @@ class AudioCancellationTest {
         waitMs: suspend (Long) -> Unit = {},
         requestPermission: suspend () -> Unit = {},
         recommendations: suspend (List<Track>, Int) -> List<Track> = { _, _ -> emptyList() },
+        setTimer: (fn: () -> Unit, delayMs: Long) -> Any = { _, _ -> Any() },
+        clearTimer: (Any) -> Unit = {},
     ) = ControllerDeps(
         store = store,
         bridge = bridge,
@@ -57,6 +59,8 @@ class AudioCancellationTest {
         onQueueChanged = { _, _ -> },
         recommendations = recommendations,
         toast = { _, _ -> },
+        setTimer = setTimer,
+        clearTimer = clearTimer,
     )
 
     private fun serviceDeps(
@@ -97,6 +101,33 @@ class AudioCancellationTest {
         assertNull(c.ui.value.optimistic)
         assertFalse(engine.log.contains("play"))
         assertTrue(engine.q.isEmpty())
+    }
+
+    @Test
+    fun cancel_controller_playQueue_cancels_optimistic_ttl_timer() {
+        val scheduled = ArrayList<Pair<Long, () -> Unit>>()
+        val canceled = ArrayList<Any>()
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(
+            engine,
+            controllerDeps(
+                waitMs = { throw CancellationException("caller cancelled") },
+                setTimer = { fn, ms ->
+                    val handle = Any()
+                    scheduled.add(ms to fn)
+                    handle
+                },
+                clearTimer = { h -> canceled.add(h) },
+            ),
+        )
+        val yt = audioTrack("yt", source = TrackSource.YOUTUBE, streamUrl = null)
+        assertThrows(CancellationException::class.java) {
+            runBlocking { c.playQueue(listOf(yt), 0) }
+        }
+        assertEquals(1, scheduled.size)
+        assertEquals(AudioTuning.OPTIMISTIC_PLANT_TTL_MS, scheduled[0].first)
+        assertEquals(1, canceled.size)
+        assertNull(c.ui.value.optimistic)
     }
 
     @Test

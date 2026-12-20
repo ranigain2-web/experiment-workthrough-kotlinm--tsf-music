@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Immutable UI-facing player state (progress deliberately lives elsewhere). */
@@ -59,6 +60,10 @@ data class ControllerDeps(
     val onQueueChanged: (List<Track>, String?) -> Unit = { _, _ -> },
     val recommendations: suspend (List<Track>, Int) -> List<Track> = { _, _ -> emptyList() },
     val toast: (String, String) -> Unit = { _, _ -> },
+    val setTimer: (fn: () -> Unit, delayMs: Long) -> Any = { fn, ms ->
+        DefaultControllerTimer.setTimer(fn, ms)
+    },
+    val clearTimer: (handle: Any) -> Unit = { h -> DefaultControllerTimer.clearTimer(h) },
 )
 
 /**
@@ -101,6 +106,9 @@ class PlayerControllerCore(
     private var prevTrackId: String = ""
     private var pendingSkip: Boolean = false
     private var restoredActiveId: String? = null
+    private val optimisticLock = Any()
+    private var optimisticTimer: Any? = null
+    private var optimisticToken: Long = 0L
 
     val pinnedIdsSnapshot: Set<String> get() = pinnedIds.toSet()
     val originalQueueSnapshot: List<Track> get() = originalQueue.toList()
@@ -123,6 +131,81 @@ class PlayerControllerCore(
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.toast", t)
+        }
+    }
+
+    // ── Instant tap optimistic plant TTL (TS staleTimer 8000ms) ──────
+
+    private fun cancelTimerSafely(handle: Any) {
+        try {
+            deps.clearTimer(handle)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.optimistic.clearTimer", t)
+        }
+    }
+
+    private fun clearOptimisticTimer() {
+        val handle: Any?
+        synchronized(optimisticLock) {
+            optimisticToken += 1
+            handle = optimisticTimer
+            optimisticTimer = null
+        }
+        if (handle != null) cancelTimerSafely(handle)
+    }
+
+    private fun clearOptimistic() {
+        clearOptimisticTimer()
+        _ui.update { it.copy(optimistic = null) }
+    }
+
+    private fun plantOptimistic(planted: Track) {
+        // TS: `if (planted?.id)` — blank ids never plant or arm a timer.
+        if (planted.id.isEmpty()) return
+        clearOptimisticTimer()
+        _ui.update { it.copy(optimistic = planted) }
+        val token = synchronized(optimisticLock) {
+            optimisticToken += 1
+            optimisticToken
+        }
+        val fired = AtomicBoolean(false)
+        val handle = try {
+            deps.setTimer({
+                fired.set(true)
+                _ui.update { state ->
+                    val current = synchronized(optimisticLock) {
+                        if (optimisticToken == token) {
+                            optimisticTimer = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (current && state.optimistic?.id == planted.id) {
+                        state.copy(optimistic = null)
+                    } else {
+                        state
+                    }
+                }
+            }, AudioTuning.OPTIMISTIC_PLANT_TTL_MS)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.optimistic.setTimer", t)
+            null
+        }
+        if (handle != null) {
+            var cancelNow = false
+            synchronized(optimisticLock) {
+                if (!fired.get() && optimisticToken == token) {
+                    optimisticTimer = handle
+                } else {
+                    cancelNow = true
+                }
+            }
+            if (cancelNow) cancelTimerSafely(handle)
         }
     }
 
@@ -405,6 +488,7 @@ class PlayerControllerCore(
         originalQueue.addAll(original.filter { t -> playable.any { it.id == t.id } })
         restoredActiveId = null
         pinnedIds.clear()
+        clearOptimisticTimer()
         _ui.update {
             it.copy(
                 optimistic = null,
@@ -429,8 +513,8 @@ class PlayerControllerCore(
         this.surface = surface
         PrewarmCore.resetPrewarm()
         val planted = tracks[startIndex]
-        _ui.update { it.copy(optimistic = planted) }
         return try {
+            plantOptimistic(planted)
             ensureSetup()
             askNotificationPermission()
             val wantedId = planted.id
@@ -467,11 +551,11 @@ class PlayerControllerCore(
             startEngine(playable, wantedId, tracks)
             playable.size
         } catch (t: CancellationException) {
-            _ui.update { it.copy(optimistic = null) }
+            clearOptimistic()
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.playQueue", t)
-            _ui.update { it.copy(optimistic = null) }
+            clearOptimistic()
             0
         }
     }
