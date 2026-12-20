@@ -213,7 +213,7 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithText("SING ALONG").assertExists()
         compose.onNodeWithTag("singalong-scroll").assertExists()
         compose.onNodeWithTag("singalong-active").assertExists()
-        compose.onNodeWithTag("karaoke-active-line").assertExists()
+        compose.onNodeWithTag("karaoke-active-line", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("SYNCED \u00B7 TAP ANY LINE TO JUMP THERE").assertExists()
 
         compose.onNodeWithTag("singalong-active").performScrollTo().performClick()

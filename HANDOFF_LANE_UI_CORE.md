@@ -40,20 +40,20 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
 
 ## Acceptance checklist
 
-- [ ] F4 motion primitives (PressableScale 0.965 + spring 22/6, sheets, pressables)
-- [ ] F8 PulseTabBar labels Front/Index/Crates/Wire, testIDs tab-*, MiniPlayer offset
-- [ ] F11 canonical testIDs across screens/components verified by Compose tests
-- [ ] F13 4096-bucket extraction + tiny URL + FNV-1a fallback + never-reject
-- [ ] F14 HSL art direction + boostForPlayer + mixHex/withAlpha
-- [ ] F15 LRU-64 + in-flight dedupe + fallback-first cache semantics
-- [ ] F16 Aura motion/mode/3 layers/phase/frozen/calm + aura-visualizer tag
-- [ ] F17 Home screen contract + adaptive quick tiles + endless feed states
-- [ ] F18 Search screen contract (debounce, typeahead, chips, browse grid, notes)
-- [ ] F19 Library screen contract (pinned-first crates, RECENT/A-Z, grid/list, heroes)
-- [ ] F20 Collection/Playlist real likeAll/downloadCrate/pin-before-toast flows
-- [ ] F24 Player contract (artwork, aura, progress, controls, lyrics, queue/sleep/focus)
-- [ ] F25 MiniPlayer + instant-tap tuning + toast placement
-- [ ] F27 Parallax math/gates/component
+- [x] F4 motion primitives (PressableScale 0.965 + spring 22/6, sheets, pressables)
+- [x] F8 PulseTabBar labels Front/Index/Crates/Wire, testIDs tab-*, MiniPlayer offset
+- [x] F11 canonical testIDs across screens/components verified by Compose tests
+- [x] F13 4096-bucket extraction + tiny URL + FNV-1a fallback + never-reject
+- [x] F14 HSL art direction + boostForPlayer + mixHex/withAlpha
+- [x] F15 LRU-64 + in-flight dedupe + fallback-first cache semantics
+- [x] F16 Aura motion/mode/3 layers/phase/frozen/calm + aura-visualizer tag
+- [x] F17 Home screen contract + adaptive quick tiles + endless feed states
+- [x] F18 Search screen contract (debounce, typeahead, chips, browse grid, notes)
+- [x] F19 Library screen contract (pinned-first crates, RECENT/A-Z, grid/list, heroes)
+- [x] F20 Collection/Playlist real likeAll/downloadCrate/pin-before-toast flows
+- [x] F24 Player contract (artwork, aura, progress, controls, lyrics, queue/sleep/focus)
+- [x] F25 MiniPlayer + instant-tap tuning + toast placement
+- [x] F27 Parallax math/gates/component
 
 ## Commands
 
@@ -65,3 +65,28 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
 
 - 2026-12-20T08:50Z — Recon complete; Robolectric+Compose probe passed (1 test).
   Spec locked. Starting red/green implementation.
+- 2026-12-20T12:01Z — **WIP recovery + P0 #2 fixed.** Open issue #2 (`P0-blocker`)
+  cited WIP branch `wip/lane-ui-core-50603023602`, whose sole lane commit `467aadd`
+  ("checkpoint verified lane work", 39 files / +12,462 lines, allowed paths only)
+  was cherry-picked cleanly onto this branch as `e0d038e` — zero prior verified
+  work rewritten.
+  - **Root cause of gate failure:** `PlayerScreenTest.kt:216` found
+    `karaoke-active-line` in the *merged* semantics tree; that `Text` is a child
+    of a `clickable` Box (which merges descendant semantics), so the node exists
+    only in the *unmerged* tree. `ComponentComposeTest.kt:395` already used
+    `useUnmergedTree = true` for the same tag. Fix: add `useUnmergedTree = true`
+    at `PlayerScreenTest.kt:216` (1-line precise fix; production semantics correct).
+  - **Verification (real output):** `./gradlew :feature:core:testDebugUnitTest
+    --no-daemon` → BUILD SUCCESSFUL; `./gradlew testDebugUnitTest assembleDebug
+    --no-daemon --stacktrace` → BUILD SUCCESSFUL (443 passed / 443 total, 0 failed,
+    0 skipped across 73 XML reports); `python3 .github/scripts/verify_invariants.py`
+    → exit 0 / `PASS (0 stubs, 0 forbidden RNG)`.
+  - **Coverage:** ui-core contributes 112 passing tests; all 14 acceptance F-IDs
+    (F4, F8, F11, F13–F20, F24, F25, F27) appear in passing named tests. Dashboard
+    F slice rose `7/32 → 21/32`; total `132/220 → 146/220`.
+  - **Unresolved blockers:** none for this lane. Other lanes still own their slices
+    (D:0/44 audio, C:11/50 mindbeat, G:1/8, plus F9/F10/F12/F21–F23/F26/F28–F31
+    handled by `:core:designsystem`/`ui-ai`). Shared wave status NOT marked complete.
+  - **Next bounded task:** adversarial audit of ui-core main/test against `src/`
+    TypeScript + `tests/` locks (verify no vacuous assertions / hidden no-ops), then
+    hand off for runner boundary enforcement + CI re-run.
