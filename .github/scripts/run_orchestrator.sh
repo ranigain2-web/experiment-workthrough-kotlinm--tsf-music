@@ -257,7 +257,20 @@ if [ "$FINAL_RESULT" = "green" ] && [ "$NEW_HEAD" != "$INITIAL_HEAD" ]; then
   fi
 fi
 if [ "$GRC" -ne 0 ] || [ "$VRC" -ne 0 ]; then
-  ERROR_TAIL="$(tail -n 100 "/tmp/opencode-orchestrator-${RUN_ID}.gradle.log" 2>/dev/null)"
+  # Surface the log that actually failed (same rule as the worker): when
+  # Gradle passed but the Anti-Cheat gate failed, the Gradle tail is green
+  # noise — live failure 50621844145 filed issue #13 with a BUILD SUCCESSFUL
+  # tail while the real violations were Radio.kt:178/191 [NO_SILENT_CATCH].
+  if [ "$VRC" -ne 0 ]; then
+    ERROR_TAIL="$(tail -n 100 "/tmp/opencode-orchestrator-${RUN_ID}.invariants.log" 2>/dev/null)"
+    if [ "$GRC" -ne 0 ]; then
+      ERROR_TAIL="${ERROR_TAIL}"$'\n'"$(tail -n 100 "/tmp/opencode-orchestrator-${RUN_ID}.gradle.log" 2>/dev/null)"
+    fi
+    [ -n "$ERROR_TAIL" ] || ERROR_TAIL="$(tail -n 100 "$ERROR_LOG" 2>/dev/null)"
+  else
+    ERROR_TAIL="$(tail -n 100 "/tmp/opencode-orchestrator-${RUN_ID}.gradle.log" 2>/dev/null)"
+    [ -n "$ERROR_TAIL" ] || ERROR_TAIL="$(tail -n 100 "$ERROR_LOG" 2>/dev/null)"
+  fi
   printf -v ISSUE_BODY 'Integration verification failed (Gradle=%s, invariants=%s). OpenCode exit=%s.\n\n```text\n%s\n```' "$GRC" "$VRC" "$OC_RC" "$ERROR_TAIL"
   if ! gh issue create \
     --title "P0: native integration gate failed (${RUN_ID})" \
