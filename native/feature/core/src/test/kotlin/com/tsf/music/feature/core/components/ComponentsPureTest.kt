@@ -8,6 +8,8 @@ import com.tsf.music.feature.core.player.isDoubleTap
 import com.tsf.music.feature.core.player.miniDisplay
 import com.tsf.music.feature.core.player.pickUnfavorited
 import com.tsf.music.feature.core.screens.SearchSpec
+import com.tsf.music.feature.core.contracts.PulseHapticGenre
+import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.SearchSourceFilter
 import com.tsf.music.feature.core.contracts.SEARCH_GENRES
 import com.tsf.music.feature.core.screens.dayPartForHour
@@ -117,6 +119,23 @@ class ComponentsPureTest {
         assertEquals(6, PulseTabSpec.MINI_GAP_DP)
         assertEquals(72, PulseTabSpec.miniPlayerBottomOffsetDp(0))
         assertEquals(96, PulseTabSpec.miniPlayerBottomOffsetDp(24))
+    }
+
+    @DisplayName("F24: queue-sheet settings defaults mirror TS store; haptic genre cycles auto→uniform→off")
+    @Test
+    fun f24_playerSettingsDefaultsAndHapticGenreCycle() {
+        val defaults = PulsePlayerSettings()
+        assertFalse(defaults.smartShuffle)
+        assertTrue(defaults.autoplay)
+        assertTrue(defaults.smartVolume)
+        assertFalse(defaults.reducedHaptics)
+        assertEquals(PulseHapticGenre.AUTO, defaults.hapticGenre)
+        assertEquals("auto", PulseHapticGenre.AUTO.wire)
+        assertEquals("uniform", PulseHapticGenre.UNIFORM.wire)
+        assertEquals("off", PulseHapticGenre.OFF.wire)
+        assertEquals(PulseHapticGenre.UNIFORM, PulseHapticGenre.AUTO.cycled())
+        assertEquals(PulseHapticGenre.OFF, PulseHapticGenre.UNIFORM.cycled())
+        assertEquals(PulseHapticGenre.AUTO, PulseHapticGenre.OFF.cycled())
     }
 
     @DisplayName("F20: artworkInitials strips punctuation and takes first two ASCII words")

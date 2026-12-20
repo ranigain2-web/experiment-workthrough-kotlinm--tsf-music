@@ -24,6 +24,35 @@ fun interface PulsePaletteSource {
  */
 enum class PulseRepeatMode { OFF, QUEUE, TRACK }
 
+/**
+ * Queue-sheet haptic genre mode, mirroring TS `HapticGenreMode`.
+ * Cycle: AUTO → UNIFORM → OFF → AUTO.
+ */
+enum class PulseHapticGenre(val wire: String) {
+    AUTO("auto"),
+    UNIFORM("uniform"),
+    OFF("off");
+
+    fun cycled(): PulseHapticGenre = when (this) {
+        AUTO -> UNIFORM
+        UNIFORM -> OFF
+        OFF -> AUTO
+    }
+}
+
+/**
+ * Persisted queue-sheet preferences hydrated when the player attaches.
+ * Defaults mirror the TS store: smart shuffle OFF, autoplay ON, smart
+ * volume ON (`SMART_VOLUME.defaultOn`), full haptics, genre AUTO.
+ */
+data class PulsePlayerSettings(
+    val smartShuffle: Boolean = false,
+    val autoplay: Boolean = true,
+    val smartVolume: Boolean = true,
+    val reducedHaptics: Boolean = false,
+    val hapticGenre: PulseHapticGenre = PulseHapticGenre.AUTO,
+)
+
 /* ── Playback environment (wraps :core:model PlayerController) ──────── */
 
 data class LyricsPayload(
@@ -73,6 +102,17 @@ interface PulsePlaybackEnv {
      * offered; enabled is the default so existing providers keep parity.
      */
     suspend fun intelligenceEnabled(): Boolean = true
+    /**
+     * Read persisted queue-sheet settings once when the player attaches
+     * (TS PlayerProvider + storage reads). Defaults mirror the TS store so
+     * an unconfigured provider starts in the documented state.
+     */
+    suspend fun loadPlayerSettings(): PulsePlayerSettings = PulsePlayerSettings()
+    suspend fun setSmartShuffle(on: Boolean) {}
+    suspend fun setAutoplay(on: Boolean) {}
+    suspend fun setSmartVolume(on: Boolean) {}
+    suspend fun setReducedHaptics(on: Boolean) {}
+    suspend fun setHapticGenreMode(mode: PulseHapticGenre) {}
     suspend fun removeFromQueue(trackId: String) {
         replaceQueue(queue.value.filter { it.id != trackId })
     }

@@ -92,8 +92,10 @@ import com.tsf.music.feature.core.components.EqualizerBars
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.contracts.PulseHapticGenre
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.skipPrevious
@@ -297,7 +299,10 @@ fun PlayerScreen(
     var showSleep by remember { mutableStateOf(false) }
     var showFocus by remember { mutableStateOf(false) }
     var smartShuffle by remember { mutableStateOf(false) }
-    var playwrightAutoplay by remember { mutableStateOf(true) }
+    var autoplay by remember { mutableStateOf(true) }
+    var smartVolume by remember { mutableStateOf(true) }
+    var reducedHaptics by remember { mutableStateOf(false) }
+    var hapticGenre by remember { mutableStateOf(PulseHapticGenre.AUTO) }
     var rate by remember { mutableStateOf(PlaybackRateSpec.DEFAULT_RATE) }
     var xfade by remember { mutableStateOf(CrossfadeSpec.DEFAULT_SECONDS) }
     var lyricPayload by remember { mutableStateOf<LyricsPayload?>(null) }
@@ -373,6 +378,23 @@ fun PlayerScreen(
         } else {
             songBookmarks = emptyList()
         }
+    }
+
+    // Persisted queue-sheet settings hydrate once per player attachment.
+    // A failed read falls back to the TS store defaults; cancellation wins.
+    LaunchedEffect(env) {
+        val loaded = try {
+            env.loadPlayerSettings()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            PulsePlayerSettings()
+        }
+        smartShuffle = loaded.smartShuffle
+        autoplay = loaded.autoplay
+        smartVolume = loaded.smartVolume
+        reducedHaptics = loaded.reducedHaptics
+        hapticGenre = loaded.hapticGenre
     }
 
     // Wave C · C3 — the kill switch is read whenever the queue sheet opens;
@@ -554,6 +576,18 @@ fun PlayerScreen(
             focusState = focusEngine.state
             showFocus = false
             toastController.show("FOCUS \u00B7 $mins MIN \u2014 FIND YOUR RHYTHM", "timer-outline")
+        }
+    }
+
+    fun persistSetting(failureMessage: String, save: suspend () -> Unit) {
+        scope.launch {
+            try {
+                save()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                toastController.show(failureMessage, "alert-outline")
+            }
         }
     }
 
@@ -1531,9 +1565,45 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        QueuePill("SMART SHUFFLE", smartShuffle, "queue-pill-smart-shuffle") { smartShuffle = !smartShuffle }
-                        QueuePill("AUTOPLAY", playwrightAutoplay, "queue-pill-autoplay") { playwrightAutoplay = !playwrightAutoplay }
+                        QueuePill("SMART SHUFFLE", smartShuffle, "queue-pill-smart-shuffle") {
+                            val next = !smartShuffle
+                            smartShuffle = next
+                            toastController.show(
+                                if (next) "SMART SHUFFLE ON \u2014 TSF AI IS MIXING IN PICKS" else "SMART SHUFFLE OFF",
+                                "sparkles-outline",
+                            )
+                            persistSetting("COULD NOT SAVE SMART SHUFFLE") { env.setSmartShuffle(next) }
+                        }
+                        QueuePill("AUTOPLAY", autoplay, "queue-pill-autoplay") {
+                            val next = !autoplay
+                            autoplay = next
+                            toastController.show(
+                                if (next) "AUTOPLAY ON \u2014 RADIO KEEPS THE MUSIC GOING" else "AUTOPLAY OFF",
+                                if (next) "radio-outline" else "pause",
+                            )
+                            persistSetting("COULD NOT SAVE AUTOPLAY") { env.setAutoplay(next) }
+                        }
                         QueuePill(sleepLabel, sleepArmed, "sleep-pill-btn") { showSleep = true }
+                        QueuePill("SMART VOL", smartVolume, "queue-pill-smart-volume") {
+                            val next = !smartVolume
+                            smartVolume = next
+                            persistSetting("COULD NOT SAVE SMART VOLUME") { env.setSmartVolume(next) }
+                        }
+                        QueuePill("HAPTICS", !reducedHaptics, "queue-pill-haptics") {
+                            val next = !reducedHaptics
+                            reducedHaptics = next
+                            persistSetting("COULD NOT SAVE HAPTICS") { env.setReducedHaptics(next) }
+                        }
+                        QueuePill(
+                            "GENRE ${hapticGenre.name}",
+                            hapticGenre != PulseHapticGenre.OFF,
+                            "queue-pill-haptic-genre",
+                        ) {
+                            val next = hapticGenre.cycled()
+                            hapticGenre = next
+                            toastController.show("GENRE HAPTICS \u00B7 ${next.name}", "pulse")
+                            persistSetting("COULD NOT SAVE GENRE HAPTICS") { env.setHapticGenreMode(next) }
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     if (upNext.size >= QueueVibe.MIN_TRACKS) {

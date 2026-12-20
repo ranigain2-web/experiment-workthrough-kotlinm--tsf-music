@@ -173,7 +173,7 @@ fun MiniPlayer(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = MiniPlayerSpec.HORIZONTAL_MARGIN_DP.dp)
@@ -303,7 +303,6 @@ fun MiniPlayer(
         }
         Box(
             modifier = Modifier
-                .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .height(MiniPlayerSpec.PROGRESS_HEIGHT_DP.dp)
                 .background(CssColor.parse(MiniPlayerSpec.PROGRESS_TRACK)),

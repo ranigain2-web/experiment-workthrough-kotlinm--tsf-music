@@ -245,6 +245,33 @@ class ComponentComposeTest : PulseComposeBase() {
     }
 
     @Test
+    fun F25_miniPlayer_progressTrackSitsInFlowBelowRow() {
+        val track = fixtureTrack("flow", title = "Flow Track", artist = "Artist Flow")
+        setPulseContent {
+            MiniPlayer(
+                active = track,
+                optimistic = null,
+                isPlaying = true,
+                loading = false,
+                favorites = emptySet(),
+                positionMs = 250L,
+                durationMs = 1000L,
+                onOpen = {},
+                onToggleLike = {},
+                onTogglePlay = {},
+                onNext = {},
+            )
+        }
+        val row = compose.onNodeWithTag("mini-player", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val fill = compose.onNodeWithTag("mini-progress-fill", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertEquals(row.bottom.value, fill.top.value, 0.5f)
+        assertEquals(MiniPlayerSpec.PROGRESS_HEIGHT_DP.toFloat(), (fill.bottom - fill.top).value, 0.5f)
+        assertEquals(0.25f * (row.right - row.left).value, (fill.right - fill.left).value, 1f)
+    }
+
+    @Test
     fun F25_pulseMiniPlayer_envFlowsAndCommands() {
         val track = fixtureTrack("live", title = "Live Track", artist = "Live Artist")
         val controller = RecordingController(

@@ -39,6 +39,8 @@ import com.tsf.music.feature.core.components.ProvidePulseImageLoader
 import com.tsf.music.feature.core.components.PulseImageLoader
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.contracts.PulseHapticGenre
+import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.library.MemoryTagsService
@@ -730,6 +732,184 @@ class PlayerScreenTest : PulseComposeBase() {
         // Engine limitation notes stay honest under the chip rows.
         compose.onNodeWithText("PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH").assertExists()
         compose.onNodeWithText("VOLUME FADE AT TRACK END \u00B7 NO AUDIO OVERLAP").assertExists()
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingsHydrateFromProvider() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1"))).apply {
+            settings = PulsePlayerSettings(
+                smartShuffle = true,
+                autoplay = false,
+                smartVolume = false,
+                reducedHaptics = true,
+                hapticGenre = PulseHapticGenre.UNIFORM,
+            )
+        }
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(1, env.loadSettingsCalls)
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithText("2 TRACKS \u00B7 SMART SHUFFLE ON").assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsSelected()
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-smart-volume").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-haptics").assertIsNotSelected()
+        compose.onNodeWithText("GENRE UNIFORM", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsSelected()
+        listOf(
+            "queue-pill-smart-volume-switch",
+            "queue-pill-haptics-switch",
+            "queue-pill-haptic-genre-switch",
+        ).forEach { tag ->
+            compose.onNodeWithTag(tag, useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingsDefaultsAndTogglesPersist() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1")))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithText("2 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsSelected()
+        compose.onNodeWithTag("queue-pill-smart-volume").assertIsSelected()
+        compose.onNodeWithTag("queue-pill-haptics").assertIsSelected()
+        compose.onNodeWithText("GENRE AUTO", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsSelected()
+
+        // Smart Shuffle: optimistic pill/kicker + toast + provider write.
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true), env.smartShuffleWrites)
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsSelected()
+        compose.onNodeWithText("2 TRACKS \u00B7 SMART SHUFFLE ON").assertExists()
+        compose.onNodeWithText(
+            "SMART SHUFFLE ON \u2014 TSF AI IS MIXING IN PICKS",
+            useUnmergedTree = true,
+        ).assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true, false), env.smartShuffleWrites)
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsNotSelected()
+        compose.onNodeWithText("2 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+        compose.onNodeWithText("SMART SHUFFLE OFF", useUnmergedTree = true).assertExists()
+
+        // Autoplay toggles both ways with its TS copy.
+        compose.onNodeWithTag("queue-pill-autoplay").performClick()
+        settle()
+        assertEquals(listOf(false), env.autoplayWrites)
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsNotSelected()
+        compose.onNodeWithText("AUTOPLAY OFF", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-autoplay").performClick()
+        settle()
+        assertEquals(listOf(false, true), env.autoplayWrites)
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsSelected()
+        compose.onNodeWithText(
+            "AUTOPLAY ON \u2014 RADIO KEEPS THE MUSIC GOING",
+            useUnmergedTree = true,
+        ).assertExists()
+
+        // Smart Volume defaults ON (TS SMART_VOLUME.defaultOn), flips OFF.
+        compose.onNodeWithTag("queue-pill-smart-volume").performClick()
+        settle()
+        assertEquals(listOf(false), env.smartVolumeWrites)
+        compose.onNodeWithTag("queue-pill-smart-volume").assertIsNotSelected()
+
+        // Haptics pill is ACTIVE while full haptics is on; press reduces it.
+        compose.onNodeWithTag("queue-pill-haptics").performClick()
+        settle()
+        assertEquals(listOf(true), env.reducedHapticsWrites)
+        compose.onNodeWithTag("queue-pill-haptics").assertIsNotSelected()
+
+        // Genre cycles auto → uniform → off → auto, toast each step.
+        compose.onNodeWithTag("queue-pill-haptic-genre").performClick()
+        settle()
+        compose.onNodeWithText("GENRE UNIFORM", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsSelected()
+        compose.onNodeWithText("GENRE HAPTICS \u00B7 UNIFORM", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").performClick()
+        settle()
+        compose.onNodeWithText("GENRE OFF", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsNotSelected()
+        compose.onNodeWithText("GENRE HAPTICS \u00B7 OFF", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").performClick()
+        settle()
+        compose.onNodeWithText("GENRE AUTO", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsSelected()
+        compose.onNodeWithText("GENRE HAPTICS \u00B7 AUTO", useUnmergedTree = true).assertExists()
+        assertEquals(
+            listOf(PulseHapticGenre.UNIFORM, PulseHapticGenre.OFF, PulseHapticGenre.AUTO),
+            env.hapticGenreWrites,
+        )
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingsLoadFailureFallsBackToDefaults() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1"))).apply {
+            settings = PulsePlayerSettings(
+                smartShuffle = true,
+                autoplay = false,
+                smartVolume = false,
+                reducedHaptics = true,
+                hapticGenre = PulseHapticGenre.OFF,
+            )
+            loadSettingsError = IllegalStateException("store offline")
+        }
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(1, env.loadSettingsCalls)
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithText("2 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsSelected()
+        compose.onNodeWithTag("queue-pill-smart-volume").assertIsSelected()
+        compose.onNodeWithTag("queue-pill-haptics").assertIsSelected()
+        compose.onNodeWithText("GENRE AUTO", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("queue-pill-haptic-genre").assertIsSelected()
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingWriteFailureHonestAndCancellationPropagates() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1")))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+
+        // Cancellation is not a save failure: it propagates without an alert.
+        env.settingWriteError = kotlinx.coroutines.CancellationException("cancelled")
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true), env.smartShuffleWrites)
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsSelected()
+        compose.onNodeWithText("COULD NOT SAVE SMART SHUFFLE", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // A real write failure keeps the optimistic pill and says so honestly.
+        env.settingWriteError = IllegalStateException("disk full")
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true, false), env.smartShuffleWrites)
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsNotSelected()
+        compose.onNodeWithText("COULD NOT SAVE SMART SHUFFLE", useUnmergedTree = true)
+            .assertExists()
     }
 
     @Test

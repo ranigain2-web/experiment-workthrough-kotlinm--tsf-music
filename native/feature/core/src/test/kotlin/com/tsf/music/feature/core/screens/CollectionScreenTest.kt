@@ -198,6 +198,101 @@ class CollectionScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F20_collection_rowsReflectIsDownloadedAndLocalUriFallback() {
+        val local = fixtureTrack("t1", title = "Local Track").copy(localUri = "file://cache/t1")
+        val saved = fixtureTrack("t2", title = "Saved Track")
+        val remote = fixtureTrack("t3", title = "Remote Track")
+        val tracks = listOf(local, saved, remote)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val source = FakeCrateSource().apply {
+            downloadedIds = mutableSetOf("t2")
+            isDownloadedGate = gate
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "downloaded-rows",
+                title = "Downloaded Rows",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded(3)
+        // Before the async probe resolves, SongRow's localUri fallback shows the arrow.
+        compose.onAllNodesWithTag("track-downloaded", useUnmergedTree = true).assertCountEquals(1)
+        compose.runOnIdle { gate.complete(Unit) }
+        waitLoaded(3)
+        assertEquals(listOf("t1", "t2", "t3"), source.isDownloadedCalls.sorted())
+        // The settled probe is authoritative: t1's stale localUri resolves false, t2 true.
+        compose.onAllNodesWithTag("track-downloaded", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithTag("track-downloaded", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F20_collection_isDownloadedErrorOnlyHidesThatArrow() {
+        val tracks = listOf(
+            fixtureTrack("t1", title = "Failing Track"),
+            fixtureTrack("t2", title = "Saved Track"),
+            fixtureTrack("t3", title = "Remote Track"),
+        )
+        val downloaded = mutableSetOf("t1", "t2")
+        val source = FakeCrateSource().apply {
+            downloadedIds = downloaded
+            isDownloadedHook = { id ->
+                if (id == "t1") throw IllegalStateException("provider refused")
+                downloaded.contains(id)
+            }
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "downloaded-partial-error",
+                title = "Downloaded Partial",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded(3)
+        assertEquals(listOf("t1", "t2", "t3"), source.isDownloadedCalls.sorted())
+        compose.onAllNodesWithTag("track-downloaded", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun F20_collection_isDownloadedCancellationPropagates() {
+        val tracks = listOf(
+            fixtureTrack("t1", title = "Track One"),
+            fixtureTrack("t2", title = "Track Two"),
+        )
+        val source = FakeCrateSource().apply {
+            isDownloadedHook = { throw kotlinx.coroutines.CancellationException("cancelled") }
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "downloaded-cancel",
+                title = "Downloaded Cancel",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded(3)
+        assertEquals(listOf("t1"), source.isDownloadedCalls)
+        compose.onAllNodesWithTag("track-downloaded", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
     fun F20_collection_downloadCrateCountsAlreadyDownloadedAndPartialTruth() {
         val tracks = listOf(
             fixtureTrack("t1", title = "Track One"),

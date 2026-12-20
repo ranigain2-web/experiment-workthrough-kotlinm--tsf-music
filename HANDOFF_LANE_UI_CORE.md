@@ -906,3 +906,155 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     with `TITLE · ARTIST` line and art 0.72×, full-height 14% artwork wash +
     `[paper, wash@0.55@0.45, paper]` backdrop, single full-screen
     `AuraVisualizer` layer). No push performed (runner owns publication).
+
+- 2026-12-20T15:36Z — **Fifteenth slice — Collection rows probe
+  `PulseCrateSource.isDownloaded` (Red→Green proven; local checkpoint).**
+  - **Behavior (`screens/CollectionScreen.kt`):** added
+    `downloadedStates: Map<String, Boolean>` and a captured
+    `probeTracks = tracks.orEmpty()` `LaunchedEffect(probeTracks, source)` that
+    probes `source.isDownloaded(track.id)` once per row in order. Each row
+    receives `downloaded = downloadedStates[track.id] ?: (track.localUri non-empty)`,
+    matching TS `TrackRow`: localUri fallback until the async probe resolves,
+    then the probe is authoritative (a false probe overrides stale localUri).
+    Per-row exceptions resolve only that row to false; `CancellationException`
+    is rethrown (with cancellation no probe map is committed). Capturing
+    `probeTracks` before the effect prevents the initial null-tracks launch
+    from reading the later loaded state and double-probing rows.
+  - **Tests:** added `FakeCrateSource` `isDownloadedHook`, `isDownloadedGate`,
+    `isDownloadedCalls` (existing `downloadedIds` behavior retained). Added 3
+    `CollectionScreenTest` locks:
+    `F20_collection_rowsReflectIsDownloadedAndLocalUriFallback` (gated probe:
+    arrow from localUri while pending, then false probe overrides it and true
+    probe shows t2; calls sorted `t1,t2,t3`),
+    `F20_collection_isDownloadedErrorOnlyHidesThatArrow` (t1 throws, t2 true →
+    only t2 arrow) and `F20_collection_isDownloadedCancellationPropagates`
+    (CancellationException on t1 stops before t2/t3). Red proof: first run
+    `:feature:core:testDebugUnitTest --tests ...CollectionScreenTest` → 20
+    tests completed, 3 failed (`isDownloadedCalls` empty / cancellation
+    swallowed would query further). Green targeted rerun → BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **154 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**764 passed / 764 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:36 UTC`).
+  - **Residual / out-of-lane blockers:** Collection rows now have real
+    download-arrow parity via in-lane `PulseCrateSource.isDownloaded`; still
+    absent are active/favorite row wiring in Home/Search/Collection/Playlist
+    (no playback/favorites state seam on those screen contracts), TrackMenu
+    long-press on Playlist/Collection, integration provider wiring for
+    `lookupArtistPhoto` and `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()`, Player SAVE→TrackMenu / SHARE capture-after-2s,
+    queue-sheet SMART VOL/HAPTICS/GENRE + smartShuffle/autoplay persistence,
+    VIBE `sessionReadout`/`vibeShift`, `PseudoVisualizer` D28 real-FFT wave,
+    TS `applyMetaOverride`/`armFlight` in-repo seams; F7/F10/F29/F30/F32 are
+    `:app`/integration-level.
+  - **Next bounded task:** MiniPlayer TS layout parity: move the 4dp progress
+    track into normal flow beneath the row instead of overlaying it, and give
+    the icon controls the TS hit-slop equivalent (or next in-lane queue-sheet
+    SMART VOL/HAPTICS/GENRE persistence seam) with focused Compose tests. No
+    push performed (runner owns publication).
+
+- 2026-12-20T15:47Z — **Sixteenth slice — MiniPlayer progress track in flow
+  (Red→Green proven; local checkpoint).**
+  - **Behavior (`components/MiniPlayer.kt`):** changed the MiniPlayer card
+    root from overlay `Box` to `Column` and removed the progress track's
+    `Alignment.BottomStart` overlay. The 4dp acid track (`PROGRESS_TRACK`
+    `rgba(244,241,234,0.18)` + acid fill) now sits as a sibling below the
+    pressable row in normal flow, matching TS `MiniPlayer.tsx` (`progressTrack`
+    after the row, adding 4dp card height, `overflow: hidden`) instead of
+    painting over the row's bottom padding.
+  - **Tests:** added `ComponentComposeTest`
+    `F25_miniPlayer_progressTrackSitsInFlowBelowRow`: asserts row bottom ==
+    progress fill top (no overlay), 4dp fill height, and 25% fill width at
+    position 250 / duration 1000. Red proof before the layout fix: same test
+    failed at row-bottom vs fill-top with the old overlay; green targeted run
+    BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **155 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**765 passed / 765 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:47 UTC`).
+  - **Residual / out-of-lane blockers:** MiniPlayer icon `hitSlop={10}` is
+    still approximate: Compose's clickable 48dp minimum touch-target slack
+    already covers horizontal 10dp beyond the 7dp visual padding on the test
+    geometry, but vertical hitSlop outside the visual button is not added
+    (`expandedHitSlop` layout-wrapper attempt was clipped by outer coordinator
+    hit testing and was removed rather than shipping dead code). All earlier
+    residuals unchanged: Collection/Home/Search/Playlist row active/favorite
+    wiring + TrackMenu long-press; provider wiring for `lookupArtistPhoto` and
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()`; Player
+    SAVE→TrackMenu / SHARE capture-after-2s; queue-sheet SMART VOL/HAPTICS/
+    GENRE + smartShuffle/autoplay persistence; VIBE `sessionReadout`/
+    `vibeShift`; `PseudoVisualizer` D28 real-FFT wave; TS
+    `applyMetaOverride`/`armFlight` seams; F7/F10/F29/F30/F32 are
+    `:app`/integration-level.
+  - **Next bounded task:** extend the in-lane `PulsePlaybackEnv` seam
+    (defaulted members, no `:core:model` change) and wire queue-sheet SMART
+    SHUFFLE / AUTOPLAY / SMART VOL / HAPTICS / GENRE pills to provider state +
+    persistence hooks, with Red→Green PlayerScreen tests and hook fakes. No
+    push performed (runner owns publication).
+
+- 2026-12-20T15:54Z — **Seventeenth slice — Queue-sheet settings seam and
+  SMART SHUFFLE / AUTOPLAY / SMART VOL / HAPTICS / GENRE pills (Red→Green
+  proven; local checkpoint).**
+  - **Behavior (`contracts/PulseContracts.kt`, `screens/PlayerScreen.kt`):**
+    added in-lane `PulseHapticGenre` (`AUTO`/`UNIFORM`/`OFF`, TS wire strings,
+    `cycled()` auto→uniform→off→auto), `PulsePlayerSettings` with TS store
+    defaults (smart shuffle OFF, autoplay ON, smart volume ON matching
+    `SMART_VOLUME.defaultOn`, full haptics, genre AUTO), and defaulted
+    `PulsePlaybackEnv` hooks `loadPlayerSettings` / `setSmartShuffle` /
+    `setAutoplay` / `setSmartVolume` / `setReducedHaptics` /
+    `setHapticGenreMode` (no `:core:model` change). PlayerScreen hydrates once
+    per env attachment (failed read falls back to defaults; cancellation
+    rethrows), renders SMART VOL / HAPTICS / GENRE `<mode>` pills in TS order
+    after AUTOPLAY/SLEEP, and toggles optimistically through the hooks. HAPTICS
+    is active while `!reducedHaptics`; GENRE is active unless OFF and cycles
+    with the TS `GENRE HAPTICS · <MODE>` toast; SMART SHUFFLE/AUTOPLAY show their
+    TS copy toasts; ordinary write failures keep the optimistic pill and show
+    an honest alert toast, while `CancellationException` propagates.
+  - **Tests:** added `ComponentsPureTest.f24_playerSettingsDefaultsAndHapticGenreCycle`
+    and four `PlayerScreenTest` cases:
+    `F24_player_queueSheetSettingsHydrateFromProvider`,
+    `F24_player_queueSheetSettingsDefaultsAndTogglesPersist`,
+    `F24_player_queueSheetSettingsLoadFailureFallsBackToDefaults`,
+    `F24_player_queueSheetSettingWriteFailureHonestAndCancellationPropagates`.
+    `TestFakes.FakePlaybackEnv` gained settings state, load/write error hooks,
+    and recorded write lists. Red proof before the PlayerScreen wiring:
+    targeted run failed 4/4 (load calls expected 1 vs 0, smart-shuffle writes
+    expected `[true]` vs `[]`, and missing `queue-pill-smart-volume`); green
+    targeted run BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **160 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**770 passed / 770 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:54 UTC`).
+  - **Residual / out-of-lane blockers:** the integration provider must implement
+    the new settings hooks against `TsfStore` / `PlayerControllerCore` (the
+    interface defaults are the documented TS fallback state, not persistence).
+    All earlier residuals remain: Collection/Home/Search/Playlist row
+    active/favorite wiring + TrackMenu long-press; provider wiring for
+    `lookupArtistPhoto` and `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()`; Player SAVE→TrackMenu / SHARE capture-after-2s;
+    VIBE `sessionReadout`/`vibeShift`; `PseudoVisualizer` D28 real-FFT wave;
+    MiniPlayer vertical hitSlop approximation; TS `applyMetaOverride`/
+    `armFlight` seams; F7/F10/F29/F30/F32 are `:app`/integration-level.
+  - **Next bounded task:** add the TS VIBE strip to PlayerScreen with in-lane
+    `PulsePlaybackEnv` session readout/vibe-shift hooks (track-change + 20s
+    refresh, SHIFT ▸ busy state, no-session/success/error toasts, TS
+    `VIBE · <LABEL> · E <pct>%` copy) and focused Red→Green Compose tests. No
+    push performed (runner owns publication).
