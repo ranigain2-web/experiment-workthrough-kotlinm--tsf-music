@@ -1,0 +1,188 @@
+package com.tsf.music.core.audio
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** D20–D26 — crossfade, ReplayGain, Smart Volume, single-writer bus, DSP gain. */
+class AudioGainVolumeTest {
+    @BeforeEach
+    fun reset() {
+        VolumeBus.resetForTests()
+    }
+
+    @Test
+    fun D20_crossfade_clamp_and_equal_power_curve() {
+        assertEquals(12, CrossfadeCore.clampCrossfadeSeconds(13))
+        assertEquals(0, CrossfadeCore.clampCrossfadeSeconds(-3))
+        assertEquals(5, CrossfadeCore.clampCrossfadeSeconds(5.4))
+        assertEquals(7, CrossfadeCore.clampCrossfadeSeconds("7"))
+        assertEquals(0, CrossfadeCore.clampCrossfadeSeconds(Double.NaN))
+        assertEquals(0, CrossfadeCore.clampCrossfadeSeconds(null))
+        assertEquals(0, CrossfadeCore.clampCrossfadeSeconds(mapOf< String, String >()))
+
+        assertEquals(1.0, CrossfadeCore.fadeCurveFactor(0.0), 1e-12)
+        assertEquals(0.7071067811865476, CrossfadeCore.fadeCurveFactor(0.5), 1e-12)
+        assertEquals(0.0, CrossfadeCore.fadeCurveFactor(1.0), 1e-12)
+        assertEquals(0.75, CrossfadeCore.fadeCurveFactor(0.25, "linear"), 1e-12)
+
+        assertEquals(1.0, CrossfadeCore.fadeFactorFor(0.0, 200.0, 10.0), 1e-12)
+        assertEquals(1.0, CrossfadeCore.fadeFactorFor(90.0, 100.0, 10.0), 1e-12)
+        assertEquals(0.7071067811865476, CrossfadeCore.fadeFactorFor(95.0, 100.0, 10.0), 1e-12)
+        assertEquals(0.0, CrossfadeCore.fadeFactorFor(100.0, 100.0, 10.0), 1e-12)
+        assertEquals(1.0, CrossfadeCore.fadeFactorFor(100.0, 100.0, 0.0), 1e-12)
+        assertEquals(1.0, CrossfadeCore.fadeFactorFor(95.0, 0.0, 5.0), 1e-12)
+
+        val (a, b) = CrossfadeCore.dualPlayerGains(0.5)
+        assertEquals(0.7071067811865476, a, 1e-12)
+        assertEquals(0.7071067811865476, b, 1e-12)
+        for (p in listOf(0.0, 0.25, 0.5, 0.75, 1.0)) {
+            val pair = CrossfadeCore.dualPlayerGains(p)
+            assertEquals(1.0, pair.first * pair.first + pair.second * pair.second, 1e-9)
+        }
+    }
+
+    @Test
+    fun D20_crossfade_engine_ramp_and_backjump_reset() {
+        val writes = ArrayList<Double>()
+        VolumeBus.writer = { writes.add(it) }
+        val engine = CrossfadeCore.Engine(storeValue = { 10 })
+        engine.init()
+        assertEquals(10, engine.currentSeconds())
+        engine.tick(95.0, 100.0)
+        assertEquals("crossfade", VolumeBus.activeFadeOwner())
+        assertEquals(0.7071067811865476, VolumeBus.activeFadeFactor(), 1e-12)
+        // a back-jump past the 0.25s tolerance releases the ramp before re-deriving
+        engine.tick(1.0, 5.0)
+        assertEquals(1.0, writes[writes.size - 2], 1e-12)
+        engine.resetRamp()
+        assertEquals(null, VolumeBus.activeFadeOwner())
+        engine.setSeconds(0)
+        assertEquals(0, engine.currentSeconds())
+    }
+
+    @Test
+    fun D21_dual_player_equal_power_handoff() {
+        val a = FakePlayerPort()
+        val b = FakePlayerPort()
+        val dp = DualPlayerCrossfade(a, b)
+        dp.applyRamp(0.5)
+        assertEquals(0.7071067811865476f, a.volume, 1e-6f)
+        assertEquals(0.7071067811865476f, b.volume, 1e-6f)
+        dp.applyRamp(1.0)
+        assertEquals(0f, a.volume)
+        assertEquals(1f, b.volume)
+        dp.handoff()
+        assertEquals("B", dp.activeSlot())
+        dp.reset()
+        assertEquals("A", dp.activeSlot())
+        assertEquals(1f, a.currentStreamVolume())
+        assertEquals(0f, b.currentStreamVolume())
+        assertEquals(cos(Math.PI / 4.0), sin(Math.PI / 4.0), 1e-12)
+    }
+
+    @Test
+    fun D22_replaygain_literals_and_honest_noop() {
+        assertEquals(-4.0, ReplayGainCore.computeGain(-10.0), 1e-12)
+        assertEquals(4.0, ReplayGainCore.computeGain(-18.0), 1e-12)
+        assertEquals(0.0, ReplayGainCore.computeGain(null), 1e-12)
+        assertEquals(0.0, ReplayGainCore.computeGain(Double.NaN), 1e-12)
+        assertEquals(0.0, ReplayGainCore.computeGain(Double.POSITIVE_INFINITY), 1e-12)
+        assertEquals(-6.0, ReplayGainCore.computeGain(-5.0), 1e-12)
+        assertEquals(6.0, ReplayGainCore.computeGain(-40.0), 1e-12)
+        assertEquals(0.0, ReplayGainCore.computeGain(-14.0), 1e-12)
+        assertEquals(1.0, ReplayGainCore.gainToLinear(0.0), 1e-12)
+        assertEquals(0.6309573444801932, ReplayGainCore.gainToLinear(-4.0), 1e-12)
+        assertEquals(1.5848931924611136, ReplayGainCore.gainToLinear(4.0), 1e-12)
+        assertEquals(1.0, ReplayGainCore.replayGainFactor(null), 1e-12)
+    }
+
+    @Test
+    fun D23_album_mode_gain_preserves_intra_dynamics() {
+        val a = audioTrack("a", album = "Album X")
+        val b = audioTrack("b", album = "  Album X  ") // trim + case-insensitive
+        val other = audioTrack("c", album = "Album Y")
+        assertTrue(ReplayGainCore.isSingleAlbumQueue(a, listOf(a, b)))
+        assertTrue(!ReplayGainCore.isSingleAlbumQueue(a, listOf(a, other)))
+        assertTrue(!ReplayGainCore.isSingleAlbumQueue(a, listOf(a)))
+        assertEquals(0.0, ReplayGainCore.computeAlbumGain(emptyList()), 1e-12)
+        assertEquals(4.0, ReplayGainCore.computeAlbumGain(listOf(-18.0, -18.0)), 1e-12)
+        // no evidence contributes nothing; the mean is taken over present rows
+        assertEquals(4.0, ReplayGainCore.computeAlbumGain(listOf(-18.0, null, Double.NaN)), 1e-12)
+        // single-row album == per-track gain
+        assertEquals(ReplayGainCore.computeGain(-18.0), ReplayGainCore.computeAlbumGain(listOf(-18.0)), 1e-12)
+    }
+
+    @Test
+    fun D24_smart_volume_curve_and_instant_toggle_off() {
+        assertEquals(1.0, SmartVolumeCore.smartVolumeMultiplier(null), 1e-12)
+        assertEquals(0.82, SmartVolumeCore.smartVolumeMultiplier(1.0), 1e-12)
+        assertEquals(1.05, SmartVolumeCore.smartVolumeMultiplier(0.0), 1e-12)
+        assertEquals(1.0, SmartVolumeCore.smartVolumeMultiplier(0.5), 1e-12)
+        assertEquals(1.0, SmartVolumeCore.smartVolumeMultiplier(0.85), 1e-12)
+        assertEquals(1.0, SmartVolumeCore.smartVolumeMultiplier(0.3), 1e-12)
+        assertEquals(0.91, SmartVolumeCore.smartVolumeMultiplier(0.925), 1e-12)
+        assertEquals(1.025, SmartVolumeCore.smartVolumeMultiplier(0.15), 1e-12)
+        assertEquals(0.8, SmartVolumeCore.smartVolumeMultiplier(5.0), 1e-12)
+        assertEquals(1.05, SmartVolumeCore.smartVolumeMultiplier(-5.0), 1e-12)
+        assertEquals(1.0, SmartVolumeCore.effectiveSmartMultiplier(1.0, false), 1e-12)
+
+        val engine = SmartVolumeCore.Engine()
+        engine.applyForTrack(1.0)
+        assertEquals(0.82, VolumeBus.currentWrittenVolume(), 1e-12)
+        engine.setActive(false)
+        assertEquals(1.0, VolumeBus.currentWrittenVolume(), 1e-12)
+        engine.setActive(true)
+        assertEquals(0.82, VolumeBus.currentWrittenVolume(), 1e-12)
+    }
+
+    @Test
+    fun D25_single_writer_bus_precedence_dedup_and_ceiling() {
+        val writes = ArrayList<Double>()
+        VolumeBus.writer = { writes.add(it) }
+        assertEquals(0.425, VolumeBus.composeVolume(0.85, 0.5), 1e-12)
+        assertEquals(1.05, VolumeBus.composeVolume(9.0, 1.0), 1e-12)
+        assertEquals(0.0, VolumeBus.composeVolume(-3.0, 1.0), 1e-12)
+        assertEquals(1.05 * ReplayGain.MAX_FACTOR, VolumeBus.composeVolume(9.0, 1.0, 9.0), 1e-9)
+
+        VolumeBus.setFadeFactor("crossfade", 0.3)
+        VolumeBus.setFadeFactor("focus", 0.2)
+        VolumeBus.setFadeFactor("sleep", 0.5)
+        assertEquals("sleep", VolumeBus.activeFadeOwner())
+        assertEquals(0.5, VolumeBus.currentWrittenVolume(), 1e-12)
+        VolumeBus.clearFadeFactor("sleep")
+        assertEquals("focus", VolumeBus.activeFadeOwner())
+        assertEquals(0.2, VolumeBus.currentWrittenVolume(), 1e-12)
+        VolumeBus.clearFadeFactor("focus")
+        assertEquals("crossfade", VolumeBus.activeFadeOwner())
+        VolumeBus.clearFadeFactor("crossfade")
+
+        val before = VolumeBus.writeCount
+        VolumeBus.setSmartVolumeMultiplier(1.0)
+        assertEquals(before, VolumeBus.writeCount) // dedup: unchanged product writes nothing
+        VolumeBus.setReplayGainFactor(Double.NaN)
+        assertEquals(1.0, VolumeBus.currentReplayGainFactor(), 1e-12)
+        VolumeBus.setSmartVolumeMultiplier(0.5)
+        assertEquals(0.5, writes[writes.size - 1], 1e-12) // next real write is not NaN-poisoned
+    }
+
+    @Test
+    fun D26_dsp_gain_and_hard_limiter() {
+        assertEquals(1.0, PcmGainCore.limit(2.0), 1e-12)
+        assertEquals(-1.0, PcmGainCore.limit(-2.0), 1e-12)
+        val boosted = PcmGainCore.apply16(shortArrayOf(16384, -16384), 2.0)
+        assertEquals(32767.toShort(), boosted[0])
+        assertEquals((-32768).toShort(), boosted[1])
+        val floats = PcmGainCore.applyFloat(floatArrayOf(0.5f, -0.5f), 2.0)
+        assertEquals(1.0f, floats[0], 1e-6f)
+        assertEquals(-1.0f, floats[1], 1e-6f)
+        val nan = PcmGainCore.applyFloat(floatArrayOf(0.5f), Double.NaN)
+        assertEquals(0.5f, nan[0], 1e-6f) // rogue gain is an honest no-op
+        val raw = byteArrayOf(0x00, 0x40)
+        val unsupported = PcmGainCore.applyRaw(raw, -1, 2.0)
+        assertTrue(raw.contentEquals(unsupported))
+    }
+}
