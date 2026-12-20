@@ -9,10 +9,12 @@ import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.model.YtKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -169,6 +171,7 @@ private val resultCache = object : LinkedHashMap<String, CacheEntry>(16, 0.75f, 
 }
 
 private val inFlight = ConcurrentHashMap<String, Deferred<List<List<Track>>>>()
+private val claimLock = Any()
 
 private fun cacheGet(key: String): CacheEntry? {
     synchronized(resultCache) {
@@ -201,19 +204,59 @@ private suspend fun retrieve(
     limit: Int = 30,
     signal: AbortSignal? = null,
 ): RetrievalResult {
-    val cached = cacheGet(plan.cacheKey)
-    if (cached != null) {
+    // P1 #54: check the result cache and claim the single-flight slot under
+    // ONE lock, installing a LAZY coroutine before any probe can start so
+    // concurrent cold callers always share the first fan-out.
+    var cached: CacheEntry? = null
+    var existing: Deferred<List<List<Track>>>? = null
+    var owned: Deferred<List<List<Track>>>? = null
+    var allProbes: List<String> = emptyList()
+    synchronized(claimLock) {
+        cached = cacheGet(plan.cacheKey)
+        if (cached == null) {
+            existing = inFlight[plan.cacheKey]
+            if (existing == null) {
+                val probeStrings = probesFor(plan)
+                val corrected = correctedQuery(plan)
+                allProbes = if (corrected != null && corrected != plan.normalized) {
+                    probeStrings + corrected
+                } else {
+                    probeStrings
+                }
+                val jobProbes = allProbes.take(4)
+                val created = searchScope.async(start = CoroutineStart.LAZY) {
+                    // Parallel child probes: wall time = max probe, not sum.
+                    coroutineScope {
+                        jobProbes.map { q ->
+                            async {
+                                try {
+                                    searchSaavn(q, limit, signal)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    emptyList<Track>()
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                inFlight[plan.cacheKey] = created
+                created.invokeOnCompletion { inFlight.remove(plan.cacheKey, created) }
+                owned = created
+            }
+        }
+    }
+    cached?.let { hit ->
         return RetrievalResult(
-            pools = listOf(Pool("cache", cached.tracks)),
+            pools = listOf(Pool("cache", hit.tracks)),
             cacheHit = true,
-            sigState = cached.sigState,
-            partialArtists = cached.partialArtists,
+            sigState = hit.sigState,
+            partialArtists = hit.partialArtists,
         )
     }
-    val existing = inFlight[plan.cacheKey]
-    if (existing != null) {
+    existing?.let { shared ->
         val tracks = try {
-            existing.await().flatten()
+            shared.await().flatten()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -221,33 +264,9 @@ private suspend fun retrieve(
         }
         return RetrievalResult(pools = listOf(Pool("cache", tracks)), cacheHit = true)
     }
-
-    val probeStrings = probesFor(plan)
-    val corrected = correctedQuery(plan)
-    val allProbes = if (corrected != null && corrected != plan.normalized) {
-        probeStrings + corrected
-    } else {
-        probeStrings
-    }
+    val job = owned!!
     val jobProbes = allProbes.take(4)
-
-    var jobRef: Deferred<List<List<Track>>>? = null
-    val job = searchScope.async {
-        jobProbes.map { q ->
-            try {
-                searchSaavn(q, limit, signal)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                emptyList<Track>()
-            }
-        }
-    }
-    jobRef = job
-    inFlight[plan.cacheKey] = job
-    job.invokeOnCompletion {
-        inFlight.remove(plan.cacheKey, job)
-    }
+    job.start()
 
     val topQueryJob = searchScope.async {
         val ac = try {
@@ -325,8 +344,10 @@ private fun rememberResults(
 }
 
 fun clearSearchCaches() {
-    synchronized(resultCache) { resultCache.clear() }
-    inFlight.clear()
+    synchronized(claimLock) {
+        synchronized(resultCache) { resultCache.clear() }
+        inFlight.clear()
+    }
 }
 
 fun searchCacheSize(): Int = synchronized(resultCache) { resultCache.size }
