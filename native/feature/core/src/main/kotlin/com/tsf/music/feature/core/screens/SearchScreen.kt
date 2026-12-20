@@ -51,6 +51,7 @@ import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.designsystem.Windowing
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.contracts.PulseSearchSource
 import com.tsf.music.feature.core.contracts.SEARCH_GENRES
 import com.tsf.music.feature.core.contracts.SearchMode
@@ -60,6 +61,7 @@ import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,8 +95,10 @@ fun SearchScreen(
     initialQuery: String = "",
     initialRecents: List<String> = emptyList(),
     onRecentsChanged: (List<String>) -> Unit = {},
+    env: PulsePlaybackEnv? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val rowPlayback = rememberSongRowPlaybackState(env)
     var fieldText by remember { mutableStateOf(initialQuery) }
     var query by remember { mutableStateOf(initialQuery) }
     var mode by remember { mutableStateOf(SearchMode.KEYWORD) }
@@ -691,6 +695,8 @@ fun SearchScreen(
                             title = track.title,
                             artist = track.artist,
                             track = track,
+                            isActive = rowPlayback.activeTrackId == track.id,
+                            isPlaying = rowPlayback.isPlaying,
                             reasonLabel = track.reason,
                             showHeart = false,
                             onPress = { onPlay(res.tracks, i + 1) },

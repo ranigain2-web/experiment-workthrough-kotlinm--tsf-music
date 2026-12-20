@@ -16,8 +16,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.FakeSearchSource
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.SearchCall
 import com.tsf.music.feature.core.contracts.SearchMode
 import com.tsf.music.feature.core.contracts.SearchOutcome
@@ -430,5 +432,33 @@ class SearchScreenTest : PulseComposeBase() {
         compose.onAllNodesWithTag("track-row")[0].performClick()
         settle()
         assertEquals(listOf(listOf(top, second) to 1), plays)
+    }
+
+    @Test
+    fun F24_search_resultRowShowsActiveEqBlockFromPlaybackEnv() {
+        val top = fixtureTrack("t1", title = "Top Song")
+        val second = fixtureTrack("t2", title = "Second Song")
+        val source = FakeSearchSource(
+            searchHook = { SearchOutcome(tracks = listOf(top, second), verifiedCount = 2, hasMore = false) },
+        )
+        val env = FakePlaybackEnv(
+            controller = RecordingController(
+                com.tsf.music.core.model.PlaybackSnapshot(currentTrack = second, isPlaying = true),
+            ),
+        )
+        setPulseContent {
+            SearchScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                initialQuery = "q",
+                env = env,
+            )
+        }
+        advance(750)
+        settle()
+        compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("track-artwork", useUnmergedTree = true).assertCountEquals(0)
     }
 }

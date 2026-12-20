@@ -2,15 +2,20 @@ package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeCrateSource
+import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.fixturePlaylist
 import com.tsf.music.feature.core.fixtureTrack
 import kotlinx.coroutines.CompletableDeferred
@@ -342,5 +347,68 @@ class PlaylistScreenTest : PulseComposeBase() {
         val ai = compose.onNodeWithTag("playlist-ai-art").getUnclippedBoundsInRoot()
         assertEquals(180f, (ai.right - ai.left).value, 0.5f)
         assertEquals(180f, (ai.bottom - ai.top).value, 0.5f)
+    }
+
+    @Test
+    fun F24_playlist_activeRowSwapsArtworkForEqualizerBlockFromPlaybackState() {
+        val t1 = fixtureTrack("t1", title = "Song One")
+        val t2 = fixtureTrack("t2", title = "Song Two")
+        val source = FakeCrateSource().apply {
+            playlists["active"] = fixturePlaylist("active", name = "Active Crate", tracks = listOf(t1, t2))
+        }
+        val controller = com.tsf.music.feature.core.RecordingController(
+            com.tsf.music.core.model.PlaybackSnapshot(currentTrack = t1, isPlaying = true),
+        )
+        val env = FakePlaybackEnv(controller = controller, initialQueue = listOf(t1, t2))
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "active",
+                onBack = {},
+                onPlay = { _, _ -> },
+                env = env,
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("track-artwork", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun F24_playlist_longPressOpensTrackMenuForPressedRowAndQueuesIt() {
+        val t1 = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val t2 = fixtureTrack("t2", title = "Song Two", artist = "Artist Two")
+        val source = FakeCrateSource().apply {
+            playlists["menu"] = fixturePlaylist("menu", name = "Menu Crate", tracks = listOf(t1, t2))
+        }
+        val env = FakePlaybackEnv(initialQueue = listOf(t1, t2))
+        val toast = ToastController()
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "menu",
+                onBack = {},
+                onPlay = { _, _ -> },
+                toast = toast,
+                env = env,
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
+
+        compose.onAllNodesWithTag("track-row")[0].performScrollTo().performTouchInput { longClick() }
+        waitLoaded()
+
+        compose.onNodeWithTag("track-menu").assertExists()
+        compose.onNodeWithTag("track-menu-title").assertTextEquals("SONG ONE")
+        compose.onNodeWithTag("track-menu-artist").assertTextEquals("ARTIST ONE")
+
+        compose.onNodeWithTag("track-menu-add-queue").performScrollTo().performClick()
+        waitLoaded()
+
+        assertEquals(listOf(t1), env.addToQueueCalls)
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
+        assertEquals("Added to queue: Song One", toast.current?.message)
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -54,6 +55,7 @@ import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
 import com.tsf.music.feature.core.components.EqualizerBars
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import java.util.Locale
 
 enum class PulseTab(val label: String, val testId: String) {
@@ -246,6 +248,27 @@ fun MonoMeta(text: String, modifier: Modifier = Modifier, color: androidx.compos
 @Composable
 fun RowScope.SpacerWeight() {
     Box(modifier = Modifier.weight(1f))
+}
+
+/** Playback highlight fed into [SongRow] from a screen's injected env. */
+data class SongRowPlaybackState(
+    val activeTrackId: String? = null,
+    val isPlaying: Boolean = false,
+)
+
+/**
+ * TS `TrackRow` reads `usePlayer()` directly, so any row inside a provider
+ * shows the active EQ block. Native screens take the env optionally; without
+ * one the row stays inactive rather than inventing playback state.
+ */
+@Composable
+fun rememberSongRowPlaybackState(env: PulsePlaybackEnv?): SongRowPlaybackState {
+    if (env == null) return SongRowPlaybackState()
+    val state by env.controller.state.collectAsState()
+    return SongRowPlaybackState(
+        activeTrackId = state.currentTrack?.id,
+        isPlaying = state.isPlaying,
+    )
 }
 
 /** PULSE track-row literals — verbatim from `src/components/TrackRow.tsx`. */

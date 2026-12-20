@@ -15,7 +15,9 @@ import com.tsf.music.core.model.DailyMix
 import com.tsf.music.core.model.TopArtist
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeHomeSource
+import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.fixtureCollection
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.contracts.FeedPage
@@ -291,5 +293,33 @@ class HomeScreenTest : PulseComposeBase() {
         assertEquals(2, source.loadHomeCalls)
         compose.onAllNodesWithTag("home-retry").assertCountEquals(0)
         compose.onNodeWithText("Recovered Edition").assertExists()
+    }
+
+    @Test
+    fun F24_home_trendingRowShowsActiveEqBlockFromPlaybackEnv() {
+        val track = fixtureTrack("tr1", title = "Trend One")
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(track)),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        val env = FakePlaybackEnv(
+            controller = RecordingController(
+                com.tsf.music.core.model.PlaybackSnapshot(currentTrack = track, isPlaying = true),
+            ),
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                env = env,
+            )
+        }
+        settle()
+        settle()
+        scrollHomeTo("track-row")
+        compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
     }
 }

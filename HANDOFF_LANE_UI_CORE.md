@@ -1322,3 +1322,71 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     labels/behaviors with focused Red→Green Compose tests (or take the next
     documented in-lane parity slice). No push performed (runner owns
     publication).
+
+- 2026-12-20T21:10Z — **Twenty-first slice — Collection/Playlist TrackMenu
+  long-press entry + active-row EQ highlight across Collection/Playlist/Home/
+  Search (Red→Green proven; local checkpoint).**
+  - **Behavior (`ui/PulseScaffold.kt`, `screens/CollectionScreen.kt`,
+    `screens/PlaylistScreen.kt`, `screens/HomeScreen.kt`,
+    `screens/SearchScreen.kt`):** added `SongRowPlaybackState` and
+    `rememberSongRowPlaybackState(env)` to read `currentTrack.id` /
+    `isPlaying` from an injected `PulsePlaybackEnv` controller (`env == null`
+    stays inactive instead of inventing playback state). Collection and
+    Playlist screens now accept optional `env: PulsePlaybackEnv? = null` and
+    `bookmarks: BookmarkService? = null`, feed active-row state into each
+    `SongRow`, open the reusable `PulseTrackMenu` on row long-press when `env`
+    is injected (with shared `ToastController`/`bookmarks`, closing on action),
+    and fall back to no long-press when `env` is absent so existing callers
+    stay compatible. Home feeds active-row state to trending, recents,
+    favorites and endless-feed rows; Search feeds it to result rows (keeping
+    `showHeart = false`). TS parity note: shipped TS opens `TrackMenu` on
+    long-press only in `CollectionScreen.tsx:375` and
+    `PlaylistScreen.tsx:204` (Search/Library/Queue rows do not); `TrackRow`
+    reads `usePlayer()` directly, so rows highlight the active track with the
+    EQ block while other rows keep artwork.
+  - **Tests:** added 6 focused Red→Green tests:
+    `CollectionScreenTest.F24_collection_longPressOpensTrackMenuForPressedRowAndQueuesIt`
+    (long-press row 1 → `TRACK TWO`/`ARTIST TWO`, `track-menu-play-next`,
+    `env.playNextCalls == [t2]`, menu closes, toast `Playing next: Track Two`),
+    `PlaylistScreenTest.F24_playlist_longPressOpensTrackMenuForPressedRowAndQueuesIt`
+    (long-press row 0 → `SONG ONE`/`ARTIST ONE`, `track-menu-add-queue`,
+    `env.addToQueueCalls == [t1]`, menu closes, toast `Added to queue: Song
+    One`), `CollectionScreenTest.F24_collection_activeRowSwapsArtworkForEqualizerBlockFromPlaybackState`
+    and `PlaylistScreenTest.F24_playlist_activeRowSwapsArtworkForEqualizerBlockFromPlaybackState`
+    (one `track-eq-block`, one remaining `track-artwork`), plus
+    `HomeScreenTest.F24_home_trendingRowShowsActiveEqBlockFromPlaybackEnv`
+    and `SearchScreenTest.F24_search_resultRowShowsActiveEqBlockFromPlaybackEnv`.
+    Red proof: long-press/Home/Search tests failed compile with `No parameter
+    with name 'env' found` before the screen seams; active-row tests failed
+    the `track-eq-block` assertion before passing playback state into rows.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0.
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**909 passed / 909
+      total**, 0 failed, 0 errors, 0 skipped, 130 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 17,076,046 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 21:10 UTC`).
+  - **Residual / out-of-lane blockers:** active-row EQ and Collection/
+    Playlist long-press TrackMenu require integration to pass the app's
+    `PulsePlaybackEnv`/`BookmarkService` into those screens (default `env =
+    null` preserves old callers and shows no active highlight/menu); Search/
+    Library/Queue rows intentionally get no TrackMenu long-press because
+    shipped TS has none. Favorite hearts remain inactive because TS
+    `TrackRow` defaults `showHeart = false` and no shipped screen enables it.
+    All earlier residuals remain: integration providers for TrackMenu seams,
+    `lookupArtistPhoto`, `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()` and queue-sheet settings; Player share capture
+    host/`PulseImageLoader.RenderSettled`; `PseudoVisualizer` D28/F11 real-FFT
+    wave; MiniPlayer vertical hitSlop approximation; TS
+    `applyMetaOverride`/`armFlight` seams; F7/F10/F29/F30/F32 are `:app`/
+    integration-level.
+  - **Next bounded task:** port the F11 `PseudoVisualizer` behind Player
+    artwork from `src/player/visualizer.ts` + `src/player/PseudoVisualizer.tsx`
+    (24 bars, energy/tempo speed+amplitude mapping, calmest wash when no
+    baked features, deterministic phase/breathing, reduced-motion frozen
+    frame) with deterministic Red→Green Compose tests, then continue remaining
+    documented in-lane residuals. No push performed (runner owns
+    publication).
