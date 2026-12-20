@@ -44,6 +44,7 @@ fun fixtureTrack(
     album: String? = null,
     duration: Double = 200.0,
     source: TrackSource = TrackSource.SAAVN,
+    isRecommended: Boolean = false,
 ): Track = Track(
     id = id,
     title = title,
@@ -53,6 +54,7 @@ fun fixtureTrack(
     source = source,
     year = year,
     album = album,
+    isRecommended = isRecommended,
 )
 
 fun fixturePlaylist(
@@ -131,6 +133,9 @@ class FakePlaybackEnv(
     var surprise: Track? = null
     var surpriseCalls = 0
     var failSurprise = false
+    var intelDisabled: Boolean = false
+    var intelligenceChecks = 0
+    var failIntelligenceCheck = false
 
     override suspend fun toggleFavorite(track: Track) {
         toggledFavorites += track
@@ -176,6 +181,12 @@ class FakePlaybackEnv(
         surpriseCalls += 1
         if (failSurprise) throw IllegalStateException("catalog offline")
         return surprise
+    }
+
+    override suspend fun intelligenceEnabled(): Boolean {
+        intelligenceChecks += 1
+        if (failIntelligenceCheck) throw IllegalStateException("kill switch unreadable")
+        return !intelDisabled
     }
 
     override suspend fun removeFromQueue(trackId: String) {

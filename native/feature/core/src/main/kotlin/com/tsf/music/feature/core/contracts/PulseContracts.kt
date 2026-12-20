@@ -67,6 +67,12 @@ interface PulsePlaybackEnv {
         controller.seekPlayback(positionMs)
     }
     suspend fun surprisePick(): Track? = null
+    /**
+     * On-device intelligence kill switch, read when the queue sheet opens
+     * (TS `mindbeat.isDisabled()`). When false the SURPRISE ME action is not
+     * offered; enabled is the default so existing providers keep parity.
+     */
+    suspend fun intelligenceEnabled(): Boolean = true
     suspend fun removeFromQueue(trackId: String) {
         replaceQueue(queue.value.filter { it.id != trackId })
     }

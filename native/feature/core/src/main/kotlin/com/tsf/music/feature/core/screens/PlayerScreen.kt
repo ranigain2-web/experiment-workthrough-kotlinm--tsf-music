@@ -64,6 +64,7 @@ import com.tsf.music.core.designsystem.hardShadow
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.EqualizerBars
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.LyricsPayload
@@ -178,6 +179,7 @@ fun PlayerScreen(
     var memoryReload by remember { mutableIntStateOf(0) }
     var lastArtTap by remember { mutableLongStateOf(0L) }
     var surpriseBusy by remember { mutableStateOf(false) }
+    var intelOff by remember { mutableStateOf(false) }
 
     val currentNow by rememberUpdatedState(now)
     val sleepEngine = remember {
@@ -231,6 +233,19 @@ fun PlayerScreen(
             songBookmarks = bookmarks.list(track.id)
         } else {
             songBookmarks = emptyList()
+        }
+    }
+
+    // Wave C · C3 — the kill switch is read whenever the queue sheet opens;
+    // SURPRISE ME exists only while intelligence is on.
+    LaunchedEffect(showQueue) {
+        if (!showQueue) return@LaunchedEffect
+        intelOff = try {
+            !env.intelligenceEnabled()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -1040,6 +1055,35 @@ fun PlayerScreen(
                     QueuePill("AUTOPLAY", playwrightAutoplay, "queue-pill-autoplay") { playwrightAutoplay = !playwrightAutoplay }
                     QueuePill(sleepLabel, sleepArmed, "sleep-pill-btn") { showSleep = true }
                 }
+                if (active != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                            .testTag("queue-now-row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        EqualizerBars(size = 16)
+                        Column(modifier = Modifier.weight(1f)) {
+                            MonoText(
+                                active.title,
+                                size = 10.sp,
+                                color = PulseColors.ink,
+                                bold = true,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                            )
+                            MonoText(
+                                active.artist,
+                                modifier = Modifier.padding(top = 2.dp),
+                                size = 9.5.sp,
+                                color = PulseColors.ink60,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 if (upNext.size >= QueueVibe.MIN_TRACKS) {
                     QueueAction("SHUFFLE BY VIBE", "vibe-sort-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
@@ -1077,26 +1121,28 @@ fun PlayerScreen(
                         color = PulseColors.ink40,
                     )
                 }
-                QueueAction("SURPRISE ME", "surprise-me-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                    if (surpriseBusy) return@QueueAction
-                    surpriseBusy = true
-                    scope.launch {
-                        try {
-                            val pick = env.surprisePick()
-                            if (pick == null) {
-                                toastController.show("NO SURPRISE FOUND \u2014 PLAY MORE MUSIC FIRST", "information-circle-outline")
-                            } else {
-                                val rest = queue.filter { it.id != pick.id && it.id != active?.id }
-                                val nextQueue = listOfNotNull(active) + pick + rest
-                                env.replaceQueue(nextQueue)
-                                toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
+                if (!intelOff) {
+                    QueueAction("SURPRISE ME", "surprise-me-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        if (surpriseBusy) return@QueueAction
+                        surpriseBusy = true
+                        scope.launch {
+                            try {
+                                val pick = env.surprisePick()
+                                if (pick == null) {
+                                    toastController.show("NO SURPRISE FOUND \u2014 PLAY MORE MUSIC FIRST", "information-circle-outline")
+                                } else {
+                                    val rest = queue.filter { it.id != pick.id && it.id != active?.id }
+                                    val nextQueue = listOfNotNull(active) + pick + rest
+                                    env.replaceQueue(nextQueue)
+                                    toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (e: Exception) {
+                                toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
+                            } finally {
+                                surpriseBusy = false
                             }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (e: Exception) {
-                            toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
-                        } finally {
-                            surpriseBusy = false
                         }
                     }
                 }
@@ -1134,6 +1180,13 @@ fun PlayerScreen(
                         )
                     }
                 }
+                MonoText(
+                    "PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH",
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    size = 7.5.sp,
+                    color = PulseColors.ink40,
+                    letterSpacing = 0.6.sp,
+                )
                 Spacer(Modifier.height(6.dp))
                 MonoText("TRANSITION", modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), size = 8.5.sp, color = PulseColors.ink60, bold = true)
                 Row(
@@ -1152,6 +1205,13 @@ fun PlayerScreen(
                         )
                     }
                 }
+                MonoText(
+                    "VOLUME FADE AT TRACK END \u00B7 NO AUDIO OVERLAP",
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    size = 7.5.sp,
+                    color = PulseColors.ink40,
+                    letterSpacing = 0.6.sp,
+                )
                 Spacer(Modifier.height(8.dp))
                 Column(
                     modifier = Modifier
@@ -1176,10 +1236,11 @@ fun PlayerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MonoText((i + 1).toString().padStart(2, '0'), size = 10.sp, color = PulseColors.ink40, bold = true)
-                                Artwork(uri = track.artwork, seed = track.id, size = 38.dp)
+                                Artwork(uri = track.artwork, seed = track.id, size = 40.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        track.title.uppercase(Locale.ROOT),
+                                        (if (track.isRecommended) "\u2726 " else "") +
+                                            track.title.uppercase(Locale.ROOT),
                                         color = PulseColors.ink,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.5.sp,
@@ -1315,14 +1376,23 @@ private fun FootButton(label: String, testId: String, onClick: () -> Unit) {
 
 @Composable
 private fun QueuePill(label: String, active: Boolean, testId: String, onClick: () -> Unit) {
-    Box(
+    Row(
         modifier = Modifier
             .background(if (active) PulseColors.acid else PulseColors.paper)
             .border(2.dp, PulseColors.ink)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp)
-            .testTag(testId),
+            .testTag(testId)
+            .semantics { selected = active },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(if (active) PulseColors.orange else PulseColors.ink40)
+                .testTag("$testId-switch"),
+        )
         MonoText(label, size = 8.5.sp, color = PulseColors.ink, bold = true, letterSpacing = 0.8.sp)
     }
 }

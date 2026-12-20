@@ -505,6 +505,104 @@ class PlayerScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F24_player_queueSheetNowRowRecommendedMarkerPillSwitchesAndEngineNotes() {
+        val active = fixtureTrack("t0", title = "Active Song", artist = "Artist Zero")
+        val plain = fixtureTrack("u1", title = "Up Next 1", artist = "Artist One")
+        val recommended = fixtureTrack(
+            "u2",
+            title = "Recommended Track",
+            artist = "Artist Two",
+            isRecommended = true,
+        )
+        val env = playerEnv(
+            track = active,
+            isPlaying = true,
+            queue = listOf(active, plain, recommended),
+        )
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+
+        // NOW row: active track with equalizer + title/artist above NEXT UP.
+        compose.onNodeWithTag("queue-now-row").assertExists()
+        compose.onAllNodesWithTag("equalizer-bars").assertCountEquals(1)
+        compose.onAllNodesWithText("ACTIVE SONG").assertCountEquals(2)
+        compose.onNodeWithText("ARTIST ZERO").assertExists()
+        compose.onNodeWithTag("queue-row-t0").assertDoesNotExist()
+        compose.onNodeWithText("NEXT UP").assertExists()
+
+        // Recommended rows carry the sparkle marker; plain rows do not.
+        compose.onNodeWithText("\u2726 RECOMMENDED TRACK").assertExists()
+        compose.onNodeWithText("UP NEXT 1").assertExists()
+        compose.onNodeWithText("\u2726 UP NEXT 1").assertDoesNotExist()
+
+        // Pills render 8dp square switches and expose selection state.
+        listOf(
+            "queue-pill-smart-shuffle-switch",
+            "queue-pill-autoplay-switch",
+            "sleep-pill-btn-switch",
+        ).forEach { tag -> compose.onNodeWithTag(tag, useUnmergedTree = true).assertExists() }
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-autoplay").assertIsSelected()
+        compose.onNodeWithTag("sleep-pill-btn").assertIsNotSelected()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertIsSelected()
+
+        // Engine limitation notes stay honest under the chip rows.
+        compose.onNodeWithText("PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH").assertExists()
+        compose.onNodeWithText("VOLUME FADE AT TRACK END \u00B7 NO AUDIO OVERLAP").assertExists()
+    }
+
+    @Test
+    fun F24_player_queueSheetReadsKillSwitchOnEveryOpen() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1")))
+        env.intelDisabled = true
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.intelligenceChecks)
+        compose.onNodeWithTag("surprise-me-btn").assertDoesNotExist()
+        compose.onNodeWithTag("concert-share-btn").assertExists()
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+
+        env.intelDisabled = false
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        settle()
+        assertEquals(2, env.intelligenceChecks)
+        compose.onNodeWithTag("surprise-me-btn").assertExists()
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+
+        // A failed kill-switch read fails open: no invented restriction.
+        env.intelDisabled = true
+        env.failIntelligenceCheck = true
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        settle()
+        assertEquals(3, env.intelligenceChecks)
+        compose.onNodeWithTag("surprise-me-btn").assertExists()
+    }
+
+    @Test
     fun F24_player_queueBelowFourHidesVibeSortAndExplainsWhy() {
         val active = fixtureTrack("t0", title = "Active")
         val queue = listOf(active) + (1..3).map { fixtureTrack("u$it") }

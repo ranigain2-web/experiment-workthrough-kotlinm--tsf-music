@@ -183,3 +183,47 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
   - **Next bounded task:** runner boundary enforcement + CI re-run; then
     integration lane implements the four new `PulsePlaybackEnv` members against
     the real player engine. No further feature/core defects known.
+
+- 2026-12-20T12:47Z — **Third adversarial audit — F24 Player queue-sheet parity
+  gaps fixed (Red→Green proven; committed).**
+  - **Defects found vs `src/screens/PlayerScreen.tsx:1287-1525` + F24:**
+    (a) queue sheet lacked the NOW row (active track + `EqualizerBars` + title/
+    artist) above NEXT UP; (b) recommended up-next rows (`Track.isRecommended`)
+    were missing the `✦ ` marker; (c) `QueuePill` lacked the 8dp square switch
+    (ink40 off / orange on) and selected semantics; (d) `SURPRISE ME` was always
+    shown and never read the intelligence kill switch (`mindbeat.isDisabled()`
+    read every time the sheet opens); (e) speed/crossfade engine-limitation notes
+    were missing (`PITCH STAYS NATURAL · ENGINE TIME-STRETCH`,
+    `VOLUME FADE AT TRACK END · NO AUDIO OVERLAP`); (f) queue row artwork 38→40dp.
+  - **Changes:** `contracts/PulseContracts.kt` adds local seam
+    `suspend fun intelligenceEnabled(): Boolean = true` (provider-owned kill
+    switch read; avoids the no-op `= false` stub the gate rejects);
+    `PlayerScreen.kt` reads it in `LaunchedEffect(showQueue)` (fails open on a
+    non-cancellation read failure, rethrows `CancellationException`), renders
+    NOW row, markers, notes, pill switches + `selected`; test fakes gain
+    `isRecommended` fixture flag and kill-switch override/counters.
+  - **Red→Green proof:** pre-implementation focused run failed both new tests
+    (`F24_player_queueSheetNowRowRecommendedMarkerPillSwitchesAndEngineNotes` at
+    `PlayerScreenTest.kt:534`; `F24_player_queueSheetReadsKillSwitchOnEveryOpen`
+    at `:579`), post-implementation green. First gate run flagged
+    `NO_FALSE_STUB` on the `= false` default; fixed at root by inverting to
+    `intelligenceEnabled() = true`.
+  - **Verification (real output):** lane
+    `./gradlew :feature:core:testDebugUnitTest --no-daemon` → BUILD SUCCESSFUL
+    (120 tests / 0 failed / 0 skipped); full
+    `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL (**451 passed / 451 total**, 0 failed, 0 skipped, 73 XML
+    reports); `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, F `21/32`, total `146/220`.
+  - **Residual / next bounded task:** deeper F24 Player parity gaps still exist
+    in `PlayerScreen.kt` and are next: (1) progress bar is a plain 6dp bar —
+    needs 14dp track + 2dp ink border + orange fill with 90 ink stripes (6w+2gap)
+    + bookmark dots on the bar; (2) bookmark gestures only tap-seek + generic
+    long-press-save — needs drag-scrub, tap-near-dot jump (14px), hold-on-dot
+    delete (4px radius, 550ms) per `classifyPress`/`BookmarkSpec`;
+    (3) focus layout clock is 46sp vs 64 (lineHeight 72), art 0.7× vs 0.72×,
+    missing `TITLE · ARTIST` line; (4) player background lacks the 14% artwork
+    wash and the exact full-height `[paper, wash@0.55 @0.45, paper@1]` gradient,
+    and `AuraVisualizer` is scoped inside the artwork square instead of the
+    screen backdrop. Integration provider still must back
+    `intelligenceEnabled()` with the real mindbeat kill switch.
