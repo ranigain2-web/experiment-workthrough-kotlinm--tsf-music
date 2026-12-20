@@ -273,7 +273,20 @@ if [ "$FINAL_RESULT" = "red" ]; then
   else
     echo "Unable to publish WIP branch ${WIP_BRANCH} (exit ${WIP_PUSH_RC})." >&2
   fi
-  ERROR_TAIL="$(tail -n 100 "$GRADLE_LOG" 2>/dev/null || tail -n 100 "$ERROR_LOG")"
+  # Surface the log that actually failed the gate. When Gradle passed
+  # (GRC=0) but the Anti-Cheat invariant gate failed (VRC!=0), the Gradle log
+  # is green noise and hides the real violation — live failure run 50604875301
+  # filed issue #3 with a green assembleDebug tail while the true error was
+  # `HiddenPoWebViewHost.kt:323 [NO_SILENT_CATCH]` from verify_invariants.py.
+  if [ "$VRC" -ne 0 ]; then
+    ERROR_TAIL="$(tail -n 100 "/tmp/opencode-lane-${LANE_ID}-${RUN_ID}.invariants.log" 2>/dev/null)"
+    [ -n "$ERROR_TAIL" ] || ERROR_TAIL="$(tail -n 100 "$ERROR_LOG" 2>/dev/null)"
+  elif [ "$GRC" -ne 0 ]; then
+    ERROR_TAIL="$(tail -n 100 "$GRADLE_LOG" 2>/dev/null)"
+    [ -n "$ERROR_TAIL" ] || ERROR_TAIL="$(tail -n 100 "$ERROR_LOG" 2>/dev/null)"
+  else
+    ERROR_TAIL="$(tail -n 100 "$ERROR_LOG" 2>/dev/null)"
+  fi
   printf -v ISSUE_BODY 'Lane %s failed a required verification gate. WIP branch: `%s` (push exit %s).\n\n```text\n%s\n```' "$LANE_ID" "$WIP_BRANCH" "$WIP_PUSH_RC" "$ERROR_TAIL"
   if ! gh issue create \
     --title "P0: ${LANE_ID} worker gate failed (${RUN_ID})" \
@@ -282,6 +295,22 @@ if [ "$FINAL_RESULT" = "red" ]; then
     echo "Unable to create the required blocker issue for ${LANE_ID}." >&2
   fi
 fi
+
+# Recount open lane blockers AFTER this run's own P0 (if any) was filed, so a
+# single legitimate gate catch (Strike 1) can still self-heal through the chain
+# while Strike 2 (>= 2 open P0-blockers for this lane) still halts the lane
+# cleanly via the 2-strike breaker on the next start. Fail-closed: if the
+# recount itself fails we assume the breaker is tripped and do not chain red.
+OPEN_P0_AFTER="$BREAKER_COUNT"
+if [ "$FINAL_RESULT" = "red" ]; then
+  if OPEN_P0_LIST="$(gh issue list --state open --label "P0-blocker" --label "$ISSUE_LABEL" --json number --limit 100 2>/dev/null)"; then
+    OPEN_P0_AFTER="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' <<< "$OPEN_P0_LIST")"
+    [[ "$OPEN_P0_AFTER" =~ ^[0-9]+$ ]] || OPEN_P0_AFTER=2
+  else
+    OPEN_P0_AFTER=2
+  fi
+fi
+echo "Open lane P0-blockers after run: ${OPEN_P0_AFTER} (pre-run: ${BREAKER_COUNT})"
 
 ARTIFACT="/tmp/artifact-bundle/${ARTIFACT_PREFIX}${RUN_ID}.tar.gz"
 package_logs "$ARTIFACT" "$EVENT_LOG" "$ERROR_LOG" "$GRADLE_LOG" "/tmp/opencode-lane-${LANE_ID}-${RUN_ID}.invariants.log"
@@ -293,8 +322,22 @@ if [ "$RUN_ELAPSED" -lt 180 ]; then
   echo "::notice::Chain brake: worker exited in under 180 seconds."
 elif [ "$REAL_PROGRESS" -eq 0 ]; then
   echo "::notice::Chain brake: no real progress was produced."
-elif [ "$FINAL_RESULT" = "green" ] && [ "$CHAIN_DEPTH" -lt "$MAX_CHAIN" ] && [ -n "${CHAIN_DISPATCH_TOKEN:-}" ]; then
-  echo "Waiting ${COOLDOWN_SECONDS}s before chaining the next worker run."
+elif [ "$CHAIN_DEPTH" -ge "$MAX_CHAIN" ]; then
+  echo "::notice::Chain brake: chain depth cap reached (${CHAIN_DEPTH}/${MAX_CHAIN}); waiting for the next cron."
+elif [ -z "${CHAIN_DISPATCH_TOKEN:-}" ]; then
+  echo "::notice::Chain brake: no CHAIN_DISPATCH_TOKEN; waiting for the next cron."
+elif [ "$FINAL_RESULT" != "green" ] && [ "$OPEN_P0_AFTER" -ge 2 ]; then
+  echo "::notice::Chain brake: 2-strike lane breaker open (${OPEN_P0_AFTER} open P0-blocker issues); lane halted for triage."
+else
+  # Chain when green, or on Strike 1 (a single legitimate gate catch): the
+  # next run starts with BREAKER_COUNT=1, so it rotates to ${HEALING_MODEL} and
+  # (per the worker prompt) recovers the WIP branch and closes the P0 issue.
+  # Strike 2 (>= 2 open P0-blockers) halts via the branch above instead.
+  if [ "$FINAL_RESULT" = "green" ]; then
+    echo "Lane green; waiting ${COOLDOWN_SECONDS}s before chaining the next worker run."
+  else
+    echo "Strike 1 self-heal (${OPEN_P0_AFTER} open P0-blocker); waiting ${COOLDOWN_SECONDS}s before chaining a healing run that rotates to ${HEALING_MODEL} and recovers ${WIP_BRANCH}."
+  fi
   sleep "$COOLDOWN_SECONDS"
   NEXT_DEPTH=$((CHAIN_DEPTH + 1))
   if ! GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-worker.yml \

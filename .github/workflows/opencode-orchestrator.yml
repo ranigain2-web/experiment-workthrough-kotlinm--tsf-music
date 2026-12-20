@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      chain_depth:
+        description: Internal chain counter
+        required: false
+        default: 0
+        type: number
   schedule:
     - cron: "05 */2 * * *"
 
@@ -75,6 +80,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
+          CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
+          FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
+          BUILDER_PAUSED_VAR: ${{ vars.BUILDER_PAUSED || 'false' }}
+          MAX_CHAIN_VAR: ${{ vars.MAX_CHAIN || '8' }}
           CHAIN_DISPATCH_TOKEN: ${{ secrets.CHAIN_DISPATCH_TOKEN }}
         run: bash .github/scripts/run_orchestrator.sh
 

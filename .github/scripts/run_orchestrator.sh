@@ -10,10 +10,21 @@ RUN_ID="${GITHUB_RUN_ID:-local-$(date +%s)}"
 REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#max}"
 BUDGET_MINUTES="${OPENCODE_BUDGET_MINUTES:-105}"
 CHAIN_DISPATCH_TOKEN="${CHAIN_DISPATCH_TOKEN:-}"
+FORCE_RUN="${FORCE_RUN_INPUT:-false}"
+BUILDER_PAUSED="${BUILDER_PAUSED_VAR:-${BUILDER_PAUSED:-false}}"
+CHAIN_DEPTH="${CHAIN_DEPTH_INPUT:-0}"
+MAX_CHAIN="${MAX_CHAIN_VAR:-8}"
+COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-180}"
 COAUTHOR_TRAILER="Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
 [[ "$BUDGET_MINUTES" =~ ^[0-9]+$ ]] || BUDGET_MINUTES=105
 if [ "$BUDGET_MINUTES" -lt 1 ] || [ "$BUDGET_MINUTES" -gt 105 ]; then
   BUDGET_MINUTES=105
+fi
+[[ "$CHAIN_DEPTH" =~ ^[0-9]+$ ]] || CHAIN_DEPTH=0
+[[ "$MAX_CHAIN" =~ ^[0-9]+$ ]] || MAX_CHAIN=8
+[[ "$COOLDOWN_SECONDS" =~ ^[0-9]+$ ]] || COOLDOWN_SECONDS=180
+if [ "$COOLDOWN_SECONDS" -lt 180 ]; then
+  COOLDOWN_SECONDS=180
 fi
 RUN_STARTED="$(date +%s)"
 LANES=(audio ui-core ui-ai)
@@ -22,6 +33,12 @@ EVENT_LOG="/tmp/opencode-orchestrator-${RUN_ID}.jsonl"
 ERROR_LOG="/tmp/opencode-orchestrator-${RUN_ID}.stderr.log"
 : > "$EVENT_LOG"
 : > "$ERROR_LOG"
+
+echo "=== OpenCode orchestrator (${RUN_ID}) ==="
+if [ "$BUILDER_PAUSED" = "true" ] && [ "$FORCE_RUN" != "true" ]; then
+  echo "::notice::BUILDER_PAUSED=true; orchestrator skipped."
+  exit 0
+fi
 
 for label in "P0-blocker" "lane:integration" "lane:audio" "lane:ui-core" "lane:ui-ai" "opencode-builder"; do
   if ! gh label create "$label" --color "B60205" --force >/dev/null 2>&1; then
@@ -258,5 +275,58 @@ package_logs "$ARTIFACT" "/tmp/opencode-orchestrator-${RUN_ID}.gradle.log" \
 prune_artifacts "opencode-orchestrator-" 2
 append_step_summary "Native Kotlin Orchestrator" "$FINAL_RESULT" "$INTEGRATION_BRANCH" \
   "OpenCode=${OC_RC}; Gradle=${GRC}; invariants=${VRC}; merged=${MERGED_LANES[*]:-none}; progress=${REAL_PROGRESS}"
+
+# --- Bounded self-chain -------------------------------------------------------
+# Keep the integration loop alive without waiting on GitHub's slow 2h cron:
+# whenever this run merged at least one lane OR produced real verified progress,
+# dispatch exactly one follow-up orchestrator run after a cooldown so open
+# lane:integration issues (#4-#12) and newly finished worker lanes keep getting
+# cleared. Brakes (any one halts the loop): missing CHAIN_DISPATCH_TOKEN,
+# BUILDER_PAUSED, all waves done, zero progress, fast exit (<180s), chain
+# depth cap, and the 2-strike lane:integration P0-breaker circuit breaker.
+RUN_ELAPSED=$(( $(date +%s) - RUN_STARTED ))
+NEXT_ACTION="waiting-for-cron"
+if [ -z "$CHAIN_DISPATCH_TOKEN" ]; then
+  NEXT_ACTION="no-chain-token (add CHAIN_DISPATCH_TOKEN secret; 2h cron fallback)"
+elif [ "$BUILDER_PAUSED" = "true" ] && [ "$FORCE_RUN" != "true" ]; then
+  NEXT_ACTION="halted (BUILDER_PAUSED=true)"
+elif [ "${#MERGED_LANES[@]}" -eq 0 ] && [ "$REAL_PROGRESS" -eq 0 ]; then
+  NEXT_ACTION="zero-progress-brake (nothing merged or changed; waiting for 2h cron)"
+elif [ "$RUN_ELAPSED" -lt 180 ]; then
+  NEXT_ACTION="fast-exit-brake (${RUN_ELAPSED}s < 180s; waiting for 2h cron)"
+elif [ "$CHAIN_DEPTH" -ge "$MAX_CHAIN" ]; then
+  NEXT_ACTION="chain-cap-reached (${CHAIN_DEPTH}/${MAX_CHAIN}; resets on next 2h cron)"
+else
+  OPEN_WAVES_CHAIN="$(python3 - <<'PY'
+from pathlib import Path
+
+tracker = Path("WHATS_NOT_BUILT.md")
+print(sum(1 for line in tracker.read_text(encoding="utf-8").splitlines() if line.startswith("- [ ] **Wave ")) if tracker.is_file() else 1)
+PY
+)" || OPEN_WAVES_CHAIN=1
+  if [ "$OPEN_WAVES_CHAIN" = "0" ] && [ "$FORCE_RUN" != "true" ]; then
+    NEXT_ACTION="completed (all waves done)"
+  else
+    OPEN_INTEGRATION_BLOCKERS="$(gh issue list --state open --label "P0-blocker" --label "lane:integration" --json number --limit 100 2>/dev/null || echo '[]')"
+    INTEGRATION_BREAKER="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' <<< "$OPEN_INTEGRATION_BLOCKERS" 2>/dev/null || echo 2)"
+    if [ "$INTEGRATION_BREAKER" -ge 2 ]; then
+      NEXT_ACTION="circuit-breaker-tripped (${INTEGRATION_BREAKER} open lane:integration P0-blockers; halt for triage)"
+    else
+      NEXT_DEPTH=$((CHAIN_DEPTH + 1))
+      echo "Waiting ${COOLDOWN_SECONDS}s before chaining orchestrator run ${NEXT_DEPTH}/${MAX_CHAIN}."
+      sleep "$COOLDOWN_SECONDS"
+      if GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-orchestrator.yml \
+        --ref "$INTEGRATION_BRANCH" \
+        -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
+        -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
+        NEXT_ACTION="chained-run-${NEXT_DEPTH}-dispatched"
+      else
+        NEXT_ACTION="chain-dispatch-failed (HTTP error; 2h cron fallback)"
+        echo "::warning::Unable to chain the next orchestrator run."
+      fi
+    fi
+  fi
+fi
+echo "Orchestrator self-chain: ${NEXT_ACTION}"
 
 [ "$FINAL_RESULT" = "green" ]
