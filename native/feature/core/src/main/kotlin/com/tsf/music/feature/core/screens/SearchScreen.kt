@@ -690,19 +690,10 @@ fun SearchScreen(
                             index = i + 1,
                             title = track.title,
                             artist = track.artist,
+                            track = track,
+                            reasonLabel = track.reason,
+                            showHeart = false,
                             onPress = { onPlay(res.tracks, i + 1) },
-                            trailing = {
-                                track.reason?.let { reason ->
-                                    MonoText(
-                                        text = reason,
-                                        modifier = Modifier.testTag("reason-chip"),
-                                        size = 8.sp,
-                                        color = PulseColors.orangeDeep,
-                                        bold = true,
-                                        maxLines = 1,
-                                    )
-                                }
-                            },
                         )
                     }
                 }

@@ -336,28 +336,27 @@ fun PlaylistScreen(
                 } else {
                     Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
                         p.tracks.forEachIndexed { i, track ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    SongRow(
-                                        index = i,
-                                        title = track.title,
-                                        artist = track.artist,
-                                        onPress = { onPlay(p.tracks, i) },
-                                    )
-                                }
-                                Brutal(
-                                    onClick = { removeTrack(track.id) },
-                                    shadow = 0.dp,
-                                    pressOffset = 1.dp,
-                                    modifier = Modifier
-                                        .testTag("crate-remove-${track.id}")
-                                        .semantics { contentDescription = "Remove ${track.title}" },
-                                ) {
-                                    Box(modifier = Modifier.padding(6.dp)) {
-                                        Text("\u2296", color = PulseColors.ink40, fontSize = 20.sp)
+                            SongRow(
+                                index = i,
+                                title = track.title,
+                                artist = track.artist,
+                                track = track,
+                                onPress = { onPlay(p.tracks, i) },
+                                trailing = {
+                                    Brutal(
+                                        onClick = { removeTrack(track.id) },
+                                        shadow = 0.dp,
+                                        pressOffset = 1.dp,
+                                        modifier = Modifier
+                                            .testTag("crate-remove-${track.id}")
+                                            .semantics { contentDescription = "Remove ${track.title}" },
+                                    ) {
+                                        Box(modifier = Modifier.padding(6.dp)) {
+                                            Text("\u2296", color = PulseColors.ink40, fontSize = 20.sp)
+                                        }
                                     }
-                                }
-                            }
+                                },
+                            )
                         }
                     }
                 }

@@ -278,7 +278,7 @@ class CollectionScreenTest : PulseComposeBase() {
         assertEquals(2, source.collectionCalls.size)
         compose.onNodeWithTag("collection-failed").assertDoesNotExist()
         compose.onNodeWithTag("collection-like-all").assertExists()
-        compose.onNodeWithText("Recovered Track").assertExists()
+        compose.onNodeWithText("RECOVERED TRACK").assertExists()
     }
 
     @Test
@@ -450,7 +450,7 @@ class CollectionScreenTest : PulseComposeBase() {
             subtitle = "Artist",
             kind = CollectionKind.ARTIST,
         )
-        val seen = mutableSetOf<String>()
+        val seen = mutableListOf<String>()
         val loader = object : PulseImageLoader {
             @androidx.compose.runtime.Composable
             override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
@@ -473,7 +473,8 @@ class CollectionScreenTest : PulseComposeBase() {
             }
         }
         waitLoaded(3)
-        assertEquals(setOf(artistArt), seen)
+        // Hero uses the artist photo; the single track row legitimately uses its own cover.
+        assertEquals(listOf(artistArt, track.artwork).sorted(), seen.sorted())
         compose.onNodeWithTag("collection-hero-art").assertExists()
     }
 
@@ -488,7 +489,7 @@ class CollectionScreenTest : PulseComposeBase() {
             subtitle = "Artist",
             kind = CollectionKind.ARTIST,
         )
-        val seen = mutableSetOf<String>()
+        val seen = mutableListOf<String>()
         val loader = object : PulseImageLoader {
             @androidx.compose.runtime.Composable
             override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
@@ -512,7 +513,8 @@ class CollectionScreenTest : PulseComposeBase() {
         }
         waitLoaded(3)
         assertEquals(listOf("Asha Bhosle"), source.lookupArtistPhotoCalls)
-        assertEquals(emptySet<String>(), seen)
+        // Only the track row renders its cover; the hero falls back to initials.
+        assertEquals(listOf(track.artwork), seen)
         compose.onNodeWithText("AB", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("track-cover", substring = true).assertDoesNotExist()
     }
@@ -559,7 +561,7 @@ class CollectionScreenTest : PulseComposeBase() {
             subtitle = "Artist",
             kind = CollectionKind.ARTIST,
         )
-        val seen = mutableSetOf<String>()
+        val seen = mutableListOf<String>()
         val loader = object : PulseImageLoader {
             @androidx.compose.runtime.Composable
             override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
@@ -583,7 +585,7 @@ class CollectionScreenTest : PulseComposeBase() {
         }
         waitLoaded(3)
         assertEquals(listOf("Asha Bhosle"), source.lookupArtistPhotoCalls)
-        assertEquals(setOf(photo), seen)
+        assertEquals(listOf(photo, track.artwork).sorted(), seen.sorted())
     }
 
     @Test

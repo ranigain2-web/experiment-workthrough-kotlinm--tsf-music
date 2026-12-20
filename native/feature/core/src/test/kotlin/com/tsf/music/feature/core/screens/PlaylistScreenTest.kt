@@ -61,7 +61,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         compose.onNodeWithText("ROAD CRATE").assertExists()
         compose.onNodeWithText("CRATE \u00B7 2 SONGS").assertExists()
         compose.onAllNodesWithTag("track-row").assertCountEquals(2)
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
         compose.onNodeWithText("ARTIST ONE").assertExists()
 
         compose.onAllNodesWithTag("track-row")[1].performScrollTo().performClick()
@@ -197,7 +197,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(listOf("rem1" to "t1"), source.removedCalls)
         assertEquals(1, source.getPlaylistCalls)
         compose.onNodeWithText("COULD NOT REMOVE THAT TRACK").assertExists()
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
 
         source.removeError = null
         source.removeResult = false
@@ -206,7 +206,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(2, source.removedCalls.size)
         assertEquals(1, source.getPlaylistCalls)
         compose.onNodeWithText("COULD NOT REMOVE THAT TRACK").assertExists()
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
 
         source.removeResult = true
         compose.onNodeWithTag("crate-remove-t1").performScrollTo().performClick()
@@ -214,8 +214,8 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(3, source.removedCalls.size)
         assertEquals(2, source.getPlaylistCalls)
         compose.onNodeWithText("STRUCK FROM THE CRATE").assertExists()
-        compose.onNodeWithText("Song One").assertDoesNotExist()
-        compose.onNodeWithText("Song Two").assertExists()
+        compose.onNodeWithText("SONG ONE").assertDoesNotExist()
+        compose.onNodeWithText("SONG TWO").assertExists()
         assertEquals(listOf(t2), source.playlists["rem1"]?.tracks)
     }
 
@@ -274,7 +274,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         waitLoaded()
         compose.onNodeWithTag("playlist-loading").assertDoesNotExist()
         compose.onNodeWithText("SLOW CRATE").assertExists()
-        compose.onNodeWithText("Loaded Song").assertExists()
+        compose.onNodeWithText("LOADED SONG").assertExists()
         compose.onNodeWithTag("playlist-back").performClick()
         settle()
         assertEquals(1, backs.size)

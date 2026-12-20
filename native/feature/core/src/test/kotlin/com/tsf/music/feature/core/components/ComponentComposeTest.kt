@@ -10,21 +10,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.PlaybackSnapshot
+import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
 import com.tsf.music.feature.core.RecordingController
@@ -35,6 +43,8 @@ import com.tsf.music.feature.core.theme.AuraVisualizer
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.PulseScaffold
 import com.tsf.music.feature.core.ui.PulseTab
+import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.SongRowSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -407,5 +417,258 @@ class ComponentComposeTest : PulseComposeBase() {
         compose.onNodeWithContentDescription("Jump to first line").performClick()
         settle()
         assertEquals(listOf(0.0), seeks)
+    }
+
+    private fun textLayoutForTag(tag: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag(tag, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    private fun boundsOf(tag: String) =
+        compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    @Test
+    fun F11_songRow_defaultShowsArtworkUppercaseTitleAndSubtitle() {
+        val track = fixtureTrack(
+            id = "t1",
+            title = "night drive",
+            artist = "Ravi",
+            artwork = "https://art/1",
+            album = "Midnight",
+        )
+        var presses = 0
+        setPulseContent {
+            SongRow(
+                index = 0,
+                title = track.title,
+                artist = track.artist,
+                track = track,
+                onPress = { presses += 1 },
+            )
+        }
+        val row = boundsOf("track-row")
+        val rowHeight = (row.bottom - row.top).value
+        assertTrue("row must respect 66dp min height: $rowHeight", rowHeight >= 66f - 0.6f)
+        assertEquals(66, SongRowSpec.MIN_HEIGHT_DP)
+        assertEquals(18, SongRowSpec.PADDING_HORIZONTAL_DP)
+        assertEquals(11, SongRowSpec.PADDING_VERTICAL_DP)
+        assertEquals(12, SongRowSpec.GAP_DP)
+        assertEquals(1, SongRowSpec.DIVIDER_HEIGHT_DP)
+        assertEquals("rgba(22,21,19,0.06)", SongRowSpec.RIPPLE_COLOR)
+        assertEquals(280L, SongRowSpec.LONG_PRESS_TIMEOUT_MS)
+        val art = boundsOf("track-artwork")
+        assertEquals(44f, (art.right - art.left).value, 0.6f)
+        assertEquals(44f, (art.bottom - art.top).value, 0.6f)
+        assertEquals(18f, (art.left - row.left).value, 0.6f)
+        assertEquals((rowHeight - 44f) / 2f, (art.top - row.top).value, 0.6f)
+
+        compose.onAllNodesWithText("01", useUnmergedTree = true).assertCountEquals(0)
+        val title = textLayoutForTag("track-title")
+        assertEquals("NIGHT DRIVE", title.layoutInput.text.text)
+        assertEquals(13.5f, title.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(0.2f, title.layoutInput.style.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, title.layoutInput.style.fontWeight)
+        assertEquals(PulseColors.ink, title.layoutInput.style.color)
+        val titleBounds = boundsOf("track-title")
+        assertEquals(12f, (titleBounds.left - art.right).value, 0.6f)
+
+        val sub = textLayoutForTag("track-subtitle")
+        assertEquals("RAVI \u00B7 MIDNIGHT", sub.layoutInput.text.text)
+        assertEquals(10f, sub.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(0.4f, sub.layoutInput.style.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink40, sub.layoutInput.style.color)
+        assertEquals(PulseFonts.spaceMono, sub.layoutInput.style.fontFamily)
+
+        compose.onNodeWithTag("track-row", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals(1, presses)
+    }
+
+    @Test
+    fun F4_F11_songRow_activePlayingSwapsArtworkForInkEqBlock() {
+        val track = fixtureTrack("t2", title = "live song", artist = "Live Artist")
+        setPulseContent {
+            SongRow(
+                index = 0,
+                title = track.title,
+                artist = track.artist,
+                track = track,
+                isActive = true,
+                isPlaying = true,
+            )
+        }
+        compose.onNodeWithTag("track-artwork", useUnmergedTree = true).assertDoesNotExist()
+        val row = boundsOf("track-row")
+        val rowHeight = (row.bottom - row.top).value
+        val eq = boundsOf("track-eq-block")
+        assertEquals(44f, (eq.right - eq.left).value, 0.6f)
+        assertEquals(44f, (eq.bottom - eq.top).value, 0.6f)
+        assertEquals(18f, (eq.left - row.left).value, 0.6f)
+        assertEquals((rowHeight - 44f) / 2f, (eq.top - row.top).value, 0.6f)
+
+        val bars = boundsOf("equalizer-bars")
+        assertEquals(18f, (bars.bottom - bars.top).value, 0.6f)
+        assertEquals(11f, (eq.right - bars.right).value, 0.6f)
+        assertEquals(11f, (eq.bottom - bars.bottom).value, 0.6f)
+
+        val title = textLayoutForTag("track-title")
+        assertEquals(PulseColors.orange, title.layoutInput.style.color)
+
+        val bar0 = boundsOf("equalizer-bar-0")
+        val bar1 = boundsOf("equalizer-bar-1")
+        assertEquals(18f / 5.5f, (bar0.right - bar0.left).value, 0.5f)
+        assertEquals(2.5f, (bar1.left - bar0.right).value, 0.5f)
+        val before = (bar0.bottom - bar0.top).value
+        advance(400)
+        val after = (boundsOf("equalizer-bar-0").bottom - boundsOf("equalizer-bar-0").top).value
+        assertTrue("bar should animate while playing: before=$before after=$after", kotlin.math.abs(after - before) > 0.05f)
+    }
+
+    @Test
+    fun F4_songRow_activePausedEqBarsFreezeAtStaticScales() {
+        val track = fixtureTrack("t2b", title = "paused song", artist = "Artist")
+        setPulseContent {
+            SongRow(
+                index = 0,
+                title = track.title,
+                artist = track.artist,
+                track = track,
+                isActive = true,
+                isPlaying = false,
+            )
+        }
+        val barsBefore = boundsOf("equalizer-bars")
+        val total = (barsBefore.bottom - barsBefore.top).value
+        assertEquals(18f, total, 0.6f)
+        val h0 = boundsOf("equalizer-bar-0").let { (it.bottom - it.top).value }
+        val h1 = boundsOf("equalizer-bar-1").let { (it.bottom - it.top).value }
+        val h2 = boundsOf("equalizer-bar-2").let { (it.bottom - it.top).value }
+        assertEquals(0.3f, h0 / total, 0.08f)
+        assertEquals(0.65f, h1 / total, 0.08f)
+        assertEquals(0.45f, h2 / total, 0.08f)
+        assertEquals(0f, (barsBefore.bottom - boundsOf("equalizer-bar-0").bottom).value, 0.6f)
+
+        advance(500)
+        val barsAfter = boundsOf("equalizer-bars")
+        assertEquals(0f, (barsAfter.bottom - boundsOf("equalizer-bar-0").bottom).value, 0.6f)
+        assertEquals(h1, boundsOf("equalizer-bar-1").let { (it.bottom - it.top).value }, 0.1f)
+    }
+
+    @Test
+    fun F11_songRow_explicitPreviewDownloadReasonAndHeartParity() {
+        val track = fixtureTrack("t3", title = "explicit track", artist = "Artist").copy(
+            explicit = true,
+            previewOnly = true,
+            localUri = "file://cache/t3",
+            isRecommended = true,
+            reason = "Because you skipped",
+        )
+        var fav by mutableStateOf(false)
+        val likes = mutableListOf<Track>()
+        var presses = 0
+        setPulseContent {
+            SongRow(
+                index = 0,
+                title = track.title,
+                artist = track.artist,
+                track = track,
+                showHeart = true,
+                isFavorite = fav,
+                onToggleLike = {
+                    likes += it
+                    fav = !fav
+                },
+                onPress = { presses += 1 },
+            )
+        }
+        val badge = boundsOf("track-explicit")
+        assertEquals(14f, (badge.right - badge.left).value, 0.6f)
+        assertEquals(14f, (badge.bottom - badge.top).value, 0.6f)
+        val badgeText = textLayoutForTag("track-explicit-text")
+        assertEquals("E", badgeText.layoutInput.text.text)
+        assertEquals(9f, badgeText.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(PulseColors.paper, badgeText.layoutInput.style.color)
+        val titleBounds = boundsOf("track-title")
+        assertEquals(6f, (titleBounds.left - badge.right).value, 0.6f)
+
+        boundsOf("track-preview")
+        compose.onNodeWithText("PREVIEW", useUnmergedTree = true).assertExists()
+        val preview = textLayoutForTag("track-preview-text")
+        assertEquals(8.5f, preview.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(1f, preview.layoutInput.style.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink40, preview.layoutInput.style.color)
+
+        boundsOf("track-downloaded")
+        val reason = textLayoutForTag("reason-chip-text")
+        assertEquals("BECAUSE YOU SKIPPED", reason.layoutInput.text.text)
+        assertEquals(8.5f, reason.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(0.8f, reason.layoutInput.style.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, reason.layoutInput.style.fontWeight)
+        assertEquals(PulseColors.ink, reason.layoutInput.style.color)
+
+        val sub = textLayoutForTag("track-subtitle")
+        assertEquals("ARTIST", sub.layoutInput.text.text)
+        boundsOf("track-like")
+        assertEquals("\u2661", textLayoutForTag("track-like-glyph").layoutInput.text.text)
+        compose.onNodeWithTag("track-like", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals(listOf(track), likes)
+        assertEquals("\u2665", textLayoutForTag("track-like-glyph").layoutInput.text.text)
+        assertEquals(PulseColors.orange, textLayoutForTag("track-like-glyph").layoutInput.style.color)
+        assertEquals(0, presses)
+    }
+
+    @Test
+    fun F11_songRow_indexModeReasonLabelOverrideLongPress280AndTrailingOverride() {
+        val track = fixtureTrack("t4", title = "indexed song", artist = "Artist").copy(
+            isRecommended = true,
+            reason = "track reason",
+        )
+        var presses = 0
+        var longPresses = 0
+        setPulseContent {
+            SongRow(
+                index = 0,
+                title = track.title,
+                artist = track.artist,
+                track = track,
+                showArtwork = false,
+                isActive = true,
+                subtitle = "custom subtitle",
+                reasonLabel = "custom reason",
+                showHeart = true,
+                onPress = { presses += 1 },
+                onLongPress = { longPresses += 1 },
+                trailing = { Text("RIGHT SLOT", modifier = Modifier.testTag("custom-right")) },
+            )
+        }
+        compose.onNodeWithTag("track-artwork", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertDoesNotExist()
+        val index = boundsOf("track-index")
+        assertEquals(24f, (index.right - index.left).value, 0.6f)
+        val indexText = textLayoutForTag("track-index")
+        assertEquals("01", indexText.layoutInput.text.text)
+        assertEquals(10f, indexText.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, indexText.layoutInput.style.fontWeight)
+        assertEquals(PulseColors.orange, indexText.layoutInput.style.color)
+
+        val sub = textLayoutForTag("track-subtitle")
+        assertEquals("CUSTOM SUBTITLE", sub.layoutInput.text.text)
+        assertEquals("CUSTOM REASON", textLayoutForTag("reason-chip-text").layoutInput.text.text)
+        compose.onAllNodesWithText("TRACK REASON", useUnmergedTree = true).assertCountEquals(0)
+
+        boundsOf("custom-right")
+        compose.onNodeWithTag("track-like", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("track-row", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals(1, presses)
+        compose.onNodeWithTag("track-row", useUnmergedTree = true)
+            .performTouchInput { longClick(durationMillis = 300) }
+        settle()
+        assertEquals(1, presses)
+        assertEquals(1, longPresses)
     }
 }

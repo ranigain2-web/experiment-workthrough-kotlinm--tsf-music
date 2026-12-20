@@ -304,6 +304,7 @@ fun HomeScreen(
                         index = i,
                         title = track.title,
                         artist = track.artist,
+                        track = track,
                         onPress = { onPlay(shown.trending, i) },
                     )
                 }
@@ -319,6 +320,7 @@ fun HomeScreen(
                         index = null,
                         title = track.title,
                         artist = track.artist,
+                        track = track,
                         onPress = { onPlay(shown.recents, i) },
                     )
                 }
@@ -366,6 +368,7 @@ fun HomeScreen(
                         index = null,
                         title = track.title,
                         artist = track.artist,
+                        track = track,
                         onPress = { onPlay(shown.favorites, i) },
                     )
                 }
@@ -387,6 +390,7 @@ fun HomeScreen(
                     index = null,
                     title = track.title,
                     artist = track.artist,
+                    track = track,
                     onPress = { onPlay(feedBatches, i) },
                 )
             }

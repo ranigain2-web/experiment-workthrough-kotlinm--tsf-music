@@ -74,6 +74,15 @@ class ComponentsPureTest {
         assertEquals("rgba(244,241,234,0.4)", MiniPlayerSpec.ART_BORDER)
         assertEquals(12, MiniPlayerSpec.HORIZONTAL_MARGIN_DP)
 
+        assertEquals(3, EqualizerBarsSpec.BAR_COUNT)
+        assertEquals(listOf(0.3f, 0.65f, 0.45f), EqualizerBarsSpec.RESTING_SCALES)
+        assertEquals(0.25f, EqualizerBarsSpec.MIN_SCALE)
+        assertEquals(2.5f, EqualizerBarsSpec.GAP_DP)
+        assertEquals(2.5f, EqualizerBarsSpec.barWidthDp(10))
+        assertEquals(18f / 5.5f, EqualizerBarsSpec.barWidthDp(18), 0.0001f)
+        assertEquals(listOf(320, 430, 540), (0 until 3).map { EqualizerBarsSpec.riseMs(it) })
+        assertEquals(listOf(290, 380, 470), (0 until 3).map { EqualizerBarsSpec.fallMs(it) })
+
         assertEquals(2200L, ToastSpec.DEFAULT_DURATION_MS)
         assertEquals(220L, ToastSpec.HIDE_MS)
         assertEquals(148, ToastSpec.BOTTOM_OFFSET_DP)

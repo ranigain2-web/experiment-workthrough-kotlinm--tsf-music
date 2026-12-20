@@ -133,7 +133,7 @@ class SearchScreenTest : PulseComposeBase() {
         assertEquals("ravi", source.calls[1].query)
         compose.onNodeWithTag("search-load-more").assertDoesNotExist()
         compose.onNodeWithTag("search-end-note").assertExists()
-        compose.onNodeWithText("Third Song").assertExists()
+        compose.onNodeWithText("THIRD SONG").assertExists()
         assertEquals(listOf(listOf("ravi", "old")), recentsChanges)
     }
 

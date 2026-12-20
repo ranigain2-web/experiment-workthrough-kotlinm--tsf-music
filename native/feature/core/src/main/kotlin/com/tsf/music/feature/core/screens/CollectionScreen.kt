@@ -606,6 +606,7 @@ fun CollectionScreen(
                         index = i,
                         title = track.title,
                         artist = track.artist,
+                        track = track,
                         onPress = { onPlay(trackList, i) },
                     )
                 }
