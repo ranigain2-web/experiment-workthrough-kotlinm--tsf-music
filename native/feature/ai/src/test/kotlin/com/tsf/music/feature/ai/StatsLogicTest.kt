@@ -122,6 +122,45 @@ class StatsLogicTest {
     }
 
     @Test
+    @DisplayName("F21 · streak survives an empty today and breaks only on a missed prior day")
+    fun auditStreakHoldsThroughToday() {
+        val now = statsNow()
+        // TS stats() does not break at i=0: an empty today still counts ending-yesterday streaks.
+        val morning = listOf(statsListen("y1", 1), statsListen("y2", 2))
+        assertEquals(2, statsAudit(morning, emptyList(), now).streakDays, "today empty, yesterday + day -2 consecutive")
+        // A miss at i=1 breaks even when day -2 has a counted listen.
+        val gapYesterday = listOf(statsListen("today", 0), statsListen("d2", 2))
+        assertEquals(1, statsAudit(gapYesterday, emptyList(), now).streakDays, "today only — yesterday gap ends it")
+        // Two empty days (today and yesterday) -> 0 even with day -2 present.
+        assertEquals(0, statsAudit(listOf(statsListen("d2", 2)), emptyList(), now).streakDays)
+        // Sub-30s listens do not extend the streak.
+        val shortToday = listOf(
+            statsListen("short", 0, listenedMs = 29_000.0),
+            statsListen("y1", 1),
+        )
+        assertEquals(1, statsAudit(shortToday, emptyList(), now).streakDays, "29s listen today is not counted")
+    }
+
+    @Test
+    @DisplayName("F21 · audit songs mirrors displayed topTracks (10 cap) and requires a title")
+    fun auditSongsCapped() {
+        val now = statsNow()
+        val twelve = (0 until 12).map { statsListen("song$it", 0) }
+        val audit = statsAudit(twelve, emptyList(), now)
+        assertEquals(12, audit.streams)
+        assertEquals(10, audit.songs, "TS StatsScreen shows ledger.topTracks.length capped at 10")
+
+        val elevenTitledPlusUntitled = (0 until 11).map { statsListen("titled$it", 0) } +
+            statsListen("untitled", 0).copy(title = "")
+        val capped = statsAudit(elevenTitledPlusUntitled, emptyList(), now)
+        assertEquals(12, capped.streams)
+        assertEquals(10, capped.songs, "untitled ids never enter trackAgg; distinct titled still capped at 10")
+
+        val repeats = (0 until 11).map { statsListen("same", 0) }
+        assertEquals(1, statsAudit(repeats, emptyList(), now).songs, "repeated plays of one id are one song")
+    }
+
+    @Test
     @DisplayName("F21 · radar cold caption and deterministic share text")
     fun radarColdAndShare() {
         val empty = computeRadarAxes(emptyProfile(statsNow()), emptyList(), statsNow())
