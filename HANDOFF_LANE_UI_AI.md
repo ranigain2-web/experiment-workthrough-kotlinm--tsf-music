@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 12:41 UTC`
+- **Last updated (UTC):** `2026-12-20 12:56 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -40,16 +40,31 @@ Recovered pure-logic slice (this checkpoint):
       shared/bridge sets.
 - [x] F21 taste radar: 30s gate, saturation clamps, deterministic key/share text, six-spoke geometry.
 
+Slice 1 — adaptive host + Taste screen + DNA export UI (this checkpoint):
+
+- [x] `AiWindow.kt` — `AiWindowSizeClass` (600/840dp breakpoints, invalid ⇒ COMPACT) plus
+      `AiResponsive` host using `BoxWithConstraints` for live re-measure; column count comes from
+      `:core:designsystem.Windowing` (2/4 @720dp) — F12 math is **not** duplicated or edited.
+- [x] F22 **Taste screen** (`TasteScreen.kt`): blend card (SHARE MY DNA CODE + paste field +
+      CREATE BLEND PLAYLIST), belief glance (sessions/artists/ε), artist weight bars with real
+      ×2 boost / mute + MUTED tag, genre/language pills, 5-cell daypart matrix, exactly seven
+      closed reason lines via `reasonLine`, four controls (kill switch, export, data saver, reset).
+      Expanded windows use a two-pane row; phone stacks.
+- [x] F22 `TasteController.kt`: honest per-status toasts (too-young / bad-code / nothing-resolved /
+      failed / created with **resolved** counts only), serverless share via base64url DNA code,
+      real `emptyProfile` reset, `BlendResolver` seam (no shipped fake, no backend).
+- [x] C48/F22 `exportTasteJson`: `{profile, listens(180d), sessions(180d), exportedAt}` —
+      aggregates only, no raw events/URLs/device ids.
+- [x] Compose/Robolectric harness proven (`@get:Rule createAndroidComposeRule<ComponentActivity>()`
+      + `ui-test-manifest`); screen tests assert copy, tags, 7 reason rows and callback wiring.
+
 Still OPEN (bounded next tasks, in this order):
 
 - [ ] Brutalist **Compose screens** wired to `:core:model` / `:core:mindbeat` contracts:
-      AI (deep-link), MindbeatWire, Taste, Stats ("The Audit"), GenreExplorer, Premium.
-- [ ] Taste DNA **JSON/code export UI** (share + paste + create, honest per-status toasts;
-      serverless, `G6` no backend).
-- [ ] `WindowSizeClass` adaptive layouts for the above (`F12` math stays in `:core:designsystem`;
-      do not duplicate or edit it).
-- [ ] Compose/Robolectric screen tests against `:core:model` interfaces (fake `PlayerController`
-      through the stable contract only — no test doubles in release DI, `F30`).
+      AI (thin lazy deep-link), MindbeatWire, Stats ("The Audit"), GenreExplorer, Premium.
+- [ ] Remaining `WindowSizeClass` adaptations for those screens.
+- [ ] Additional Compose/Robolectric screen tests against `:core:model` interfaces (fake
+      `PlayerController` through the stable contract only — no test doubles in release DI, `F30`).
 
 ## 3. Verification evidence (real commands / output)
 
@@ -92,11 +107,25 @@ Still OPEN (bounded next tasks, in this order):
 - `.github/scripts/run_orchestrator.sh` in the WIP was out of scope and was **not** applied.
 - `:feature:core` (ui-core lane) is a separate lane — no files there were read for editing or changed.
 
+### Slice 1 verification (2026-12-20 12:56 UTC)
+
+- `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → **23 tests, 0 failed**
+  (`AiIntelligenceLockTest` 14, `AiWindowTest` 2, `TasteLogicTest` 5, `TasteScreenTest` 2).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → **BUILD SUCCESSFUL**,
+  debug APK assembled.
+- `python3 .github/scripts/verify_invariants.py` → exit 0, **354 passed / 354 total**,
+  0 failed, 0 skipped, Anti-Cheat PASS (`F:9/32`; F22 code+tests exist but the verifier credits
+  the ID only from its display-name lock tests already counted above — no dashboard was edited).
+- During TDD the Compose rule initially NPE'd because `@get:Rule` was omitted (no Activity
+  launched); root-fixed by annotating the rule. `ui-test-manifest` already supplies
+  `ComponentActivity`, so no debug manifest override is needed.
+
 ## 5. Next bounded task (single coherent slice)
 
-Add the **Taste screen** scaffold to `native/feature/ai/` as a pure Composable driven by a
-`@Composable`-safe state holder over `TasteProfile` (boost/mute + belief glance + 7-code reason
-vocabulary + DNA export/share/paste/create entry points), with Robolectric/Compose tests against
-the `:core:model` contracts. Keep it self-contained in `:feature:ai`; re-run
-`:feature:ai:testDebugUnitTest` then the full gate before checkpointing. Do not touch shared
-`:core:*`, `:feature:core`, workflows, or the dashboard.
+Add **Premium + AI thin deep-link screens** to `native/feature/ai/`:
+`PremiumScreen.kt` with the verbatim honest copy `EVERYTHING UNLOCKED. NOTHING TO PAY — TSF MUSIC
+IS FREE.`, five acid-check rows, ink CTA and SEE YOUR SOUND; `AIScreen.kt` as a thin back-header
+deep-link to the Wire with **no top-level Wire import** (F9/FIX-D3), both driven by pure content
+constants and covered by Compose/Robolectric tests. Re-run `:feature:ai:testDebugUnitTest` then
+the full gate before checkpointing. Do not touch shared `:core:*`, `:feature:core`, workflows,
+or the dashboard.
