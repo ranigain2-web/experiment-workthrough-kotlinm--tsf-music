@@ -2,15 +2,14 @@ package com.tsf.music.feature.core.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -31,10 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.tsf.music.core.designsystem.Brutal
 import com.tsf.music.core.designsystem.CssColor
 import com.tsf.music.core.designsystem.MonoText
@@ -135,7 +133,7 @@ fun PlaylistScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .fillMaxHeight(0.45f)
                 .background(Brush.verticalGradient(0f to wash, 0.8f to PulseColors.paper)),
         )
         Column(
@@ -149,17 +147,23 @@ fun PlaylistScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
+                Brutal(
+                    onClick = onBack,
+                    shadow = 0.dp,
+                    pressOffset = 1.dp,
                     modifier = Modifier
-                        .size(38.dp)
-                        .background(PulseColors.paper)
-                        .border(2.dp, PulseColors.ink)
-                        .clickable(onClick = onBack)
                         .testTag("playlist-back")
                         .semantics { contentDescription = "Back" },
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(PulseColors.paper)
+                            .border(2.dp, PulseColors.ink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
+                    }
                 }
                 MonoText(
                     if (p?.aiGenerated == true) "MINDBEAT DISPATCH" else "YOUR CRATE",
@@ -195,13 +199,17 @@ fun PlaylistScreen(
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (p.aiGenerated) {
                         Box(
                             modifier = Modifier
                                 .size(180.dp)
+                                .hardShadow(6.dp, PulseColors.ink)
                                 .background(PulseColors.acid)
                                 .border(2.dp, PulseColors.ink)
                                 .testTag("playlist-ai-art"),
@@ -215,66 +223,77 @@ fun PlaylistScreen(
                                 uri = p.tracks.firstOrNull()?.artwork.orEmpty(),
                                 seed = p.id,
                                 size = 180.dp,
-                                bordered = false,
+                                borderWidth = 2.dp,
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
                     Text(
                         text = p.name.uppercase(Locale.ROOT),
+                        modifier = Modifier.padding(top = 4.dp),
                         color = PulseColors.ink,
                         fontFamily = PulseFonts.display,
-                        fontSize = 25.sp,
+                        fontSize = 26.sp,
+                        lineHeight = 27.sp,
+                        letterSpacing = (-0.2).sp,
+                        textAlign = TextAlign.Center,
                     )
                     val promptText = p.prompt
                     MonoText(
                         "CRATE \u00B7 ${p.tracks.size} SONGS" +
                             (if (!promptText.isNullOrBlank()) " \u00B7 FROM \"${promptText.uppercase(Locale.ROOT)}\"" else ""),
-                        modifier = Modifier.padding(top = 4.dp),
                         size = 10.sp,
                         color = PulseColors.ink60,
                         letterSpacing = 1.sp,
                         maxLines = 2,
                     )
-                    Spacer(Modifier.height(14.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(
+                        Brutal(
+                            onClick = { togglePin() },
+                            shadow = 2.dp,
                             modifier = Modifier
-                                .size(42.dp)
-                                .background(PulseColors.paper2)
-                                .border(2.dp, PulseColors.ink)
-                                .clickable { togglePin() }
                                 .testTag("crate-pin")
                                 .semantics { contentDescription = if (p.pinnedAt != null) "Unpin crate" else "Pin crate" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                if (p.pinnedAt != null) "\u2665" else "\u2661",
-                                color = PulseColors.ink,
-                                fontSize = 18.sp,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(42.dp)
-                                    .background(PulseColors.acid)
-                                    .border(2.dp, PulseColors.ink)
-                                    .clickable(enabled = p.tracks.isNotEmpty()) {
-                                        onPlay(p.tracks.reversed(), 0)
-                                    }
-                                    .testTag("playlist-shuffle")
-                                    .semantics { contentDescription = "Shuffle" },
+                                    .background(PulseColors.paper)
+                                    .border(1.5.dp, PulseColors.ink),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("\u21C4", color = PulseColors.ink, fontSize = 18.sp)
+                                Text(
+                                    if (p.pinnedAt != null) "\u2665" else "\u2661",
+                                    color = PulseColors.ink,
+                                    fontSize = 18.sp,
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Brutal(
+                                onClick = { if (p.tracks.isNotEmpty()) onPlay(p.tracks.reversed(), 0) },
+                                enabled = p.tracks.isNotEmpty(),
+                                shadow = 0.dp,
+                                pressOffset = 1.dp,
+                                modifier = Modifier
+                                    .testTag("playlist-shuffle")
+                                    .semantics { contentDescription = "Shuffle" },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .background(PulseColors.acid)
+                                        .border(2.dp, PulseColors.ink),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\u21C4", color = PulseColors.ink, fontSize = 20.sp)
+                                }
                             }
                             Brutal(
                                 onClick = { if (p.tracks.isNotEmpty()) onPlay(p.tracks, 0) },
@@ -284,10 +303,10 @@ fun PlaylistScreen(
                                 modifier = Modifier.testTag("playlist-play"),
                             ) {
                                 Box(
-                                    modifier = Modifier.size(52.dp).background(PulseColors.ink),
+                                    modifier = Modifier.size(56.dp).background(PulseColors.ink),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("\u25B6", color = PulseColors.acid, fontSize = 21.sp)
+                                    Text("\u25B6", color = PulseColors.acid, fontSize = 22.sp)
                                 }
                             }
                         }
@@ -305,7 +324,7 @@ fun PlaylistScreen(
                             modifier = Modifier.padding(top = 8.dp),
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.display,
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                         )
                         MonoText(
                             "SEARCH FOR SONGS AND USE \"ADD TO PLAYLIST\" FROM A LONG-PRESS",
@@ -317,25 +336,27 @@ fun PlaylistScreen(
                 } else {
                     Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
                         p.tracks.forEachIndexed { i, track ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    SongRow(
-                                        index = i,
-                                        title = track.title,
-                                        artist = track.artist,
-                                        onPress = { onPlay(p.tracks, i) },
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clickable { removeTrack(track.id) }
-                                        .padding(10.dp)
-                                        .testTag("crate-remove-${track.id}")
-                                        .semantics { contentDescription = "Remove ${track.title}" },
-                                ) {
-                                    Text("\u2296", color = PulseColors.ink40, fontSize = 18.sp)
-                                }
-                            }
+                            SongRow(
+                                index = i,
+                                title = track.title,
+                                artist = track.artist,
+                                track = track,
+                                onPress = { onPlay(p.tracks, i) },
+                                trailing = {
+                                    Brutal(
+                                        onClick = { removeTrack(track.id) },
+                                        shadow = 0.dp,
+                                        pressOffset = 1.dp,
+                                        modifier = Modifier
+                                            .testTag("crate-remove-${track.id}")
+                                            .semantics { contentDescription = "Remove ${track.title}" },
+                                    ) {
+                                        Box(modifier = Modifier.padding(6.dp)) {
+                                            Text("\u2296", color = PulseColors.ink40, fontSize = 20.sp)
+                                        }
+                                    }
+                                },
+                            )
                         }
                     }
                 }

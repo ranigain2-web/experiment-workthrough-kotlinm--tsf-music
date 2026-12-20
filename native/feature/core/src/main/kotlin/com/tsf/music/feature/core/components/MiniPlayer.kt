@@ -1,10 +1,7 @@
 package com.tsf.music.feature.core.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -57,10 +54,7 @@ import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.togglePlayback
 import com.tsf.music.feature.core.player.miniDisplay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.sin
 
 /** PULSE mini-bar geometry / timing literals (F25). */
 object MiniPlayerSpec {
@@ -81,38 +75,71 @@ object MiniPlayerSpec {
 fun miniProgressPct(positionMs: Long, durationMs: Long): Double =
     if (durationMs > 0L) min(1.0, positionMs.toDouble() / durationMs.toDouble()) else 0.0
 
-/** 3-bar acid equalizer, ~900ms staggered loop, 12dp tall. */
+/** TS TrackRow `EqualizerBars` literals: staggered rise/fall loops, static at rest. */
+object EqualizerBarsSpec {
+    const val BAR_COUNT = 3
+    const val GAP_DP = 2.5f
+    const val MIN_BAR_WIDTH_DP = 2.5f
+    const val WIDTH_DIVISOR = 5.5f
+    const val MIN_SCALE = 0.25f
+    const val RISE_BASE_MS = 320
+    const val RISE_STEP_MS = 110
+    const val FALL_BASE_MS = 290
+    const val FALL_STEP_MS = 90
+    val RESTING_SCALES = listOf(0.3f, 0.65f, 0.45f)
+
+    fun riseMs(index: Int): Int = RISE_BASE_MS + index * RISE_STEP_MS
+    fun fallMs(index: Int): Int = FALL_BASE_MS + index * FALL_STEP_MS
+    fun barWidthDp(size: Int): Float = maxOf(MIN_BAR_WIDTH_DP, size / WIDTH_DIVISOR)
+}
+
+/** 3-bar acid equalizer — TS TrackRow `EqualizerBars`: staggered loops, static at rest. */
 @Composable
 fun EqualizerBars(
     modifier: Modifier = Modifier,
-    size: Int = 12,
+    size: Int = 14,
     color: Color = PulseColors.acid,
+    playing: Boolean = true,
 ) {
-    val transition = rememberInfiniteTransition(label = "eq")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = MiniPlayerSpec.EQ_BAR_DURATION_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "eqPhase",
-    )
+    val bars = remember { EqualizerBarsSpec.RESTING_SCALES.map { Animatable(it) } }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        bars.forEachIndexed { i, bar ->
+            launch {
+                while (true) {
+                    bar.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = EqualizerBarsSpec.riseMs(i),
+                            easing = LinearEasing,
+                        ),
+                    )
+                    bar.animateTo(
+                        targetValue = EqualizerBarsSpec.MIN_SCALE,
+                        animationSpec = tween(
+                            durationMillis = EqualizerBarsSpec.fallMs(i),
+                            easing = LinearEasing,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    val scales = if (playing) bars.map { it.value } else EqualizerBarsSpec.RESTING_SCALES
     Row(
         modifier = modifier
             .height(size.dp)
             .testTag("equalizer-bars"),
-        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(EqualizerBarsSpec.GAP_DP.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        for (i in 0 until MiniPlayerSpec.EQ_BAR_COUNT) {
-            val wave = abs(sin(phase * 2f * PI.toFloat() + i * (2f * PI.toFloat() / 3f)))
-            val fraction = 0.25f + 0.75f * wave
+        scales.forEachIndexed { i, scale ->
             Box(
                 modifier = Modifier
-                    .width((size / 5.5f).coerceAtLeast(2f).dp)
-                    .height((size * fraction).coerceAtLeast(2f).dp)
-                    .background(color),
+                    .width(EqualizerBarsSpec.barWidthDp(size).dp)
+                    .height((size * scale).dp)
+                    .background(color)
+                    .testTag("equalizer-bar-$i"),
             )
         }
     }

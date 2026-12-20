@@ -1,7 +1,10 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,6 +17,8 @@ import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeCrateSource
 import com.tsf.music.feature.core.FakePaletteSource
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.components.ProvidePulseImageLoader
+import com.tsf.music.feature.core.components.PulseImageLoader
 import com.tsf.music.feature.core.contracts.CrateCollection
 import com.tsf.music.feature.core.fixtureCollection
 import com.tsf.music.feature.core.fixtureTrack
@@ -273,7 +278,7 @@ class CollectionScreenTest : PulseComposeBase() {
         assertEquals(2, source.collectionCalls.size)
         compose.onNodeWithTag("collection-failed").assertDoesNotExist()
         compose.onNodeWithTag("collection-like-all").assertExists()
-        compose.onNodeWithText("Recovered Track").assertExists()
+        compose.onNodeWithText("RECOVERED TRACK").assertExists()
     }
 
     @Test
@@ -432,5 +437,234 @@ class CollectionScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("collection-wash-ai").assertDoesNotExist()
         assert(paletteSource.calls.size > callsBeforePromo)
         assert(paletteSource.calls.all { it == track })
+    }
+
+    @Test
+    fun F20_collection_artistHeroUsesArtistArtworkNeverTrackCover() {
+        val track = fixtureTrack("a1", title = "Song", artwork = "https://cdn.example/track-cover.jpg")
+        val artistArt = "https://c.saavncdn.com/artists/Asha_Bhosle.jpg"
+        val initial = Collection(
+            id = "artist-1",
+            title = "Asha Bhosle",
+            artwork = artistArt,
+            subtitle = "Artist",
+            kind = CollectionKind.ARTIST,
+        )
+        val seen = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                seen += uri
+                Box(modifier)
+            }
+        }
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                CollectionScreen(
+                    source = FakeCrateSource(),
+                    kind = CollectionKind.ARTIST,
+                    id = "artist-1",
+                    title = "Asha Bhosle",
+                    onBack = {},
+                    onPlay = { _, _ -> },
+                    initialCollection = initial,
+                    initialTracks = listOf(track),
+                )
+            }
+        }
+        waitLoaded(3)
+        // Hero uses the artist photo; the single track row legitimately uses its own cover.
+        assertEquals(listOf(artistArt, track.artwork).sorted(), seen.sorted())
+        compose.onNodeWithTag("collection-hero-art").assertExists()
+    }
+
+    @Test
+    fun F20_collection_artistWithoutPhotoUsesInitialsNotTrackCover() {
+        val track = fixtureTrack("a1", title = "Song", artwork = "https://cdn.example/track-cover.jpg")
+        val source = FakeCrateSource().apply { lookupArtistPhotoResult = "" }
+        val initial = Collection(
+            id = "artist-1",
+            title = "Asha Bhosle",
+            artwork = "",
+            subtitle = "Artist",
+            kind = CollectionKind.ARTIST,
+        )
+        val seen = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                seen += uri
+                Box(modifier)
+            }
+        }
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                CollectionScreen(
+                    source = source,
+                    kind = CollectionKind.ARTIST,
+                    id = "artist-1",
+                    title = "Asha Bhosle",
+                    onBack = {},
+                    onPlay = { _, _ -> },
+                    initialCollection = initial,
+                    initialTracks = listOf(track),
+                )
+            }
+        }
+        waitLoaded(3)
+        assertEquals(listOf("Asha Bhosle"), source.lookupArtistPhotoCalls)
+        // Only the track row renders its cover; the hero falls back to initials.
+        assertEquals(listOf(track.artwork), seen)
+        compose.onNodeWithText("AB", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("track-cover", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun F20_collection_artistPhotoLookupErrorFallsBackToInitials() {
+        val track = fixtureTrack("a1", title = "Song", artwork = "https://cdn.example/track-cover.jpg")
+        val source = FakeCrateSource().apply {
+            lookupArtistPhotoError = IllegalStateException("offline")
+        }
+        val initial = Collection(
+            id = "artist-err",
+            title = "Asha Bhosle",
+            artwork = "",
+            subtitle = "Artist",
+            kind = CollectionKind.ARTIST,
+        )
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ARTIST,
+                id = "artist-err",
+                title = "Asha Bhosle",
+                onBack = {},
+                onPlay = { _, _ -> },
+                initialCollection = initial,
+                initialTracks = listOf(track),
+            )
+        }
+        waitLoaded(3)
+        assertEquals(listOf("Asha Bhosle"), source.lookupArtistPhotoCalls)
+        compose.onNodeWithText("AB", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F20_collection_artistPhotoResolvedBySourceWhenArtworkMissing() {
+        val photo = "https://c.saavncdn.com/artists/Asha_resolved.jpg"
+        val track = fixtureTrack("a1", title = "Song", artwork = "https://cdn.example/track-cover.jpg")
+        val source = FakeCrateSource().apply { lookupArtistPhotoResult = photo }
+        val initial = Collection(
+            id = "artist-2",
+            title = "Asha Bhosle",
+            artwork = "",
+            subtitle = "Artist",
+            kind = CollectionKind.ARTIST,
+        )
+        val seen = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                seen += uri
+                Box(modifier)
+            }
+        }
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                CollectionScreen(
+                    source = source,
+                    kind = CollectionKind.ARTIST,
+                    id = "artist-2",
+                    title = "Asha Bhosle",
+                    onBack = {},
+                    onPlay = { _, _ -> },
+                    initialCollection = initial,
+                    initialTracks = listOf(track),
+                )
+            }
+        }
+        waitLoaded(3)
+        assertEquals(listOf("Asha Bhosle"), source.lookupArtistPhotoCalls)
+        assertEquals(listOf(photo, track.artwork).sorted(), seen.sorted())
+    }
+
+    @Test
+    fun F20_collection_artistPhotoSkippedWhenArtworkPresent() {
+        val track = fixtureTrack("a1", title = "Song", artwork = "https://cdn.example/track-cover.jpg")
+        val source = FakeCrateSource().apply { lookupArtistPhotoResult = "https://cdn.example/should-not-use.jpg" }
+        val initial = Collection(
+            id = "artist-3",
+            title = "Asha Bhosle",
+            artwork = "https://c.saavncdn.com/artists/route-art.jpg",
+            subtitle = "Artist",
+            kind = CollectionKind.ARTIST,
+        )
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ARTIST,
+                id = "artist-3",
+                title = "Asha Bhosle",
+                onBack = {},
+                onPlay = { _, _ -> },
+                initialCollection = initial,
+                initialTracks = listOf(track),
+            )
+        }
+        waitLoaded(3)
+        assertEquals(emptyList<String>(), source.lookupArtistPhotoCalls)
+    }
+
+    @Test
+    fun F20_collection_likedHeroRendersOrangeHeartBlock() {
+        val track = fixtureTrack("l1", title = "Liked Song")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), listOf(track))
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "liked-crate",
+                title = "Liked Songs",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-hero-art").assertExists()
+        compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F20_collection_headerActionSizesMatchInvariant() {
+        val track = fixtureTrack("h1", title = "Header Song")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), listOf(track))
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "header-crate",
+                title = "Header Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        fun size(tag: String): Pair<Float, Float> {
+            val b = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            return (b.right - b.left).value to (b.bottom - b.top).value
+        }
+        assertEquals(180f to 180f, size("collection-hero-art"))
+        assertEquals(42f to 42f, size("collection-like-all"))
+        assertEquals(42f to 42f, size("collection-download-crate"))
+        assertEquals(48f to 48f, size("collection-shuffle"))
+        assertEquals(56f to 56f, size("collection-play"))
     }
 }

@@ -318,6 +318,9 @@ class FakeCrateSource : PulseCrateSource {
         }
     var collectionError: Exception? = null
     val collectionCalls = mutableListOf<Triple<CollectionKind, String, String>>()
+    var lookupArtistPhotoResult: String = ""
+    var lookupArtistPhotoError: Exception? = null
+    val lookupArtistPhotoCalls = mutableListOf<String>()
 
     var favoriteIdsResult: Set<String> = emptySet()
     var favoriteIdsError: Exception? = null
@@ -384,6 +387,12 @@ class FakeCrateSource : PulseCrateSource {
         collectionCalls += Triple(kind, id, title)
         collectionError?.let { throw it }
         return collectionHook(kind, id, title)
+    }
+
+    override suspend fun lookupArtistPhoto(name: String): String {
+        lookupArtistPhotoCalls += name
+        lookupArtistPhotoError?.let { throw it }
+        return lookupArtistPhotoResult
     }
 
     override suspend fun search(query: String, limit: Int): List<Track> = searchHook(query, limit)

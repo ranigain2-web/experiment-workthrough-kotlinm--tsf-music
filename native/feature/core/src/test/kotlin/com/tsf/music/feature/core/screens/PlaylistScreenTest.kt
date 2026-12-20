@@ -2,6 +2,7 @@ package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,7 +61,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         compose.onNodeWithText("ROAD CRATE").assertExists()
         compose.onNodeWithText("CRATE \u00B7 2 SONGS").assertExists()
         compose.onAllNodesWithTag("track-row").assertCountEquals(2)
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
         compose.onNodeWithText("ARTIST ONE").assertExists()
 
         compose.onAllNodesWithTag("track-row")[1].performScrollTo().performClick()
@@ -196,7 +197,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(listOf("rem1" to "t1"), source.removedCalls)
         assertEquals(1, source.getPlaylistCalls)
         compose.onNodeWithText("COULD NOT REMOVE THAT TRACK").assertExists()
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
 
         source.removeError = null
         source.removeResult = false
@@ -205,7 +206,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(2, source.removedCalls.size)
         assertEquals(1, source.getPlaylistCalls)
         compose.onNodeWithText("COULD NOT REMOVE THAT TRACK").assertExists()
-        compose.onNodeWithText("Song One").assertExists()
+        compose.onNodeWithText("SONG ONE").assertExists()
 
         source.removeResult = true
         compose.onNodeWithTag("crate-remove-t1").performScrollTo().performClick()
@@ -213,8 +214,8 @@ class PlaylistScreenTest : PulseComposeBase() {
         assertEquals(3, source.removedCalls.size)
         assertEquals(2, source.getPlaylistCalls)
         compose.onNodeWithText("STRUCK FROM THE CRATE").assertExists()
-        compose.onNodeWithText("Song One").assertDoesNotExist()
-        compose.onNodeWithText("Song Two").assertExists()
+        compose.onNodeWithText("SONG ONE").assertDoesNotExist()
+        compose.onNodeWithText("SONG TWO").assertExists()
         assertEquals(listOf(t2), source.playlists["rem1"]?.tracks)
     }
 
@@ -273,7 +274,7 @@ class PlaylistScreenTest : PulseComposeBase() {
         waitLoaded()
         compose.onNodeWithTag("playlist-loading").assertDoesNotExist()
         compose.onNodeWithText("SLOW CRATE").assertExists()
-        compose.onNodeWithText("Loaded Song").assertExists()
+        compose.onNodeWithText("LOADED SONG").assertExists()
         compose.onNodeWithTag("playlist-back").performClick()
         settle()
         assertEquals(1, backs.size)
@@ -298,5 +299,48 @@ class PlaylistScreenTest : PulseComposeBase() {
         compose.onNodeWithText("IT MAY HAVE BEEN DELETED \u2014 GO BACK TO YOUR CRATES").assertExists()
         compose.onNodeWithTag("crate-pin").assertDoesNotExist()
         compose.onNodeWithTag("playlist-play").assertDoesNotExist()
+    }
+
+    @Test
+    fun F20_playlist_headerActionSizesMatchInvariant() {
+        val t1 = fixtureTrack("t1", title = "Song One")
+        val source = FakeCrateSource().apply {
+            playlists["sizes"] = fixturePlaylist("sizes", name = "Sizes Crate", tracks = listOf(t1))
+        }
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "sizes",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        fun size(tag: String): Pair<Float, Float> {
+            val b = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            return (b.right - b.left).value to (b.bottom - b.top).value
+        }
+        assertEquals(42f to 42f, size("crate-pin"))
+        assertEquals(48f to 48f, size("playlist-shuffle"))
+        assertEquals(56f to 56f, size("playlist-play"))
+    }
+
+    @Test
+    fun F20_playlist_aiArtBlockIs180() {
+        val source = FakeCrateSource().apply {
+            playlists["ai2"] = fixturePlaylist("ai2", name = "AI Crate", aiGenerated = true)
+        }
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "ai2",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        val ai = compose.onNodeWithTag("playlist-ai-art").getUnclippedBoundsInRoot()
+        assertEquals(180f, (ai.right - ai.left).value, 0.5f)
+        assertEquals(180f, (ai.bottom - ai.top).value, 0.5f)
     }
 }

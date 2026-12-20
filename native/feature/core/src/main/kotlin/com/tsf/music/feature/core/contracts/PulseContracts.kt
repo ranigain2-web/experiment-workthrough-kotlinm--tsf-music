@@ -245,6 +245,12 @@ interface PulseCrateSource {
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String): Boolean
     suspend fun setPlaylistPinned(id: String, pinned: Boolean): Boolean
     suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection
+    /**
+     * Resolve an artist's genuine photo by name (TS `lookupArtistPhoto`).
+     * Returns "" when the provider has no photo; the UI then falls back to
+     * the artist's initials stamp instead of an unrelated track cover.
+     */
+    suspend fun lookupArtistPhoto(name: String): String = ""
     suspend fun search(query: String, limit: Int): List<Track>
     suspend fun artistTracks(artist: String): List<Track>
     suspend fun favoriteIds(): Set<String>

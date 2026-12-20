@@ -18,6 +18,13 @@ Behavior is ported from the shipped TypeScript in `src/` and locked by `tests/`:
 - `src/components/ParallaxArtwork.tsx` + `tests/waved_d1_parallax_locks.test.ts` —
   drift `clamp(scrollY*0.15, ±20)`, gates visible ∧ ¬reduceMotion ∧ ¬dataSaver,
   inner art oversized `size + 40` clipped at ±20, plain Artwork when gated (F27).
+- `src/components/TrackRow.tsx` — TrackRow + EqualizerBars literals: row h18/v11,
+  gap 12, minHeight 66, 1dp ink16 divider, paper/paper2 pressed/ripple
+  `rgba(22,21,19,0.06)`, long-press 280ms; index vs 44dp art vs active ink EQ
+  block; 14dp E badge; uppercase titles/subtitles; explicit/preview/download/
+  reason/heart/right slots; EqualizerBars resting 0.3/0.65/0.45, stagger
+  320+i*110 rise / 290+i*90 fall to 0.25, gap 2.5, width max(2.5, size/5.5)
+  (F4/F11).
 - `src/player/singalong.ts` + karaoke/singalong locks — parseLrc (offset,
   multi-stamp expansion, fraction truncation, sort), activeLrcIndex,
   withWordSpans integer char-weighted 1ms-floor allocation, activeWord,
@@ -708,3 +715,194 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     lane adds the `LibraryScreen` stats navigation callback and backs the
     existing provider seams. No further known in-lane defects; no push
     performed (runner owns publication).
+
+- 2026-12-20T14:44Z — **Thirteenth slice — F20 Collection/Playlist detail
+  parity (artist photo/initials, artwork stamp, header chrome; Red→Green
+  proven; local checkpoint).**
+  - **F20 artist-hero defect fixed (`CollectionScreen.kt`):** artist pages
+    previously fell through to `tracks.firstOrNull()?.artwork`, showing an
+    unrelated song cover; TS comment explicitly forbids this. `heroArt` now
+    follows `isArtist ? collection.artwork || artistPhoto : tracks[0]?.artwork
+    || collection.artwork`. `PulseCrateSource` gained
+    `suspend fun lookupArtistPhoto(name: String): String = ""` (honest empty
+    default; UI falls back to initials), invoked only for artists after load,
+    only when route artwork is blank, rethrowing `CancellationException` and
+    falling back to initials on provider error. Passes
+    `initials = collection.title` to `Artwork` for artists. Liked collections
+    use the new `liked = true` orange heart block.
+  - **`Artwork.kt` aligned to `src/components/Artwork.tsx`:** added
+    `initials: String? = null` and `liked: Boolean = false`; stamp renders
+    only when `initials` is explicitly supplied (no guessed seed initials),
+    word initials strip `[^A-Za-z0-9 ]` before taking the first two words
+    (`"Jean-Luc Picard"` → `"JL"`, `"A. R. Rahman"` → `"AR"`), glyph size
+    `max(12, size * 0.3)`, stamp color ink/display/letterSpacing 0.5, music
+    note fallback with no `initials`, hatch `#E3E0D4`, image block paper2,
+    border drawn via Compose border only (removed duplicate drawRect stroke).
+  - **F20 detail chrome parity (`CollectionScreen.kt`, `PlaylistScreen.kt`):**
+    - Header card: padding horizontal 18 / vertical 8, gap 12; 180dp art +
+      6dp ink hard shadow + 2dp ink border (Playlist AI art also wears the
+      6dp ink shadow); title 26sp / lineHeight 27 / letterSpacing -0.2 /
+      marginTop 4 / center; wash `fillMaxHeight(0.45f)` matching TS
+      `bottom: '55%'` (was 280/260dp fixed).
+    - Actions: left/right gaps 12/14, paddingTop 8; like/download/pin 42dp
+      paper with 1.5dp ink border + 2dp hard shadow; shuffle 48dp acid,
+      shadow 0, pressOffset 1; play FAB 56dp ink, shadow 4 orange, 22sp acid
+      play glyph. INVARIANTS F20 `acid shuffle 48 + ink play FAB 56` now
+      holds on both screens.
+    - Back buttons are `Brutal(shadow 0, pressOffset 1)` around the 38dp
+      paper/2dp-ink chevron box.
+    - Playlist: empty title 16sp; remove control is `Brutal(shadow 0,
+      pressOffset 1)` with 20sp glyph and 6dp padding.
+    - Collection top albums: `ShelfCard`-equivalent 140dp cover with 140dp
+      hard shadow/border and 36dp ink play FAB (acid 13sp play) offset 2dp;
+      seed `artist-album-${c.id}`; Archivo-700 12.5sp uppercase title
+      letterSpacing 0.3 + mono 9.5 subtitle; section rules 1.5dp ink16.
+    - Timeline chips: 2dp ink border, padding 14/8, centered, gap 2; header
+      rule 1.5dp ink16; row gap 8.
+  - **Tests added (10, all green):** `CollectionScreenTest` ×7
+    (`F20_collection_artistHeroUsesArtistArtworkNeverTrackCover`,
+    `F20_collection_artistWithoutPhotoUsesInitialsNotTrackCover`,
+    `F20_collection_artistPhotoLookupErrorFallsBackToInitials`,
+    `F20_collection_artistPhotoResolvedBySourceWhenArtworkMissing`,
+    `F20_collection_artistPhotoSkippedWhenArtworkPresent`,
+    `F20_collection_likedHeroRendersOrangeHeartBlock`,
+    `F20_collection_headerActionSizesMatchInvariant`);
+    `PlaylistScreenTest` ×2
+    (`F20_playlist_headerActionSizesMatchInvariant`,
+    `F20_playlist_aiArtBlockIs180`); `ComponentsPureTest` ×1
+    (`f20_artworkInitials`). `FakeCrateSource` gained
+    `lookupArtistPhotoResult/Error/Calls` hooks.
+    Red proof: first batch (8 tests) ran against the pre-fix code and failed
+    6 (Collection artistHero / artistWithoutPhoto / artistPhotoResolved /
+    likedHero / headerSizes + Playlist headerSizes); the two negative/regression
+    locks (`artistPhotoSkippedWhenArtworkPresent`, `aiArtBlockIs180`) passed
+    by design. Two additional tests (`artistPhotoLookupErrorFallsBackToInitials`
+    and `f20_artworkInitials`) landed with the fix and are green. Existing
+    deterministic reverse-order shuffle expectations were intentionally kept.
+  - **Verification (real output, this run):**
+    - Baseline before edits (fresh full run): `./gradlew testDebugUnitTest
+      assembleDebug` → BUILD SUCCESSFUL, 742 passed / 742 total, 118 XML,
+      0 failed / 0 skipped; gate exit 0 / `PASS (0 stubs, 0 forbidden RNG)`,
+      verified `208/220`, F `27/32`.
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **146 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**752 passed / 752 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 14:44 UTC`).
+  - **Residual / out-of-lane blockers (unchanged + new provider wiring):**
+    - Integration provider must override `PulseCrateSource.lookupArtistPhoto`
+      with the real `:core:network` lookup (`Artists.kt` already implements
+      `lookupArtistPhoto` / `sanitizeArtistImage` / caches). Until wired,
+      artist pages with blank route artwork fall back to the honest initials
+      stamp rather than a track cover.
+    - `SongRow` in `PulseScaffold.kt` remains a simplified `TrackRow`
+      (no 44dp art / 66dp min height / EQ bars / 1dp ink16 divider /
+      explicit badge/preview/download/reason/heart slots) and long-press
+      `TrackMenu` is still absent on Playlist/Collection — shared-row +
+      cross-lane menu-seam work, not silently faked.
+    - Earlier residuals: `LibraryScreen` stats no-op (no navigation callback),
+      Player SAVE → `TrackMenu` / SHARE capture-after-2s, queue-sheet SMART
+      VOL / HAPTICS / GENRE + smartShuffle/autoplay persistence, VIBE strip
+      `sessionReadout`/`vibeShift`, `PseudoVisualizer` D28 real-FFT wave,
+      `PulsePlaybackEnv` shuffle/repeat + `intelligenceEnabled()` provider
+      wiring; F7/F10/F29/F30/F32 remain `:app`/integration-level outside this
+      lane's allowed path.
+  - **Next bounded task:** integration lane wires `lookupArtistPhoto` (backed
+    by `:core:network`) plus the existing provider seams above; runner owns
+    boundary enforcement + CI re-run. In-lane candidate for a later slice is
+    `SongRow` → TS `TrackRow` visual parity (art/EQ/minHeight/divider/slots)
+    without changing existing screen action contracts. No push performed.
+
+- 2026-12-20T15:21Z — **Fourteenth slice — `SongRow` → TS `TrackRow` parity + TS
+  `EqualizerBars` (Red→Green proven; local checkpoint).**
+  - **`SongRow` rewritten (`ui/PulseScaffold.kt`):** added `SongRowSpec` literals
+    + upgraded composable. Row: `fillMaxWidth`, `defaultMinSize(66.dp)`, horizontal
+    padding 18 / vertical 11, gap 12, 1dp `ink16` bottom rule drawn behind,
+    paper background (`paper2` while pressed), Material ripple
+    `rgba(22,21,19,0.06)`, and a `LocalViewConfiguration` override giving
+    `combinedClickable` the TS 280ms long-press timeout. Leading: index mode only
+    when `index != null && !showArtwork` (24dp width, 10sp monoBold, ink40 / orange
+    active, `01`-style zero pad); artwork mode 44dp `Artwork(uri=track.artwork,
+    seed=track.id)`; active swaps art for a 44dp ink block with 11dp end/bottom
+    padding holding 18dp `EqualizerBars(playing=isPlaying)`. Meta: optional 14dp
+    ink `E` badge (9sp paper monoBold) + 6dp gap before uppercase Archivo-700
+    13.5sp ls0.2 title (orange active, ellipsized); custom `reasonLabel` acid chip
+    between title and subRow, recommended fallback chip after subRow only when
+    no `reasonLabel` (pH6 pV1 mt3, 8.5sp monoBold ls0.8 uppercase); subRow mt2
+    with orange `↓` 11sp mr4 when `downloaded` (default from `track.localUri`),
+    bordered `PREVIEW` tag (8.5sp monoBold ls1, mr5, pH4 pV1, ink40) when
+    `previewOnly`, and uppercase mono 10sp ls0.4 ink40 subtitle defaulting to
+    `artist · album` with `subtitle` override. Side row gap 8: `trailing`/TS
+    `right` override wins over `showHeart` heart toggle (19sp `♥` orange favorite
+    / `♡` ink40, 6dp hit padding, `onToggleLike(track)`). Legacy title/artist/
+    index/onPress/trailing callers remain compatible; explicit line heights
+    approximate RN ~1.2 line boxes (default row content ~30dp → 66dp on device).
+  - **`EqualizerBars` parity (`components/MiniPlayer.kt`):** added `playing:
+    Boolean = true` and `EqualizerBarsSpec` (3 bars, resting 0.3/0.65/0.45,
+    min scale 0.25, rise 320+i*110ms, fall 290+i*90ms, gap 2.5dp, width
+    max(2.5, size/5.5)). Playing uses per-bar independent `Animatable` loops
+    (seamless 0.25→1→0.25 after the first rise from resting); paused renders
+    static resting scales and launches no loop. Default size is TS 14; existing
+    `MiniPlayer` (size 12) and `PlayerScreen` (size 16) caller args unchanged;
+    tags `equalizer-bars` / `equalizer-bar-i` added.
+  - **Screen wiring (no action-contract changes):** Home trending/recents/
+    favorites/feed rows pass `track`; Search passes `track`, `reasonLabel =
+    track.reason`, `showHeart = false` (reason chip moved from trailing
+    orangeDeep text into the TS acid meta chip, count/tag preserved);
+    Collection passes `track` (rows now legitimately render their own 44dp
+    covers); Playlist passes `track` and moves its remove `Brutal` into
+    `SongRow` `trailing`/right slot (remove wins over row click, tags
+    `crate-remove-*` preserved).
+  - **Tests:** 5 new `ComponentComposeTest` locks
+    (`F11_songRow_defaultShowsArtworkUppercaseTitleAndSubtitle`,
+    `F4_F11_songRow_activePlayingSwapsArtworkForInkEqBlock`,
+    `F4_songRow_activePausedEqBarsFreezeAtStaticScales`,
+    `F11_songRow_explicitPreviewDownloadReasonAndHeartParity`,
+    `F11_songRow_indexModeReasonLabelOverrideLongPress280AndTrailingOverride`)
+    + `ComponentsPureTest` `EqualizerBarsSpec` literal locks. Screen tests keep
+    mixed-case fixtures and now assert uppercase row titles to prove the
+    transform (Top Song card unchanged). Collection artist-photo tests now
+    compare the full render URL multiset so they still prove the hero uses the
+    artist photo / resolved photo / initials while allowing the single row's own
+    cover. Robolectric quirk noted honestly: fake fonts layout ~35dp text lines
+    regardless of sp/lineHeight, so default row measures ~94dp in Robolectric;
+    tests assert the 66dp minHeight spec + actual ≥66, exact 44dp art/centering
+    and all TS literals rather than claiming a 66dp Robolectric measurement.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **151 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**758 passed / 758 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:21 UTC`).
+  - **Residual / out-of-lane blockers:** `SongRow` now supports `isActive`,
+    `isPlaying`, `isFavorite`, `onToggleLike`, `downloaded` and `onLongPress`
+    (280ms) at component level, but Home/Search/Collection/Playlist screens do
+    not pass active/favorite/download state because their feature-local source
+    seams do not expose playback/favorites/downloads (Collection's
+    `PulseCrateSource` has `isDownloaded`/`favoriteIds` but rows are not wired;
+    TrackMenu on long-press remains absent on Playlist/Collection). TS
+    `TrackRow`'s F5 metadata-override display lens (`applyMetaOverride`) and
+    cinema `armFlight` artwork-rect handoff have no in-repo `:feature:core`
+    seam, so rows render Track fields directly and do not arm flight; need
+    integration/cross-lane seam wiring. Earlier residuals unchanged:
+    `lookupArtistPhoto` provider wiring, `LibraryScreen` stats callback, Player
+    SAVE→TrackMenu / SHARE capture-after-2s, queue-sheet SMART VOL/HAPTICS/GENRE
+    + smartShuffle/autoplay persistence, VIBE strip `sessionReadout`/`vibeShift`,
+    `PseudoVisualizer` D28 real-FFT wave, `PulsePlaybackEnv` shuffle/repeat +
+    `intelligenceEnabled()` provider implementations; F7/F10/F29/F30/F32 remain
+    `:app`/integration-level.
+  - **Next bounded task:** runner boundary enforcement + CI re-run; integration
+    lane wires the provider seams above and cross-screen playback/favorite/
+    download state into `SongRow`. Next in-lane bounded slice after integration:
+    remaining F24 Player visual parity gaps (focus clock 46→64sp/lineHeight 72
+    with `TITLE · ARTIST` line and art 0.72×, full-height 14% artwork wash +
+    `[paper, wash@0.55@0.45, paper]` backdrop, single full-screen
+    `AuraVisualizer` layer). No push performed (runner owns publication).
