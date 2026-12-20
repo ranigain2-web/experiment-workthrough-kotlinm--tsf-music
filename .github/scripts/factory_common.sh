@@ -1,6 +1,86 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+# --- Model policy (Upgrade 2) -----------------------------------------------
+# Single source of truth for the factory's free-model policy. The Muse Amber
+# fallback is resolved DYNAMICALLY from `opencode models` at runtime — an ID
+# is never hardcoded, so an unlisted/renamed model can never be selected.
+FACTORY_BASE_MODEL="opencode/deepseek-v4.1-flash-free"
+
+# Emit the live `opencode models` catalog (empty string when unavailable).
+factory_models_catalog() {
+  opencode models 2>/dev/null || true
+}
+
+# Resolve the Muse Amber free fallback from the live catalog: prefer a 1.1
+# free entry, then any muse-amber. If Muse Amber is absent (or the catalog is
+# unavailable), fall back cleanly to the DeepSeek V4.1 Flash base model.
+resolve_muse_amber_model() {
+  local catalog candidate
+  catalog="$(factory_models_catalog)"
+  if [ -n "$catalog" ]; then
+    candidate="$(printf '%s\n' "$catalog" | python3 -c '
+import re
+import sys
+
+best = None
+for line in sys.stdin.read().splitlines():
+    match = re.search(r"\S*muse\S*amber\S*", line, flags=re.I)
+    if match is None:
+        continue
+    model_id = match.group(0)
+    score = 0
+    if re.search(r"1\.1", model_id, flags=re.I):
+        score += 2
+    if re.search(r"free", model_id, flags=re.I):
+        score += 1
+    key = (-score, len(model_id), model_id)
+    if best is None or key < best[0]:
+        best = (key, model_id)
+if best is not None:
+    print(best[1])
+' 2>/dev/null || true)"
+    if [ -n "$candidate" ]; then
+      echo "$candidate"
+      return 0
+    fi
+  fi
+  echo "$FACTORY_BASE_MODEL"
+}
+
+# Next lighter variant in the #high -> #xhigh -> base chain. Empty when the
+# model has no `#variant` suffix left to fall back from.
+next_variant_fallback() {
+  local model="$1"
+  case "$model" in
+    *"#high") echo "${model%#*}#xhigh" ;;
+    *"#xhigh"|"#"*) echo "${model%%#*}" ;;
+    *) echo "" ;;
+  esac
+}
+
+# --- Anti-429 chain cooldown (Upgrade 4) -------------------------------------
+# Base cooldown + random 0-180s jitter, trimmed to the remaining job window
+# so a long run is never killed by the GitHub job timeout while sleeping
+# (the chained dispatch would be lost). Echoes the sleep seconds on success;
+# returns 1 when the window cannot fit even the base cooldown (caller brakes
+# and waits for the next cron).
+chain_cooldown_seconds() {
+  local cooldown="$1"
+  local run_started="$2"
+  local job_timeout_seconds="$3"
+  local window_left sleep_sec
+  window_left=$(( run_started + job_timeout_seconds - 90 - $(date +%s) ))
+  if [ "$window_left" -lt "$cooldown" ]; then
+    return 1
+  fi
+  sleep_sec=$((cooldown + RANDOM % 181))
+  if [ "$sleep_sec" -gt "$window_left" ]; then
+    sleep_sec="$window_left"
+  fi
+  echo "$sleep_sec"
+}
+
 run_opencode_live() {
   local model="$1"
   local budget_minutes="$2"
@@ -41,6 +121,17 @@ for line in sys.stdin:
 '
   local -a pipeline_status=("${PIPESTATUS[@]}")
   return "${pipeline_status[0]}"
+}
+
+# Detect a fast-fail rate-limit (429 / provider.free-limit) from the OpenCode
+# JSONL event log and stderr log. $1 = event log, $2 = stderr log, $3 = elapsed
+# seconds, $4 = max elapsed for a "fast" fail.
+opencode_hit_rate_limit() {
+  local event_log="$1" stderr_log="$2" elapsed="$3" max_elapsed="$4"
+  [ "$elapsed" -lt "$max_elapsed" ] || return 1
+  [ -f "$event_log" ] || [ -f "$stderr_log" ] || return 1
+  { cat "$event_log" 2>/dev/null || true; cat "$stderr_log" 2>/dev/null || true; } \
+    | grep -qiE 'provider\.free-limit|free.?limit|"429"|\b429\b' 2>/dev/null
 }
 
 prune_artifacts() {

@@ -7,7 +7,7 @@ source .github/scripts/factory_common.sh
 
 INTEGRATION_BRANCH="native-kotlin-compose"
 RUN_ID="${GITHUB_RUN_ID:-local-$(date +%s)}"
-REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#max}"
+REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#high}"
 BUDGET_MINUTES="${OPENCODE_BUDGET_MINUTES:-45}"
 [[ "$BUDGET_MINUTES" =~ ^[0-9]+$ ]] || BUDGET_MINUTES=45
 if [ "$BUDGET_MINUTES" -lt 1 ] || [ "$BUDGET_MINUTES" -gt 45 ]; then

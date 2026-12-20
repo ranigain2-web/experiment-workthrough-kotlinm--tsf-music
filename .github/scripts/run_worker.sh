@@ -22,27 +22,27 @@ if lane is None:
     raise SystemExit(f"Unknown lane: {sys.argv[1]}")
 print(config["integration_branch"])
 print(config["default_model"])
-print(config["healing_model"])
 print(lane["branch"])
 print(lane["handoff"])
 print(lane["artifact_prefix"])
 print(lane["issue_label"])
 print(lane["scope"])
+print(" ".join(lane.get("target_slices", [])))
 print(*lane["allowed_paths"], sep="\n")
 PY
 )
-if [ "${#LANE_CONFIG[@]}" -lt 10 ]; then
+if [ "${#LANE_CONFIG[@]}" -lt 9 ]; then
   echo "Unable to load valid lane configuration for ${LANE_ID}." >&2
   exit 2
 fi
 INTEGRATION_BRANCH="${LANE_CONFIG[0]}"
 DEFAULT_MODEL="${LANE_CONFIG[1]}"
-HEALING_MODEL="${LANE_CONFIG[2]}"
-LANE_BRANCH="${LANE_CONFIG[3]}"
-HANDOFF_FILE="${LANE_CONFIG[4]}"
-ARTIFACT_PREFIX="${LANE_CONFIG[5]}"
-ISSUE_LABEL="${LANE_CONFIG[6]}"
-LANE_SCOPE="${LANE_CONFIG[7]}"
+LANE_BRANCH="${LANE_CONFIG[2]}"
+HANDOFF_FILE="${LANE_CONFIG[3]}"
+ARTIFACT_PREFIX="${LANE_CONFIG[4]}"
+ISSUE_LABEL="${LANE_CONFIG[5]}"
+LANE_SCOPE="${LANE_CONFIG[6]}"
+TARGET_SLICES="${LANE_CONFIG[7]}"
 ALLOWED_PATHS=("${LANE_CONFIG[@]:8}")
 COAUTHOR_TRAILER="Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
 
@@ -71,14 +71,14 @@ CHAIN_DEPTH="${CHAIN_DEPTH_INPUT:-0}"
 MAX_CHAIN="${MAX_CHAIN_VAR:-8}"
 BUDGET_MINUTES="${OPENCODE_BUDGET_MINUTES:-105}"
 REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-$DEFAULT_MODEL}"
-COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-180}"
+COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-480}"
 [[ "$CHAIN_DEPTH" =~ ^[0-9]+$ ]] || CHAIN_DEPTH=0
 [[ "$MAX_CHAIN" =~ ^[0-9]+$ ]] || MAX_CHAIN=8
 [[ "$BUDGET_MINUTES" =~ ^[0-9]+$ ]] || BUDGET_MINUTES=105
 if [ "$BUDGET_MINUTES" -lt 1 ] || [ "$BUDGET_MINUTES" -gt 105 ]; then
   BUDGET_MINUTES=105
 fi
-[[ "$COOLDOWN_SECONDS" =~ ^[0-9]+$ ]] || COOLDOWN_SECONDS=180
+[[ "$COOLDOWN_SECONDS" =~ ^[0-9]+$ ]] || COOLDOWN_SECONDS=480
 if [ "$COOLDOWN_SECONDS" -lt 180 ]; then
   COOLDOWN_SECONDS=180
 fi
@@ -129,10 +129,62 @@ if git ls-remote --exit-code --heads origin "$LANE_BRANCH" >/dev/null 2>&1; then
   git fetch origin "+refs/heads/${LANE_BRANCH}:refs/remotes/origin/${LANE_BRANCH}" || exit 2
   REMOTE_LANE_SHA="$(git rev-parse "origin/${LANE_BRANCH}")"
   git checkout -B "$LANE_BRANCH" "origin/${LANE_BRANCH}" || exit 2
-  if ! git rebase "origin/${INTEGRATION_BRANCH}"; then
-    git rebase --abort
-    echo "Unable to rebase ${LANE_BRANCH} onto ${INTEGRATION_BRANCH}." >&2
-    exit 1
+  # --- Stale-lane hygiene (Upgrade 5) ---------------------------------------
+  # If the lane branch carries NO unique content beyond the integration tip
+  # (already merged, or only divergent handoff/telemetry noise), hard-reset it
+  # onto the integration tip instead of rebasing: this permanently kills the
+  # "lane/<id> merge conflict" loop (live loop: issues #15/#25/#26) because a
+  # replayed handoff-only commit can never conflict again.
+  UNIQUE_COMMITS="$(git rev-list --count "origin/${INTEGRATION_BRANCH}..origin/${LANE_BRANCH}")"
+  UNIQUE_CODE_COMMITS="$(git log --format='%H' "origin/${INTEGRATION_BRANCH}..origin/${LANE_BRANCH}" -- . ':!HANDOFF_LANE_*.md' | wc -l | tr -d ' ')"
+  if [ "$UNIQUE_COMMITS" -eq 0 ]; then
+    echo "Lane branch ${LANE_BRANCH} has no unique commits; fast-forwarding to ${INTEGRATION_BRANCH}."
+    git reset --hard "origin/${INTEGRATION_BRANCH}" || exit 2
+  elif [ "$UNIQUE_CODE_COMMITS" -eq 0 ]; then
+    echo "Lane branch ${LANE_BRANCH} carries only handoff-doc commits; hard-resetting onto ${INTEGRATION_BRANCH} to end the replay loop."
+    git reset --hard "origin/${INTEGRATION_BRANCH}" || exit 2
+  elif ! git rebase "origin/${INTEGRATION_BRANCH}"; then
+    # Conflicts confined to the lane's own handoff file are auto-resolved by
+    # keeping the LANE side (during a rebase the replayed lane commit is
+    # `--ours`), then the rebase continues cleanly. Each replayed lane commit
+    # can conflict separately, so resolution loops until the rebase finishes.
+    # Any CODE conflict still aborts honestly.
+    REBASE_RESOLVED=0
+    while true; do
+      CONFLICT_FILES="$(git diff --name-only --diff-filter=U || true)"
+      HANDOFF_ONLY=1
+      if [ -z "$CONFLICT_FILES" ]; then
+        HANDOFF_ONLY=0
+      fi
+      while IFS= read -r conflict_path; do
+        [ -n "$conflict_path" ] || continue
+        if [ "$conflict_path" != "$HANDOFF_FILE" ]; then
+          HANDOFF_ONLY=0
+        fi
+      done <<< "$CONFLICT_FILES"
+      if [ "$HANDOFF_ONLY" -eq 1 ] && [ -n "$CONFLICT_FILES" ]; then
+        echo "Rebase conflict confined to ${HANDOFF_FILE}; keeping the lane handoff and continuing."
+        # During a rebase the replayed LANE commit is `--theirs` (verified:
+        # stage2/ours = integration, stage3/theirs = lane), so `--theirs`
+        # keeps the lane's handoff content.
+        git checkout --theirs -- "$HANDOFF_FILE" 2>/dev/null || git checkout --theirs -- "$CONFLICT_FILES"
+        git add -- "$CONFLICT_FILES"
+        if GIT_EDITOR=true git rebase --continue; then
+          REBASE_RESOLVED=1
+          break
+        fi
+        # The next replayed commit conflicted too; loop and re-examine it.
+      else
+        git rebase --abort
+        echo "Unable to rebase ${LANE_BRANCH} onto ${INTEGRATION_BRANCH} (code conflicts)." >&2
+        exit 1
+      fi
+    done
+    if [ "$REBASE_RESOLVED" -eq 1 ]; then
+      echo "Handoff-only conflict(s) auto-resolved; rebase completed cleanly."
+    fi
+  else
+    echo "Lane rebased cleanly onto ${INTEGRATION_BRANCH}."
   fi
 else
   git checkout -B "$LANE_BRANCH" "origin/${INTEGRATION_BRANCH}" || exit 2
@@ -143,10 +195,75 @@ BASE_COMMIT="$(git merge-base HEAD "origin/${LANE_BRANCH}" 2>/dev/null || git me
 echo "INITIAL_HEAD=${INITIAL_HEAD}"
 echo "BASE_COMMIT=${BASE_COMMIT}"
 
+# --- Lane-completion short-circuit (Upgrade 1) -------------------------------
+# Exit with 0 LLM calls when every target slice of this lane is already 100%
+# covered by passing JUnit evidence AND the lane has zero open P0-blocker /
+# P1-bug issues. The check runs on the synced lane branch (integration tip +
+# lane work), so a lane that already pushed its final green slice is never
+# re-opened for quota-burning no-op sessions. Fresh Gradle evidence is
+# generated first (deterministic build, still 0 LLM calls) because a clean
+# CI checkout has no build/test-results XML yet. Fail-open (run the lane) on
+# any tooling error: a broken check must never mask real lane work.
+if [ "$FORCE_RUN" != "true" ]; then
+  LANE_CHECK_JSON="/tmp/lane-check-${LANE_ID}-${RUN_ID}.json"
+  LANE_CHECK_LOG="/tmp/lane-check-${LANE_ID}-${RUN_ID}.gradle.log"
+  (cd native && ./gradlew testDebugUnitTest --no-daemon --quiet --console=plain) > "$LANE_CHECK_LOG" 2>&1
+  LANE_CHECK_GRC=$?
+  if [ "$LANE_CHECK_GRC" -eq 0 ] && python3 .github/scripts/verify_invariants.py --report-json "$LANE_CHECK_JSON" > "/tmp/lane-check-${LANE_ID}-${RUN_ID}.verify.log" 2>&1; then
+    OPEN_P0P1_COUNT="$(gh issue list --state open --label "P0-blocker" --label "$ISSUE_LABEL" --json number --limit 100 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo unknown)"
+    OPEN_P1_COUNT="$(gh issue list --state open --label "P1-bug" --label "$ISSUE_LABEL" --json number --limit 100 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo unknown)"
+    LANE_COMPLETE="$(python3 - "$LANE_CHECK_JSON" "$TARGET_SLICES" "$OPEN_P0P1_COUNT" "$OPEN_P1_COUNT" <<'PY'
+import json
+import re
+import sys
+
+try:
+    report = json.loads(open(sys.argv[1], encoding="utf-8").read())
+    target_slices = [s for s in sys.argv[2].split() if s]
+    p0_count = sys.argv[3]
+    p1_count = sys.argv[4]
+    verified = set(report["junit"]["verified_ids"])
+    if report["junit"]["failed"] > 0 or report["junit"]["total"] == 0:
+        print("no")
+        sys.exit(0)
+    if p0_count == "unknown" or p1_count == "unknown" or int(p0_count) + int(p1_count) > 0:
+        print("no")
+        sys.exit(0)
+    doc = open("docs/native-port/INVARIANTS.md", encoding="utf-8", errors="ignore").read()
+    canonical = set(re.findall(r"^\s*-\s+([A-G]\d+)\s*[·\-:]", doc, flags=re.M))
+    slices_done = []
+    for slice_id in target_slices:
+        done = sum(1 for i in verified if i.startswith(slice_id))
+        total = sum(1 for i in canonical if i.startswith(slice_id))
+        if total == 0 or done < total:
+            print("no")
+            sys.exit(0)
+        slices_done.append(f"{slice_id}:{done}/{total}")
+    print("yes " + " ".join(slices_done))
+except Exception:
+    print("no")
+PY
+)" || LANE_COMPLETE="no"
+    if [[ "$LANE_COMPLETE" == yes* ]]; then
+      echo "::notice::Lane ${LANE_ID} is 100% complete with 0 open P0/P1 issues — exiting cleanly with 0 LLM calls. (${LANE_COMPLETE#yes })"
+      append_step_summary "OpenCode lane ${LANE_ID}" "skipped-complete" "$LANE_BRANCH" "All target slices at 100% (${TARGET_SLICES// /,}); 0 open P0/P1 issues"
+      exit 0
+    else
+      echo "Lane ${LANE_ID} not yet complete (coverage check said: ${LANE_COMPLETE}); continuing."
+    fi
+  else
+    echo "Lane-completion precheck did not pass cleanly (Gradle=${LANE_CHECK_GRC}); continuing — a real violation may exist for this lane to fix."
+  fi
+fi
+
 ACTIVE_MODEL="$REQUESTED_MODEL"
 if [ "$BREAKER_COUNT" -eq 1 ]; then
+  # Strike-1 self-healing rotates the MODEL (not just the variant) to break
+  # single-model blind spots. Muse Amber 1.1 is resolved live from
+  # `opencode models`; if it is absent the base DeepSeek model is used.
+  HEALING_MODEL="$(resolve_muse_amber_model)"
   ACTIVE_MODEL="$HEALING_MODEL"
-  echo "::notice::Strike 1 active; rotating to ${ACTIVE_MODEL}."
+  echo "::notice::Strike 1 active; rotating to ${ACTIVE_MODEL} (resolved live from the opencode model catalog)."
 fi
 
 PROMPT_FILE="/tmp/opencode-worker-${RUN_ID}.md"
@@ -174,11 +291,43 @@ OPENCODE_STARTED="$(date +%s)"
 run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
 OC_RC=$?
 OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
-if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ] && [[ "$ACTIVE_MODEL" == *"#"* ]]; then
-  ACTIVE_MODEL="${ACTIVE_MODEL%%#*}"
-  echo "::warning::OpenCode exited in under 60 seconds; retrying model variant fallback ${ACTIVE_MODEL}."
-  run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
-  OC_RC=$?
+# Fast-fail variant fallback (<60s): #high -> #xhigh -> base model.
+if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
+  VARIANT_FALLBACK="$(next_variant_fallback "$ACTIVE_MODEL")"
+  if [ -n "$VARIANT_FALLBACK" ]; then
+    ACTIVE_MODEL="$VARIANT_FALLBACK"
+    echo "::warning::OpenCode exited in under 60 seconds; retrying variant fallback ${ACTIVE_MODEL}."
+    OPENCODE_STARTED="$(date +%s)"
+    run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
+    OC_RC=$?
+    OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+    if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
+      SECOND_FALLBACK="$(next_variant_fallback "$ACTIVE_MODEL")"
+      if [ -n "$SECOND_FALLBACK" ]; then
+        ACTIVE_MODEL="$SECOND_FALLBACK"
+        echo "::warning::Variant fallback failed fast too; retrying ${ACTIVE_MODEL}."
+        OPENCODE_STARTED="$(date +%s)"
+        run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
+        OC_RC=$?
+        OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+      fi
+    fi
+  fi
+fi
+# 429 / provider.free-limit mid-run retry (<120s): rotate once to the live
+# resolved Muse Amber model so the lane does not burn its whole chain slot on
+# a shared-IP rolling rate-limit window before falling through to the gates.
+if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
+  RATE_LIMIT_FALLBACK="$(resolve_muse_amber_model)"
+  if [ "$RATE_LIMIT_FALLBACK" != "$ACTIVE_MODEL" ]; then
+    echo "::warning::OpenCode hit a free-tier rate limit in ${OPENCODE_ELAPSED}s; retrying once with ${RATE_LIMIT_FALLBACK}."
+    OPENCODE_STARTED="$(date +%s)"
+    run_opencode_live "$RATE_LIMIT_FALLBACK" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
+    OC_RC=$?
+    OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+  else
+    echo "::warning::OpenCode hit a free-tier rate limit and no alternate free model is available; falling through to gates."
+  fi
 fi
 
 if ! bash .github/scripts/enforce_lane_boundary.sh "$BASE_COMMIT" "origin/${INTEGRATION_BRANCH}" "${ALLOWED_PATHS[@]}"; then
@@ -330,21 +479,32 @@ elif [ "$FINAL_RESULT" != "green" ] && [ "$OPEN_P0_AFTER" -ge 2 ]; then
   echo "::notice::Chain brake: 2-strike lane breaker open (${OPEN_P0_AFTER} open P0-blocker issues); lane halted for triage."
 else
   # Chain when green, or on Strike 1 (a single legitimate gate catch): the
-  # next run starts with BREAKER_COUNT=1, so it rotates to ${HEALING_MODEL} and
-  # (per the worker prompt) recovers the WIP branch and closes the P0 issue.
-  # Strike 2 (>= 2 open P0-blockers) halts via the branch above instead.
+  # next run starts with BREAKER_COUNT=1, so it rotates to the live-resolved
+  # Muse Amber healing model and (per the worker prompt) recovers the WIP
+  # branch and closes the P0 issue. Strike 2 (>= 2 open P0-blockers) halts
+  # via the branch above instead.
   if [ "$FINAL_RESULT" = "green" ]; then
-    echo "Lane green; waiting ${COOLDOWN_SECONDS}s before chaining the next worker run."
+    echo "Lane green; waiting ${COOLDOWN_SECONDS}s (+ jitter) before chaining the next worker run."
   else
-    echo "Strike 1 self-heal (${OPEN_P0_AFTER} open P0-blocker); waiting ${COOLDOWN_SECONDS}s before chaining a healing run that rotates to ${HEALING_MODEL} and recovers ${WIP_BRANCH}."
+    echo "Strike 1 self-heal (${OPEN_P0_AFTER} open P0-blocker); waiting ${COOLDOWN_SECONDS}s (+ jitter) before chaining a healing run that rotates to the live-resolved Muse Amber model and recovers ${WIP_BRANCH}."
   fi
-  sleep "$COOLDOWN_SECONDS"
-  NEXT_DEPTH=$((CHAIN_DEPTH + 1))
-  if ! GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-worker.yml \
-    --ref "$INTEGRATION_BRANCH" \
-    -f lane="$LANE_ID" -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
-    -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
-    echo "::warning::Unable to chain the next worker run."
+  # Anti-429 cooldown: base + random 0-180s jitter so chained runs never
+  # re-enter the exact same rolling rate-limit window on shared Azure egress
+  # IPs. Trimmed to the remaining job window; if the window cannot fit the
+  # base cooldown, brake and let the cron re-enter instead.
+  WORKER_JOB_TIMEOUT_SECONDS=7800
+  if SLEEP_SEC="$(chain_cooldown_seconds "$COOLDOWN_SECONDS" "$RUN_STARTED" "$WORKER_JOB_TIMEOUT_SECONDS")"; then
+    echo "Sleeping ${SLEEP_SEC}s (cooldown ${COOLDOWN_SECONDS}s + jitter)."
+    sleep "$SLEEP_SEC"
+    NEXT_DEPTH=$((CHAIN_DEPTH + 1))
+    if ! GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-worker.yml \
+      --ref "$INTEGRATION_BRANCH" \
+      -f lane="$LANE_ID" -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
+      -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
+      echo "::warning::Unable to chain the next worker run."
+    fi
+  else
+    echo "::notice::Chain brake: remaining job window cannot fit the ${COOLDOWN_SECONDS}s cooldown; waiting for the next cron."
   fi
 fi
 

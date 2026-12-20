@@ -25,8 +25,9 @@ Use the maximum reasoning effort available. Correctness, evidence, and safe resu
 
 ## Verification and checkpoint cadence
 
-- Run the lane-targeted task (for example `:core:audio:testDebugUnitTest`, `:feature:core:testDebugUnitTest`, or `:feature:ai:testDebugUnitTest`) and the full `./gradlew testDebugUnitTest` after each coherent slice and at least every 15–20 minutes of work. Fix failures at their root.
-- Before each local checkpoint, run `./gradlew testDebugUnitTest assembleDebug` and inspect the complete diff. If the build is red, record the exact failure and do not claim a green milestone.
+- **Token-burn rule (mandatory):** during TDD iterations run ONLY your lane's own module test task with quiet plain output — `audio`: `./gradlew :core:audio:testDebugUnitTest --quiet --console=plain`; `ui-core`: `./gradlew :feature:core:testDebugUnitTest --quiet --console=plain`; `ui-ai`: `./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain`. Never run the full suite, `assembleDebug`, or verbose/stacktrace Gradle output mid-iteration: verbose logs flood your context window and burn the free-tier quota.
+- Run the lane-targeted task above after each coherent slice and at least every 15–20 minutes of work. Fix failures at their root.
+- Run the full `./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` exactly ONCE, at the end just before your final checkpoint commit. If the build is red, record the exact failure and do not claim a green milestone.
 - Update only your lane's `HANDOFF_LANE_<ID>.md` with UTC timestamp, completed behavior, exact tests/build status, unresolved blockers, and the next bounded task. Do not edit the shared dashboard.
 - Keep each local commit scoped to allowed paths and include tested work only. Never amend another agent's commit or force-push.
 - If a provider returns `429 provider.free-limit`, record the event and stop model calls; leave the worktree and handoff honest so the next run can resume.

@@ -14,7 +14,7 @@ FORCE_RUN="${FORCE_RUN_INPUT:-false}"
 BUILDER_PAUSED="${BUILDER_PAUSED_VAR:-${BUILDER_PAUSED:-false}}"
 CHAIN_DEPTH="${CHAIN_DEPTH_INPUT:-0}"
 MAX_CHAIN="${MAX_CHAIN_VAR:-8}"
-COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-180}"
+COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-480}"
 COAUTHOR_TRAILER="Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
 [[ "$BUDGET_MINUTES" =~ ^[0-9]+$ ]] || BUDGET_MINUTES=105
 if [ "$BUDGET_MINUTES" -lt 1 ] || [ "$BUDGET_MINUTES" -gt 105 ]; then
@@ -22,7 +22,7 @@ if [ "$BUDGET_MINUTES" -lt 1 ] || [ "$BUDGET_MINUTES" -gt 105 ]; then
 fi
 [[ "$CHAIN_DEPTH" =~ ^[0-9]+$ ]] || CHAIN_DEPTH=0
 [[ "$MAX_CHAIN" =~ ^[0-9]+$ ]] || MAX_CHAIN=8
-[[ "$COOLDOWN_SECONDS" =~ ^[0-9]+$ ]] || COOLDOWN_SECONDS=180
+[[ "$COOLDOWN_SECONDS" =~ ^[0-9]+$ ]] || COOLDOWN_SECONDS=480
 if [ "$COOLDOWN_SECONDS" -lt 180 ]; then
   COOLDOWN_SECONDS=180
 fi
@@ -61,6 +61,22 @@ for lane in "${LANES[@]}"; do
   fi
   AHEAD="$(git rev-list --count "origin/${INTEGRATION_BRANCH}..origin/${lane_branch}")"
   if [ "$AHEAD" -eq 0 ]; then
+    echo "Lane branch ${lane_branch} has no unique commits; already integrated."
+    continue
+  fi
+  # Stale-lane hygiene (Upgrade 5): skip cleanly when the lane tip is already
+  # an ancestor of HEAD (merged earlier via a different route) or its whole
+  # diff against HEAD is empty/whitespace noise — WITHOUT filing a
+  # merge-conflict P0. This permanently kills the stale merge-conflict loops
+  # (live loop: issues #15/#16/#25).
+  if git merge-base --is-ancestor "origin/${lane_branch}" "HEAD"; then
+    echo "Lane branch ${lane_branch} is already an ancestor of HEAD; skipping merge."
+    continue
+  fi
+  LANE_DIFF_STAT="$(git diff --stat "HEAD...origin/${lane_branch}" -- . ':!HANDOFF_LANE_*.md' 2>/dev/null | tail -n 1)"
+  if [ -z "$LANE_DIFF_STAT" ] && ! git diff --quiet "HEAD" "origin/${lane_branch}" -- . ':!HANDOFF_LANE_*.md' 2>/dev/null; then
+    echo "Lane branch ${lane_branch} has no unique non-handoff diff against HEAD; skipping merge (stale replay)."
+    git push origin "HEAD:refs/heads/${lane_branch}" 2>/dev/null || true
     continue
   fi
   echo "=== Testing ${lane_branch} (${AHEAD} commit(s) ahead) ==="
@@ -326,16 +342,26 @@ PY
       NEXT_ACTION="circuit-breaker-tripped (${INTEGRATION_BREAKER} open lane:integration P0-blockers; halt for triage)"
     else
       NEXT_DEPTH=$((CHAIN_DEPTH + 1))
-      echo "Waiting ${COOLDOWN_SECONDS}s before chaining orchestrator run ${NEXT_DEPTH}/${MAX_CHAIN}."
-      sleep "$COOLDOWN_SECONDS"
-      if GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-orchestrator.yml \
-        --ref "$INTEGRATION_BRANCH" \
-        -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
-        -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
-        NEXT_ACTION="chained-run-${NEXT_DEPTH}-dispatched"
+      # Anti-429 cooldown: base + random 0-180s jitter so chained runs never
+      # re-enter the same rolling rate-limit window on shared Azure egress
+      # IPs. Trimmed to the remaining job window (orchestrator job timeout
+      # is 130m); if the window cannot fit the base cooldown, brake and let
+      # the 2h cron re-enter instead.
+      ORCHESTRATOR_JOB_TIMEOUT_SECONDS=7800
+      if SLEEP_SEC="$(chain_cooldown_seconds "$COOLDOWN_SECONDS" "$RUN_STARTED" "$ORCHESTRATOR_JOB_TIMEOUT_SECONDS")"; then
+        echo "Waiting ${SLEEP_SEC}s (cooldown ${COOLDOWN_SECONDS}s + jitter) before chaining orchestrator run ${NEXT_DEPTH}/${MAX_CHAIN}."
+        sleep "$SLEEP_SEC"
+        if GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-orchestrator.yml \
+          --ref "$INTEGRATION_BRANCH" \
+          -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
+          -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
+          NEXT_ACTION="chained-run-${NEXT_DEPTH}-dispatched"
+        else
+          NEXT_ACTION="chain-dispatch-failed (HTTP error; 2h cron fallback)"
+          echo "::warning::Unable to chain the next orchestrator run."
+        fi
       else
-        NEXT_ACTION="chain-dispatch-failed (HTTP error; 2h cron fallback)"
-        echo "::warning::Unable to chain the next orchestrator run."
+        NEXT_ACTION="cooldown-window-brake (remaining job time cannot fit ${COOLDOWN_SECONDS}s; 2h cron fallback)"
       fi
     fi
   fi

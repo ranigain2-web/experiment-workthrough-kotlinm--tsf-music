@@ -1,7 +1,6 @@
 {
   "integration_branch": "native-kotlin-compose",
-  "default_model": "opencode/deepseek-v4.1-flash-free#max",
-  "healing_model": "opencode/hy4-flash-free",
+  "default_model": "opencode/deepseek-v4.1-flash-free#high",
   "build_command": "cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace",
   "lanes": [
     {
@@ -10,6 +9,7 @@
       "handoff": "HANDOFF_LANE_AUDIO.md",
       "artifact_prefix": "opencode-lane-audio-",
       "issue_label": "lane:audio",
+      "target_slices": ["D", "A"],
       "allowed_paths": [
         "native/core/audio/",
         "HANDOFF_LANE_AUDIO.md"
@@ -22,6 +22,7 @@
       "handoff": "HANDOFF_LANE_UI_CORE.md",
       "artifact_prefix": "opencode-lane-ui-core-",
       "issue_label": "lane:ui-core",
+      "target_slices": ["F"],
       "allowed_paths": [
         "native/feature/core/",
         "HANDOFF_LANE_UI_CORE.md"
@@ -34,6 +35,7 @@
       "handoff": "HANDOFF_LANE_UI_AI.md",
       "artifact_prefix": "opencode-lane-ui-ai-",
       "issue_label": "lane:ui-ai",
+      "target_slices": ["F"],
       "allowed_paths": [
         "native/feature/ai/",
         "HANDOFF_LANE_UI_AI.md"

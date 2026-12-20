@@ -1,16 +1,39 @@
 #!/usr/bin/env bash
 set -uo pipefail
 # Industrial-grade 24/7 Self-Chaining OpenCode v2 Kotlin Builder & Critic
+# (Legacy manual-dispatch wrapper; the 5-runner orchestrator/workers/tester
+# factory owns all scheduled cadences.)
 # Features:
-#   - Cross-model self-healing on Strike 1 (DeepSeek V4.1 Flash -> HY4 Flash 1M)
+#   - Cross-model self-healing on Strike 1 (DeepSeek V4.1 Flash -> live-resolved Muse Amber)
 #   - Deterministic anti-cheat & JUnit XML invariant verifier (verify_invariants.py)
 #   - Auto-Critic QA mode every Nth chained run
 #   - Gzip + auto-prune artifacts (latest 3 runs) + 6 hard safety brakes
 # NOTE: Intentionally NO `set -e` so non-zero OpenCode exits NEVER skip gates or pushes.
 
 BRANCH="native-kotlin-compose"
-REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#max}"
-HEALING_MODEL="opencode/hy4-flash-free"
+REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#high}"
+# Legacy script: kept manual-dispatch-only; healing model is resolved live
+# from `opencode models` (Muse Amber 1.1 free when present, else DeepSeek base).
+HEALING_MODEL="$(command -v opencode >/dev/null 2>&1 && opencode models 2>/dev/null | python3 -c '
+import re
+import sys
+
+best = None
+for line in sys.stdin.read().splitlines():
+    match = re.search(r"\S*muse\S*amber\S*", line, flags=re.I)
+    if match is None:
+        continue
+    model_id = match.group(0)
+    score = 0
+    if re.search(r"1\.1", model_id, flags=re.I):
+        score += 2
+    if re.search(r"free", model_id, flags=re.I):
+        score += 1
+    key = (-score, len(model_id), model_id)
+    if best is None or key < best[0]:
+        best = (key, model_id)
+print(best[1] if best is not None else "opencode/deepseek-v4.1-flash-free")
+' 2>/dev/null || echo 'opencode/deepseek-v4.1-flash-free')"
 EXTRA_INSTRUCTION="${EXTRA_INSTRUCTION_INPUT:-}"
 FORCE_RUN="${FORCE_RUN_INPUT:-false}"
 BUDGET_MINUTES="${OPENCODE_BUDGET_MINUTES:-110}"
@@ -74,7 +97,7 @@ fi
 # 4. Resolve active free model (with Strike-1 cross-model rotation + catalog fallback)
 MODELS_OUT="$(opencode models 2>/dev/null || true)"
 echo "=== Free models snapshot ==="
-echo "$MODELS_OUT" | grep -iE 'deepseek|hy4|free' | head -n 20 || true
+echo "$MODELS_OUT" | grep -iE 'deepseek|muse|amber|free' | head -n 20 || true
 
 ACTIVE_MODEL="$REQUESTED_MODEL"
 HEALING_ACTIVE="false"
