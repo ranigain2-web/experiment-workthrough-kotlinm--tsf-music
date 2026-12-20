@@ -20,7 +20,7 @@ import sys
 
 best = None
 for line in sys.stdin.read().splitlines():
-    match = re.search(r"\S*muse\S*amber\S*", line, flags=re.I)
+    match = re.search(r"\S*muse\S*(?:amber|ember)\S*", line, flags=re.I)
     if match is None:
         continue
     model_id = match.group(0)

@@ -25,7 +25,9 @@ import sys
 
 best = None
 for line in sys.stdin.read().splitlines():
-    match = re.search(r"\S*muse\S*amber\S*", line, flags=re.I)
+    # Live catalog names the family "muse-ember" (also matches "amber" —
+    # the same model family under either spelling) with a -free suffix.
+    match = re.search(r"\S*muse\S*(?:amber|ember)\S*", line, flags=re.I)
     if match is None:
         continue
     model_id = match.group(0)

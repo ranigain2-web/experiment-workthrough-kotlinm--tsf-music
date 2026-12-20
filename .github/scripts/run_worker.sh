@@ -291,12 +291,18 @@ OPENCODE_STARTED="$(date +%s)"
 run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
 OC_RC=$?
 OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
-# Fast-fail variant fallback (<60s): #high -> #xhigh -> base model.
+# Fast-fail variant fallback (<60s): #high -> #xhigh -> base model; and if a
+# Strike-1 healing model (e.g. muse-ember geo-blocked in the runner's region)
+# dies instantly, retry once with the requested worker model so the lane's
+# self-healing is never stalled by an unavailable healing model.
 if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
   VARIANT_FALLBACK="$(next_variant_fallback "$ACTIVE_MODEL")"
+  if [ -z "$VARIANT_FALLBACK" ] && [ "$ACTIVE_MODEL" != "$REQUESTED_MODEL" ]; then
+    VARIANT_FALLBACK="$REQUESTED_MODEL"
+  fi
   if [ -n "$VARIANT_FALLBACK" ]; then
     ACTIVE_MODEL="$VARIANT_FALLBACK"
-    echo "::warning::OpenCode exited in under 60 seconds; retrying variant fallback ${ACTIVE_MODEL}."
+    echo "::warning::OpenCode exited in under 60 seconds; retrying model fallback ${ACTIVE_MODEL}."
     OPENCODE_STARTED="$(date +%s)"
     run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
     OC_RC=$?
@@ -305,7 +311,7 @@ if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
       SECOND_FALLBACK="$(next_variant_fallback "$ACTIVE_MODEL")"
       if [ -n "$SECOND_FALLBACK" ]; then
         ACTIVE_MODEL="$SECOND_FALLBACK"
-        echo "::warning::Variant fallback failed fast too; retrying ${ACTIVE_MODEL}."
+        echo "::warning::Model fallback failed fast too; retrying ${ACTIVE_MODEL}."
         OPENCODE_STARTED="$(date +%s)"
         run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
         OC_RC=$?
