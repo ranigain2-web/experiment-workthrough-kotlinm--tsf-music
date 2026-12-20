@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -264,7 +266,7 @@ internal object PlayerArtworkSpec {
  * editor/list, queue sheet (vibe sort / surprise / concert share / speed /
  * crossfade / sleep / NOW-NEXT), focus mode, and CAST/SHARE/SAVE/FOCUS foot.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     env: PulsePlaybackEnv,
@@ -1451,255 +1453,372 @@ fun PlayerScreen(
                     .background(PulseColors.paper)
                     .testTag("queue-sheet"),
             ) {
+                // queueSheet: height 78%, paper, borderTop 3 ink, padding
+                // 16/20/12. The top ink rule stays full-bleed.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(PulseColors.ink),
+                        .background(PulseColors.ink)
+                        .testTag("queue-top-rule"),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "The Queue",
-                            color = PulseColors.ink,
-                            fontFamily = PulseFonts.display,
-                            fontSize = 22.sp,
-                        )
-                        MonoText(
-                            "${upNext.size + 1} TRACKS \u00B7 SMART SHUFFLE ${if (smartShuffle) "ON" else "OFF"}",
-                            size = 9.5.sp,
-                            color = PulseColors.ink60,
-                            letterSpacing = 0.8.sp,
-                            maxLines = 1,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .border(2.dp, PulseColors.ink)
-                            .clickable { showQueue = false }
-                            .testTag("queue-close"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("\u2715", color = PulseColors.ink, fontSize = 14.sp)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    QueuePill("SMART SHUFFLE", smartShuffle, "queue-pill-smart-shuffle") { smartShuffle = !smartShuffle }
-                    QueuePill("AUTOPLAY", playwrightAutoplay, "queue-pill-autoplay") { playwrightAutoplay = !playwrightAutoplay }
-                    QueuePill(sleepLabel, sleepArmed, "sleep-pill-btn") { showSleep = true }
-                }
-                if (active != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
-                            .testTag("queue-now-row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        EqualizerBars(size = 16)
-                        Column(modifier = Modifier.weight(1f)) {
-                            MonoText(
-                                active.title,
-                                size = 10.sp,
-                                color = PulseColors.ink,
-                                bold = true,
-                                letterSpacing = 0.8.sp,
-                                maxLines = 1,
-                            )
-                            MonoText(
-                                active.artist,
-                                modifier = Modifier.padding(top = 2.dp),
-                                size = 9.5.sp,
-                                color = PulseColors.ink60,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (upNext.size >= QueueVibe.MIN_TRACKS) {
-                    QueueAction("SHUFFLE BY VIBE", "vibe-sort-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        val features = env.features
-                        val pinned = env.pinnedQueueIds.toList()
-                        val current = active
-                        val res = optimizeQueueByVibe(
-                            tracks = queue,
-                            features = features,
-                            pinned = pinned,
-                            seedEnergy = current?.let { features[it.id] },
-                        )
-                        if (res.order.isEmpty()) {
-                            toastController.show("NOTHING TO REORDER YET", "information-circle-outline")
-                        } else {
-                            scope.launch {
-                                env.replaceQueue(res.order)
-                                if (stepWithinBound(res.largestStep)) {
-                                    toastController.show("SHUFFLED BY VIBE \u00B7 ${res.order.size} TRACKS", "pulse")
-                                } else {
-                                    val pct = round(res.largestStep * 100).toInt()
-                                    toastController.show(
-                                        "SHUFFLED BY VIBE \u00B7 CLOSEST MIX \u00B7 MAX JUMP $pct%",
-                                        "pulse",
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    MonoText(
-                        "QUEUE ${upNext.size}/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                        size = 8.sp,
-                        color = PulseColors.ink40,
-                    )
-                }
-                if (!intelOff) {
-                    QueueAction("SURPRISE ME", "surprise-me-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        if (surpriseBusy) return@QueueAction
-                        surpriseBusy = true
-                        scope.launch {
-                            try {
-                                val pick = env.surprisePick()
-                                if (pick == null) {
-                                    toastController.show("NO SURPRISE FOUND \u2014 PLAY MORE MUSIC FIRST", "information-circle-outline")
-                                } else {
-                                    val rest = queue.filter { it.id != pick.id && it.id != active?.id }
-                                    val nextQueue = listOfNotNull(active) + pick + rest
-                                    env.replaceQueue(nextQueue)
-                                    toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
-                                }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (e: Exception) {
-                                toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
-                            } finally {
-                                surpriseBusy = false
-                            }
-                        }
-                    }
-                }
-                QueueAction("SHARE AS CONCERT", "concert-share-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                    if (queue.isEmpty()) {
-                        toastController.show("NOTHING TO SHARE YET \u2014 QUEUE SOME SONGS", "information-circle-outline")
-                    } else if (queue.size > ConcertSpec.MAX_TRACKS) {
-                        toastController.show("THE ROOM IS FULL \u2014 CONCERT CODES CARRY 50 SONGS", "information-circle-outline")
-                    } else {
-                        val code = ConcertSpec.encode(queue, now() + ConcertSpec.SHARE_LEAD_IN_MS)
-                        if (code == null) {
-                            toastController.show("THE CODE WOULD BE TOO BIG \u2014 SHARE A SMALLER QUEUE", "information-circle-outline")
-                        } else {
-                            onShare(
-                                "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$code",
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                MonoText("SPEED", modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), size = 8.5.sp, color = PulseColors.ink60, bold = true)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PlaybackRateSpec.ALLOWED.forEach { r ->
-                        PulseActionButton(
-                            label = "${r}\u00D7",
-                            testId = "speed-chip-${r.toString().removeSuffix(".0")}",
-                            active = rate == r,
-                            onClick = {
-                                rate = r
-                                scope.launch { env.setPlaybackRate(r) }
-                            },
-                        )
-                    }
-                }
-                MonoText(
-                    "PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH",
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
-                    size = 7.5.sp,
-                    color = PulseColors.ink40,
-                    letterSpacing = 0.6.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                MonoText("TRANSITION", modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), size = 8.5.sp, color = PulseColors.ink60, bold = true)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    CrossfadeSpec.CHOICES_SECONDS.forEach { s ->
-                        PulseActionButton(
-                            label = if (s == 0) "OFF" else "${s}S",
-                            testId = "crossfade-chip-$s",
-                            active = xfade == s,
-                            onClick = {
-                                xfade = s
-                                scope.launch { env.setCrossfadeSeconds(s) }
-                            },
-                        )
-                    }
-                }
-                MonoText(
-                    "VOLUME FADE AT TRACK END \u00B7 NO AUDIO OVERLAP",
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
-                    size = 7.5.sp,
-                    color = PulseColors.ink40,
-                    letterSpacing = 0.6.sp,
-                )
-                Spacer(Modifier.height(8.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
                 ) {
-                    MonoText("NEXT UP", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.2.sp)
-                    if (upNext.isEmpty()) {
-                        MonoText(
-                            "NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE",
-                            modifier = Modifier.padding(vertical = 18.dp),
-                            size = 10.sp,
-                            color = PulseColors.ink60,
-                        )
-                    } else {
-                        upNext.forEachIndexed { i, track ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("queue-row-${track.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                MonoText((i + 1).toString().padStart(2, '0'), size = 10.sp, color = PulseColors.ink40, bold = true)
-                                Artwork(uri = track.artwork, seed = track.id, size = 40.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        (if (track.isRecommended) "\u2726 " else "") +
-                                            track.title.uppercase(Locale.ROOT),
-                                        color = PulseColors.ink,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    MonoText(track.artist.uppercase(Locale.ROOT), size = 9.5.sp, color = PulseColors.ink60, maxLines = 1)
+                    // queueHeaderRow: 2dp ink bottom rule, 10dp paddingBottom.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val stroke = 2.dp.toPx()
+                                drawRect(
+                                    color = PulseColors.ink,
+                                    topLeft = Offset(0f, size.height - stroke),
+                                    size = Size(size.width, stroke),
+                                )
+                            }
+                            .testTag("queue-header")
+                            .padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "THE QUEUE",
+                                color = PulseColors.ink,
+                                fontFamily = PulseFonts.display,
+                                fontSize = 18.sp,
+                            )
+                            MonoText(
+                                "${upNext.size + 1} TRACKS \u00B7 SMART SHUFFLE ${if (smartShuffle) "ON" else "OFF"}",
+                                modifier = Modifier.padding(top = 3.dp),
+                                size = 9.5.sp,
+                                color = PulseColors.ink60,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(PulseColors.paper)
+                                .border(2.dp, PulseColors.ink)
+                                .clickable { showQueue = false }
+                                .testTag("queue-close"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("\u2715", color = PulseColors.ink, fontSize = 16.sp)
+                        }
+                    }
+                    // queueToggles: wrapping row, gap 8, paddingVertical 12,
+                    // 2dp ink bottom rule.
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val stroke = 2.dp.toPx()
+                                drawRect(
+                                    color = PulseColors.ink,
+                                    topLeft = Offset(0f, size.height - stroke),
+                                    size = Size(size.width, stroke),
+                                )
+                            }
+                            .testTag("queue-pills")
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QueuePill("SMART SHUFFLE", smartShuffle, "queue-pill-smart-shuffle") { smartShuffle = !smartShuffle }
+                        QueuePill("AUTOPLAY", playwrightAutoplay, "queue-pill-autoplay") { playwrightAutoplay = !playwrightAutoplay }
+                        QueuePill(sleepLabel, sleepArmed, "sleep-pill-btn") { showSleep = true }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (upNext.size >= QueueVibe.MIN_TRACKS) {
+                        QueueAction(
+                            label = "SHUFFLE BY VIBE",
+                            testId = "vibe-sort-btn",
+                            icon = "\u2248",
+                        ) {
+                            val features = env.features
+                            val pinned = env.pinnedQueueIds.toList()
+                            val current = active
+                            val res = optimizeQueueByVibe(
+                                tracks = queue,
+                                features = features,
+                                pinned = pinned,
+                                seedEnergy = current?.let { features[it.id] },
+                            )
+                            if (res.order.isEmpty()) {
+                                toastController.show("NOTHING TO REORDER YET", "information-circle-outline")
+                            } else {
+                                scope.launch {
+                                    env.replaceQueue(res.order)
+                                    if (stepWithinBound(res.largestStep)) {
+                                        toastController.show("SHUFFLED BY VIBE \u00B7 ${res.order.size} TRACKS", "pulse")
+                                    } else {
+                                        val pct = round(res.largestStep * 100).toInt()
+                                        toastController.show(
+                                            "SHUFFLED BY VIBE \u00B7 CLOSEST MIX \u00B7 MAX JUMP $pct%",
+                                            "pulse",
+                                        )
+                                    }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .clickable { scope.launch { env.removeFromQueue(track.id) } }
-                                        .padding(6.dp)
-                                        .testTag("queue-remove-${track.id}"),
+                            }
+                        }
+                    } else {
+                        MonoText(
+                            "QUEUE ${upNext.size}/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
+                            modifier = Modifier.padding(vertical = 6.dp),
+                            size = 8.sp,
+                            color = PulseColors.ink40,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (!intelOff) {
+                        QueueAction(
+                            label = "\u2728 SURPRISE ME",
+                            testId = "surprise-me-btn",
+                            icon = "\u2726",
+                            accent = true,
+                        ) {
+                            if (surpriseBusy) return@QueueAction
+                            surpriseBusy = true
+                            scope.launch {
+                                try {
+                                    val pick = env.surprisePick()
+                                    if (pick == null) {
+                                        toastController.show("NO SURPRISE FOUND \u2014 PLAY MORE MUSIC FIRST", "information-circle-outline")
+                                    } else {
+                                        val rest = queue.filter { it.id != pick.id && it.id != active?.id }
+                                        val nextQueue = listOfNotNull(active) + pick + rest
+                                        env.replaceQueue(nextQueue)
+                                        toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (e: Exception) {
+                                    toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
+                                } finally {
+                                    surpriseBusy = false
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    QueueAction(
+                        label = "SHARE AS CONCERT",
+                        testId = "concert-share-btn",
+                        icon = "\u25C9",
+                    ) {
+                        if (queue.isEmpty()) {
+                            toastController.show("NOTHING TO SHARE YET \u2014 QUEUE SOME SONGS", "information-circle-outline")
+                        } else if (queue.size > ConcertSpec.MAX_TRACKS) {
+                            toastController.show("THE ROOM IS FULL \u2014 CONCERT CODES CARRY 50 SONGS", "information-circle-outline")
+                        } else {
+                            val code = ConcertSpec.encode(queue, now() + ConcertSpec.SHARE_LEAD_IN_MS)
+                            if (code == null) {
+                                toastController.show("THE CODE WOULD BE TOO BIG \u2014 SHARE A SMALLER QUEUE", "information-circle-outline")
+                            } else {
+                                onShare(
+                                    "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$code",
+                                )
+                            }
+                        }
+                    }
+                    // engineRow (speed / transition): 16dp inset, 10dp top,
+                    // gap 6; labels 8.5 ink60 ls2, chips 1.5 ink 10x6,
+                    // limitation notes 7.5 ink40 ls0.6.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MonoText("SPEED", size = 8.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PlaybackRateSpec.ALLOWED.forEach { r ->
+                                EngineChip(
+                                    label = "${r.toString().removeSuffix(".0")}\u00D7",
+                                    testId = "speed-chip-${r.toString().removeSuffix(".0")}",
+                                    active = rate == r,
                                 ) {
-                                    Text("\u2715", color = PulseColors.ink40, fontSize = 15.sp)
+                                    rate = r
+                                    scope.launch { env.setPlaybackRate(r) }
+                                }
+                            }
+                        }
+                        MonoText(
+                            "PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH",
+                            size = 7.5.sp,
+                            color = PulseColors.ink40,
+                            letterSpacing = 0.6.sp,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MonoText("TRANSITION", size = 8.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CrossfadeSpec.CHOICES_SECONDS.forEach { s ->
+                                EngineChip(
+                                    label = if (s == 0) "OFF" else "${s}S",
+                                    testId = "crossfade-chip-$s",
+                                    active = xfade == s,
+                                ) {
+                                    xfade = s
+                                    scope.launch { env.setCrossfadeSeconds(s) }
+                                }
+                            }
+                        }
+                        MonoText(
+                            "VOLUME FADE AT TRACK END \u00B7 NO AUDIO OVERLAP",
+                            size = 7.5.sp,
+                            color = PulseColors.ink40,
+                            letterSpacing = 0.6.sp,
+                        )
+                    }
+                    if (active != null) {
+                        // queueCurrentRow: 12dp gap, paddingVertical 10,
+                        // 40dp ink EQ block with 10dp inner inset.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp)
+                                .testTag("queue-now-row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(PulseColors.ink)
+                                    .testTag("queue-eq-block")
+                                    .padding(end = 10.dp, bottom = 10.dp),
+                                contentAlignment = Alignment.BottomEnd,
+                            ) {
+                                EqualizerBars(size = 16)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                MonoText(
+                                    active.title,
+                                    size = 10.sp,
+                                    color = PulseColors.ink,
+                                    bold = true,
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                )
+                                MonoText(
+                                    active.artist,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    size = 9.5.sp,
+                                    color = PulseColors.ink40,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 20.dp),
+                    ) {
+                        // secLabel: 12dp top, 4dp bottom, 2dp ink rule.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            MonoText("NEXT UP", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.2.sp)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(2.dp)
+                                    .background(PulseColors.ink)
+                                    .testTag("queue-next-rule"),
+                            )
+                        }
+                        if (upNext.isEmpty()) {
+                            Text(
+                                text = "NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                color = PulseColors.ink60,
+                                fontFamily = PulseFonts.spaceMono,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        } else {
+                            upNext.forEachIndexed { i, track ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("queue-row-${track.id}")
+                                        .drawBehind {
+                                            val stroke = 1.dp.toPx()
+                                            drawRect(
+                                                color = PulseColors.ink16,
+                                                topLeft = Offset(0f, size.height - stroke),
+                                                size = Size(size.width, stroke),
+                                            )
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MonoText(
+                                        (i + 1).toString().padStart(2, '0'),
+                                        modifier = Modifier.width(22.dp),
+                                        size = 10.sp,
+                                        color = PulseColors.ink40,
+                                        bold = true,
+                                    )
+                                    Artwork(uri = track.artwork, seed = track.id, size = 40.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = (if (track.isRecommended) "\u2726 " else "") +
+                                                track.title.uppercase(Locale.ROOT),
+                                            color = PulseColors.ink,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            letterSpacing = 0.2.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        MonoText(
+                                            track.artist.uppercase(Locale.ROOT),
+                                            modifier = Modifier.padding(top = 2.dp),
+                                            size = 9.5.sp,
+                                            color = PulseColors.ink40,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { scope.launch { env.removeFromQueue(track.id) } }
+                                            .padding(6.dp)
+                                            .testTag("queue-remove-${track.id}"),
+                                    ) {
+                                        Text("\u2715", color = PulseColors.ink40, fontSize = 17.sp)
+                                    }
                                 }
                             }
                         }
@@ -1880,12 +1999,13 @@ private fun FootButton(label: String, testId: String, icon: String, onClick: () 
 
 @Composable
 private fun QueuePill(label: String, active: Boolean, testId: String, onClick: () -> Unit) {
+    // qPill: 1.5 ink border, 13x7 padding, 6 gap, 8dp square switch, 10sp label.
     Row(
         modifier = Modifier
             .background(if (active) PulseColors.acid else PulseColors.paper)
-            .border(2.dp, PulseColors.ink)
+            .border(1.5.dp, PulseColors.ink)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(horizontal = 13.dp, vertical = 7.dp)
             .testTag(testId)
             .semantics { selected = active },
         verticalAlignment = Alignment.CenterVertically,
@@ -1897,7 +2017,7 @@ private fun QueuePill(label: String, active: Boolean, testId: String, onClick: (
                 .background(if (active) PulseColors.orange else PulseColors.ink40)
                 .testTag("$testId-switch"),
         )
-        MonoText(label, size = 8.5.sp, color = PulseColors.ink, bold = true, letterSpacing = 0.8.sp)
+        MonoText(label, size = 10.sp, color = PulseColors.ink, bold = true, letterSpacing = 0.8.sp)
     }
 }
 
@@ -1905,19 +2025,43 @@ private fun QueuePill(label: String, active: Boolean, testId: String, onClick: (
 private fun QueueAction(
     label: String,
     testId: String,
-    modifier: Modifier = Modifier,
+    icon: String,
+    accent: Boolean = false,
     onClick: () -> Unit,
 ) {
+    // vibeSortBtn: 2dp ink (orange + paper for SURPRISE ME), 12x7 padding,
+    // 7dp icon gap, 9sp bold ls 1.6 label; hugs its content width.
+    Row(
+        modifier = Modifier
+            .background(if (accent) PulseColors.paper else PulseColors.paper2)
+            .border(2.dp, if (accent) PulseColors.orange else PulseColors.ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag(testId),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Text(icon, color = PulseColors.ink, fontSize = 14.sp)
+        MonoText(label, size = 9.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.6.sp)
+    }
+}
+
+@Composable
+private fun EngineChip(label: String, testId: String, active: Boolean, onClick: () -> Unit) {
+    // chip: 1.5 ink border, 10x6 padding, 9.5 bold label, acid when active.
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(PulseColors.paper2)
+        modifier = Modifier
+            .background(if (active) PulseColors.acid else Color.Transparent)
             .border(1.5.dp, PulseColors.ink)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .testTag(testId),
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(testId)
+            .semantics {
+                contentDescription = label
+                selected = active
+            },
     ) {
-        MonoText(label, size = 9.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.6.sp)
+        MonoText(label, size = 9.5.sp, color = PulseColors.ink, bold = true)
     }
 }
 
