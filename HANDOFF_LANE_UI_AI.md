@@ -403,7 +403,7 @@ Behavior source of truth: `src/ai/mindbeat.ts` `stats()` (`1592-1648`) and
 - `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → BUILD SUCCESSFUL, **335 actionable tasks**, debug APK assembled.
 - `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`F:27/32`), **739 passed / 739 total**, 0 failed/0 skipped across 118 XML reports, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
 - Self-audit: diff touches only `StatsLogic.kt` KDoc/implementation + `StatsLogicTest.kt`; no catches, `TODO`/`FIXME`, `NotImplementedError`, RNG or stubs added. No shared files or other lanes touched.
-- GitHub issue **#27** closed citing the local fix commit SHA.
+- GitHub issue **#27** closed citing local fix commit `59846e109412cd03cda4497341adf65e38e267d8`.
 
 **Blockers:** none in-lane. App navigation/wiring into `:app` remains runner/integration.
 **Next bounded task:** none open in lane `ui-ai`; await a fresh lane issue.
