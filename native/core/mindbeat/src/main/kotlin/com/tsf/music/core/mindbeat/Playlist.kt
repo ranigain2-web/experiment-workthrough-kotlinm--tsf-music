@@ -259,7 +259,18 @@ fun parseIntent(prompt: String): Intent {
 
 // ── S2 — HUNT ────────────────────────────────────────────────────────────
 
-/** S2 hunt plan — pool-width guarantee; always ≥4-5 hunts, bounded at 8. */
+/** S2 hunt plan — pool-width guarantee; always 5–8 deduped hunts. */
+private val HUNT_TOPUPS: List<String> = listOf(
+    "romantic songs",
+    "party songs",
+    "workout songs",
+    "punjabi hits",
+    "hindi hits",
+    "english hits",
+    "lofi songs",
+    "sad songs",
+)
+
 fun planHunts(intent: Intent): List<String> {
     val queries = mutableListOf<String>()
     intent.artists.forEach { queries.add(it) }
@@ -310,7 +321,14 @@ fun planHunts(intent: Intent): List<String> {
         queries.add("${intent.artists[0]} best hits")
     }
 
-    return dedupeStrings(queries).take(8)
+    val out = dedupeStrings(queries.map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() })
+        .take(8)
+        .toMutableList()
+    for (fallback in HUNT_TOPUPS) {
+        if (out.size >= 5) break
+        if (out.none { it.equals(fallback, ignoreCase = true) }) out.add(fallback)
+    }
+    return out.take(8)
 }
 
 // ── S3 — CURATE ─────────────────────────────────────────────────────────
@@ -446,45 +464,118 @@ private fun arcOrder(
     @Suppress("UNUSED_PARAMETER") fallbackTarget: Double,
 ): List<Track> {
     if (tracks.size < 4) return tracks
-    val remaining = tracks.toMutableList()
-    val out = mutableListOf<Track>()
+    val maxStep = Cadence.AI_MAX_ENERGY_STEP
+    val eps = 1e-9
     val n = tracks.size
-    var prevEnergy = arc.intro
-    val energyCache = HashMap<String, Double>()
-    fun energy(t: Track): Double = energyCache.getOrPut(t.id) { energyOf(t) }
+    val energies = DoubleArray(n) { energyOf(tracks[it]) }
 
-    fun makesTriple(t: Track): Boolean {
-        val m = out.size
-        return m >= 2 && out[m - 1].artist == t.artist && out[m - 2].artist == t.artist
-    }
-
-    while (remaining.isNotEmpty()) {
-        val progress = out.size.toDouble() / maxOf(1, n - 1)
-        val target = if (arc.flat) {
+    fun targetAt(placed: Int): Double {
+        val progress = placed.toDouble() / maxOf(1, n - 1)
+        return if (arc.flat) {
             (arc.intro + arc.peak) / 2.0
         } else if (arc.cooldown && progress > 0.8) {
             arc.intro
         } else {
             arc.intro + (arc.peak - arc.intro) * minOf(1.0, progress * 1.4)
         }
-        var bestIdx = -1
+    }
+
+    fun makesTripleAt(out: List<Track>, t: Track): Boolean {
+        val m = out.size
+        return m >= 2 && out[m - 1].artist == t.artist && out[m - 2].artist == t.artist
+    }
+
+    // Feasibility pre-check for the hard adjacent-step bound: on an energy
+    // line a full ordering with steps ≤ maxStep exists iff every consecutive
+    // gap of the sorted energies is within the bound.
+    val byEnergy = (0 until n).sortedWith(compareBy({ energies[it] }, { it }))
+    val stepFeasible = byEnergy.zipWithNext().all { (a, b) ->
+        abs(energies[a] - energies[b]) <= maxStep + eps
+    }
+
+    if (stepFeasible) {
+        val used = BooleanArray(n)
+        val out = ArrayList<Track>(n)
+        var nodes = 0
+        val nodeBudget = 50_000
+
+        fun dfs(prevEnergy: Double, hasPrev: Boolean): Boolean {
+            if (out.size == n) return true
+            if (nodes >= nodeBudget) return false
+            nodes += 1
+            val target = targetAt(out.size)
+            val candidates = (0 until n)
+                .filter { i ->
+                    !used[i] && !makesTripleAt(out, tracks[i]) &&
+                        (!hasPrev || abs(energies[i] - prevEnergy) <= maxStep + eps)
+                }
+                .map { i ->
+                    val e = energies[i]
+                    val dTarget = abs(e - target)
+                    val dStep = if (hasPrev) {
+                        maxOf(0.0, abs(e - prevEnergy) - maxStep) * 2.0
+                    } else {
+                        0.0
+                    }
+                    Triple(i, e, dTarget + dStep)
+                }
+                .sortedWith(compareBy({ it.third }, { it.first }))
+
+            // Identical (energy, artist) remainders are equivalent for both
+            // constraints; resolve deterministically by original index.
+            val triedKeys = HashSet<String>()
+            for ((i, e, _) in candidates) {
+                val key = "${Math.round(e * 1000.0)}|${tracks[i].artist}"
+                if (!triedKeys.add(key)) continue
+                used[i] = true
+                out.add(tracks[i])
+                if (dfs(e, true)) return true
+                out.removeAt(out.size - 1)
+                used[i] = false
+                if (nodes >= nodeBudget) return false
+            }
+            return false
+        }
+
+        if (dfs(0.0, false)) return out
+    }
+
+    // Fallback when no fully feasible step order exists (or the artist rule
+    // blocks it): greedy with a strong step-violation penalty so gaps are
+    // crossed as rarely as possible while keeping the arc target preference.
+    val remaining = (0 until n).toMutableList()
+    val out = mutableListOf<Track>()
+    var prevEnergy = arc.intro
+    var hasPrev = false
+
+    while (remaining.isNotEmpty()) {
+        val target = targetAt(out.size)
+        var bestPos = -1
         var bestCost = Double.POSITIVE_INFINITY
-        for (i in remaining.indices) {
-            val t = remaining[i]
-            if (makesTriple(t)) continue
-            val e = energy(t)
+        for (pos in remaining.indices) {
+            val i = remaining[pos]
+            val t = tracks[i]
+            if (makesTripleAt(out, t)) continue
+            val e = energies[i]
             val dTarget = abs(e - target)
-            val dStep = maxOf(0.0, abs(e - prevEnergy) - Cadence.AI_MAX_ENERGY_STEP) * 2.0
-            val cost = dTarget + dStep
+            val stepGap = if (hasPrev) abs(e - prevEnergy) else 0.0
+            val violationPenalty = if (hasPrev && stepGap > maxStep + eps) {
+                100.0 + (stepGap - maxStep) * 100.0
+            } else {
+                0.0
+            }
+            val dStep = maxOf(0.0, stepGap - maxStep) * 2.0
+            val cost = dTarget + dStep + violationPenalty
             if (cost < bestCost) {
                 bestCost = cost
-                bestIdx = i
+                bestPos = pos
             }
         }
-        if (bestIdx == -1) break
-        val chosen = remaining.removeAt(bestIdx)
-        prevEnergy = energy(chosen)
-        out.add(chosen)
+        if (bestPos == -1) break
+        val chosenIdx = remaining.removeAt(bestPos)
+        prevEnergy = energies[chosenIdx]
+        hasPrev = true
+        out.add(tracks[chosenIdx])
     }
     return out
 }
@@ -635,9 +726,9 @@ suspend fun generatePlaylistV2(
     val cleanItems = scored.filter { cleanIds.contains(it.track.id) }
     var tracks = polish(cleanItems, intent)
 
-    // Regenerate variant: rotate the pool head so variant ≠ parent.
-    if (variant > 0 && cleanItems.size > tracks.size) {
-        val rotStart = variant * 3
+    // Regenerate variant: rotate the pool head 3·variant (modulo pool size).
+    if (variant > 0 && cleanItems.isNotEmpty()) {
+        val rotStart = Math.floorMod(variant * 3, cleanItems.size)
         val rot = cleanItems.drop(rotStart) + cleanItems.take(rotStart)
         tracks = polish(rot, intent)
     }
