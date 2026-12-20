@@ -60,6 +60,7 @@ import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.min
@@ -114,6 +115,8 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         try {
             charts = source.charts()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             charts = emptyList()
         }
@@ -158,6 +161,8 @@ fun SearchScreen(
                 page = pageToLoad
                 if (remember) rememberQuery(clean)
                 if (pageToLoad == 0) loading = false else loadingMore = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 if (request == requestSeq) {
                     loading = false
@@ -183,6 +188,8 @@ fun SearchScreen(
         delay(SearchSpec.SUGGEST_DEBOUNCE_MS)
         try {
             suggestions = source.suggestions(clean)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             suggestions = emptyList()
         }

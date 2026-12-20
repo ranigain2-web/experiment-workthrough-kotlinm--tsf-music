@@ -60,6 +60,7 @@ import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -116,6 +117,8 @@ fun CollectionScreen(
             tracks = crate.tracks
             extraAlbums = crate.albums
             failed = crate.tracks.isEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             tracks = emptyList()
             failed = true
@@ -127,6 +130,8 @@ fun CollectionScreen(
     LaunchedEffect(collection.id) {
         try {
             favorites = source.favoriteIds()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             favorites = emptySet()
         }
@@ -142,6 +147,8 @@ fun CollectionScreen(
         if (!isLiked && !promo && paletteSource != null && first != null) {
             try {
                 palette = paletteSource.paletteFor(first)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 palette = PaletteMath.fallbackPalette(first.artwork.ifBlank { first.id })
             }
@@ -162,14 +169,16 @@ fun CollectionScreen(
             val added = HashSet(favorites)
             var wrote = 0
             for (t in fresh) {
-                try {
-                    if (source.toggleLike(t)) {
-                        added += t.id
-                        wrote += 1
-                    }
+                val liked = try {
+                    source.toggleLike(t)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    // counted honestly in the summary below
+                    false
+                }
+                if (liked) {
+                    added += t.id
+                    wrote += 1
                 }
             }
             favorites = added
@@ -187,12 +196,14 @@ fun CollectionScreen(
         scope.launch {
             var ok = 0
             for (t in list) {
-                try {
-                    if (source.isDownloaded(t.id) || source.downloadTrack(t)) ok += 1
+                val saved = try {
+                    source.isDownloaded(t.id) || source.downloadTrack(t)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    // failed row is counted below — the summary tells the truth
+                    false
                 }
+                if (saved) ok += 1
             }
             if (ok == list.size) {
                 toastController.show("CRATE DOWNLOADED \u00B7 $ok SONGS", "checkmark-circle-outline")

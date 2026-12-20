@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.player
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -63,6 +64,8 @@ class BookmarkService(private val store: BookmarksStore) {
 
     suspend fun list(recordingKey: String): List<Bookmark> = try {
         store.forTrack(recordingKey).sortedBy { it.positionMs }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         emptyList()
     }
@@ -78,6 +81,8 @@ class BookmarkService(private val store: BookmarksStore) {
 
     suspend fun count(): Int = try {
         store.all().size
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         0
     }

@@ -17,6 +17,13 @@ fun interface PulsePaletteSource {
     suspend fun paletteFor(track: Track): DynamicPalette
 }
 
+/**
+ * Player repeat cycle, mirroring the TS provider: `off → queue → track → off`.
+ * Owned by the playback facade so the screen renders provider state instead of
+ * a local toggle that would lie about the engine's actual repeat mode.
+ */
+enum class PulseRepeatMode { OFF, QUEUE, TRACK }
+
 /* ── Playback environment (wraps :core:model PlayerController) ──────── */
 
 data class LyricsPayload(
@@ -43,11 +50,17 @@ interface PulsePlaybackEnv {
     val loading: StateFlow<Boolean>
     val queue: StateFlow<List<Track>>
     val queueIndex: StateFlow<Int>
+    val shuffle: StateFlow<Boolean>
+    val repeatMode: StateFlow<PulseRepeatMode>
     val lyrics: PulseLyricsSource
     val features: Map<String, Double> get() = emptyMap()
     val pinnedQueueIds: Set<String> get() = emptySet()
     suspend fun toggleFavorite(track: Track)
     suspend fun replaceQueue(tracks: List<Track>)
+    /** Toggle classic shuffle (upcoming-only reorder in the provider). */
+    suspend fun setShuffle(on: Boolean)
+    /** Advance repeat `off → queue → track → off` in provider + engine. */
+    suspend fun cycleRepeat()
     suspend fun setPlaybackRate(rate: Double)
     suspend fun setCrossfadeSeconds(seconds: Int)
     suspend fun seekTo(positionMs: Long) {

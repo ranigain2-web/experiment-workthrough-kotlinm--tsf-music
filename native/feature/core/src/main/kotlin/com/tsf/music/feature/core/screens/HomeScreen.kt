@@ -53,6 +53,7 @@ import com.tsf.music.feature.core.contracts.PulseHomeSource
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.floor
 
@@ -98,6 +99,8 @@ fun HomeScreen(
         loadError = null
         try {
             data = source.loadHome()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             loadError = e.message ?: "edition unavailable"
         } finally {
@@ -126,6 +129,8 @@ fun HomeScreen(
                 feedPage = pageToLoad + 1
                 feedExhausted = !page.hasMore
                 feedState = if (page.hasMore) "idle" else "exhausted"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 if (epoch == feedEpoch) feedState = "retry"
             }

@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.theme
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.abs
 import kotlin.math.cos
@@ -289,9 +290,10 @@ object PaletteMath {
 }
 
 /**
- * Palette extractor with LRU-64 cache and in-flight dedupe. Never throws /
- * rejects: decode or quantize failures resolve to the deterministic fallback
- * palette and cache it under the artwork URL.
+ * Palette extractor with LRU-64 cache and in-flight dedupe. Decode/quantize
+ * failures resolve to the deterministic fallback palette and cache it under
+ * the artwork URL; coroutine cancellation propagates to waiters without
+ * caching a fallback or stranding the shared in-flight entry.
  */
 class PaletteExtractor(
     private val decoder: PulseArtworkDecoder,
@@ -348,6 +350,8 @@ class PaletteExtractor(
                 val derived = PaletteMath.paletteFrom(quantized.dominant, quantized.vibrant, artworkUrl)
                 cachePut(artworkUrl, derived)
                 derived
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 val fb = PaletteMath.fallbackPalette(seed)
                 cachePut(artworkUrl, fb)
@@ -355,6 +359,10 @@ class PaletteExtractor(
             }
             created.complete(result)
             result
+        } catch (failure: Throwable) {
+            // Cancellation/errors must release waiters and never poison the cache.
+            created.completeExceptionally(failure)
+            throw failure
         } finally {
             synchronized(lock) {
                 if (inFlight[artworkUrl] === created) inFlight.remove(artworkUrl)

@@ -1,10 +1,14 @@
 package com.tsf.music.feature.core.theme
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -463,6 +467,41 @@ class PaletteTest {
         a: kotlinx.coroutines.Deferred<DynamicPalette>,
         b: kotlinx.coroutines.Deferred<DynamicPalette>,
     ): Pair<DynamicPalette, DynamicPalette> = a.await() to b.await()
+
+    @DisplayName("F15: cancelling the in-flight extract cancels waiters, clears in-flight, and never caches fallback")
+    @Test
+    fun f15_extract_cancellationPropagates() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<PixelImage>()
+        var calls = 0
+        val extractor = PaletteExtractor(decoder = { _ ->
+            calls += 1
+            started.complete(Unit)
+            release.await()
+        })
+        val url = "https://cdn.test/500x500/one.jpg"
+        val leader = async { extractor.extract(url) }
+        started.await()
+        val waiter = async { extractor.extract(url) }
+        yield()
+        assertEquals(1, calls)
+
+        leader.cancelAndJoin()
+        val leaderError = runCatching { leader.await() }.exceptionOrNull()
+        assertTrue(leaderError is CancellationException, "leader must be cancelled, got $leaderError")
+        val waiterError = withTimeout(1_000) {
+            runCatching { waiter.await() }.exceptionOrNull()
+        }
+        assertTrue(waiterError is CancellationException, "waiter must be cancelled, got $waiterError")
+        assertEquals(0, extractor.cacheSize)
+
+        // In-flight entry was released and no fallback was cached: a retry decodes again.
+        release.complete(redPixel)
+        assertEquals(expectedExtracted, extractor.extract(url))
+        assertEquals(2, calls)
+        assertEquals(1, extractor.cacheSize)
+        assertFalse(extractor.extract(url) === PaletteMath.fallbackPalette(url))
+    }
 
     @DisplayName("F15: LRU-64 cache evicts oldest put key and hit does not call decoder")
     @Test

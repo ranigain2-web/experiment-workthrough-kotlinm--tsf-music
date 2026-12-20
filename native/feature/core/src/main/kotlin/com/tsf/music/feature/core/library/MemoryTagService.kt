@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.library
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -43,6 +44,8 @@ class MemoryTagsService(private val store: MemoryTagsStore) {
         val all = store.all()
         val mine = if (recordingKey != null) all.filter { it.recordingKey == recordingKey } else all
         mine.sortedByDescending { it.at }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         emptyList()
     }
@@ -58,6 +61,8 @@ class MemoryTagsService(private val store: MemoryTagsStore) {
 
     suspend fun count(): Int = try {
         store.all().size
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         0
     }

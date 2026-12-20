@@ -49,6 +49,7 @@ import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.PulseCrateSource
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -74,6 +75,8 @@ fun PlaylistScreen(
     LaunchedEffect(playlistId, reloadKey) {
         try {
             playlist = source.getPlaylist(playlistId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             playlist = null
         } finally {
@@ -85,8 +88,9 @@ fun PlaylistScreen(
         scope.launch {
             val ok = try {
                 source.removeTrackFromPlaylist(playlistId, trackId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 false
             }
             if (!ok) {
@@ -104,6 +108,8 @@ fun PlaylistScreen(
         scope.launch {
             val ok = try {
                 source.setPlaylistPinned(playlistId, next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 false
             }

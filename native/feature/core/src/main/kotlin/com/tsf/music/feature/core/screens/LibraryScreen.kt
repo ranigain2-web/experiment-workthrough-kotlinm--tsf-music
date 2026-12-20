@@ -64,6 +64,7 @@ import com.tsf.music.feature.core.contracts.PulseLibrarySource
 import com.tsf.music.feature.core.contracts.SmartCrates
 import com.tsf.music.feature.core.library.sortPlaylistsPinnedFirst
 import com.tsf.music.feature.core.ui.PulseChip
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.floor
@@ -135,6 +136,8 @@ fun LibraryScreen(
         loadError = false
         try {
             data = source.loadLibrary()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             loadError = true
         }
@@ -145,6 +148,8 @@ fun LibraryScreen(
             try {
                 crates = source.smartCrates()
                 cratesFailed = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 crates = null
                 cratesFailed = true
@@ -162,6 +167,8 @@ fun LibraryScreen(
         scope.launch {
             try {
                 source.createPlaylist(name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 toastController.show("COULD NOT CREATE THE CRATE", "alert-outline")
             }
@@ -177,6 +184,8 @@ fun LibraryScreen(
         scope.launch {
             try {
                 source.renamePlaylist(playlist.id, name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 toastController.show("COULD NOT RENAME THE CRATE", "alert-outline")
             }
@@ -191,6 +200,8 @@ fun LibraryScreen(
         scope.launch {
             try {
                 source.deletePlaylist(playlist.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 toastController.show("COULD NOT DELETE THE CRATE", "alert-outline")
             }

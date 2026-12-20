@@ -95,7 +95,9 @@ class AuraParallaxTest {
         assertEquals(5200, auraCycleMs(slow, AuraMode.FULL))
         assertEquals(700.0, auraPhaseMs(fast, AuraMode.FULL), 1e-12)
         assertEquals(1400.0, auraPhaseMs(fast, AuraMode.CALM), 1e-12)
-        assertEquals(5200.0 / 3.0, auraPhaseMs(slow, AuraMode.FULL), 1e-12)
+        // TS Math.round((pulseMs * scale) / 3): 5200 / 3 → 1733, not 1733.33…
+        assertEquals(1733.0, auraPhaseMs(slow, AuraMode.FULL), 1e-12)
+        assertEquals(1217.0, auraPhaseMs(auraMotion(0.5), AuraMode.FULL), 1e-12)
 
         assertEquals(listOf(0.5, 0.2, 0.8), auraLayerAlphas(12345.0, fast, AuraMode.FROZEN))
         // At t=0 energy 1: layers 1 and 2 are at 2/3 progress (cosine ease 0.75)
@@ -112,6 +114,12 @@ class AuraParallaxTest {
         assertEquals(0.34, auraLayerAlphas(1050.0, fast, AuraMode.FULL)[0], 1e-9)
         // Slow energy max glow 0.22
         assertEquals(0.22, auraLayerAlphas(2600.0, slow, AuraMode.FULL)[0], 1e-9)
+        // Layers LAG by phase * i (TS delayed loops): at t=350 layer 2 is the
+        // delayed previous-cycle peak while layers 0/1 are at cosine ease 0.25.
+        val delayed = auraLayerAlphas(350.0, fast, AuraMode.FULL)
+        assertEquals(0.19, delayed[0], 1e-9)
+        assertEquals(0.19, delayed[1], 1e-9)
+        assertEquals(0.34, delayed[2], 1e-9)
     }
 
     @DisplayName("F27: parallax drift clamp(scrollY*0.15, ±20) and gate truth table")

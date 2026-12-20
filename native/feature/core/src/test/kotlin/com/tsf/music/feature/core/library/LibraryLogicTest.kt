@@ -14,6 +14,7 @@ import com.tsf.music.feature.core.player.classifyPress
 import com.tsf.music.feature.core.player.sanitizeBookmarkNote
 import com.tsf.music.feature.core.player.snapBookmarkPosition
 import com.tsf.music.feature.core.screens.LibrarySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -365,6 +366,47 @@ class LibraryLogicTest {
         assertEquals(emptyList<Bookmark>(), global.list("trackA4::x"))
         assertEquals(1, global.list("trackA5::x").size)
         assertEquals(1, global.list("trackB9::x").size)
+    }
+
+    private suspend fun assertCancellationPropagates(block: suspend () -> Unit) {
+        var thrown: Throwable? = null
+        try {
+            block()
+        } catch (t: Throwable) {
+            thrown = t
+        }
+        assertTrue(
+            thrown is CancellationException,
+            "expected CancellationException to propagate, got $thrown",
+        )
+    }
+
+    @DisplayName("F20: MemoryTagsService list/count never swallow CancellationException")
+    @Test
+    fun f20_memoryTagsService_cancellationPropagates() = runBlocking {
+        val svc = MemoryTagsService(object : MemoryTagsStore {
+            override suspend fun get(id: String): MemoryTag? = throw CancellationException("get-cancelled")
+            override suspend fun all(): List<MemoryTag> = throw CancellationException("all-cancelled")
+            override suspend fun put(tag: MemoryTag) = throw CancellationException("put-cancelled")
+            override suspend fun del(id: String) = throw CancellationException("del-cancelled")
+        })
+        assertCancellationPropagates { svc.list() }
+        assertCancellationPropagates { svc.list("k") }
+        assertCancellationPropagates { svc.count() }
+    }
+
+    @DisplayName("F20: BookmarkService list/count never swallow CancellationException")
+    @Test
+    fun f20_bookmarkService_cancellationPropagates() = runBlocking {
+        val svc = BookmarkService(object : BookmarksStore {
+            override suspend fun forTrack(recordingKey: String): List<Bookmark> =
+                throw CancellationException("forTrack-cancelled")
+            override suspend fun all(): List<Bookmark> = throw CancellationException("all-cancelled")
+            override suspend fun put(b: Bookmark) = throw CancellationException("put-cancelled")
+            override suspend fun del(id: String) = throw CancellationException("del-cancelled")
+        })
+        assertCancellationPropagates { svc.list("k") }
+        assertCancellationPropagates { svc.count() }
     }
 
     @DisplayName("F20: BookmarkService remove honesty and list/count failure degrade")

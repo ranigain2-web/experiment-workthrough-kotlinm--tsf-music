@@ -13,7 +13,8 @@ Behavior is ported from the shipped TypeScript in `src/` and locked by `tests/`:
   dedupe, never-reject fallback cached under the artwork URL (F13/F14/F15).
 - `src/theme/aura.ts` + `src/components/AuraVisualizer.tsx` — pulse 5200→2100ms,
   glow 0.14→0.34 scaled `0.4+0.6e`, 3 gradient layers, opacity-only, phase
-  `pulseMs/3`, frozen static opacities 0.5/0.2/0.8, calm 2× period (F16).
+  `Math.round(pulseMs * scale / 3)` lagging later layers, frozen static opacities
+  0.5/0.2/0.8 with zero loops, calm 2× period (F16).
 - `src/components/ParallaxArtwork.tsx` + `tests/waved_d1_parallax_locks.test.ts` —
   drift `clamp(scrollY*0.15, ±20)`, gates visible ∧ ¬reduceMotion ∧ ¬dataSaver,
   inner art oversized `size + 40` clipped at ±20, plain Artwork when gated (F27).
@@ -123,3 +124,62 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     left untouched. Shared wave status NOT marked complete.
   - **Next bounded task (optional):** consolidated F11 lock test; otherwise hand
     off for runner boundary enforcement + CI re-run.
+
+- 2026-12-20T12:34Z — **Second adversarial audit: cancellation propagation,
+  frozen-aura loops, and Player shuffle/repeat no-ops fixed.**
+  - **Cancellation propagation (no swallowed `CancellationException`):**
+    - Added explicit `catch (CancellationException) { throw ... }` before every
+      generic catch in `MemoryTagService.list/count`, `BookmarkService.list/count`,
+      and all 21 screen fetch/mutation catches across `Home/Search/Library/Player/
+      Playlist/CollectionScreen` (replacing two inline `is CancellationException`
+      rethrows and converting four previously comment-only handlers to typed
+      values `null`/`false` with identical behavior). Post-fix AST-style scan of
+      all production catches shows no cancellation-swallowing handler.
+    - `PaletteExtractor.extract`: inner cancellation rethrows without caching a
+      fallback; outer `Throwable` handler completes the shared deferred
+      exceptionally and always releases `inFlight`, so waiters never hang and a
+      cancelled attempt does not poison cache/retry. Red→green proof:
+      `PaletteTest.f15_extract_cancellationPropagates` (leader + waiter see
+      `CancellationException`, `cacheSize == 0`, retry decodes again = 2 calls).
+    - Service propagation tests added in `LibraryLogicTest` for both
+      `MemoryTagsService` and `BookmarkService` `list`/`count`.
+  - **F16 Aura parity (`theme/Aura.kt`):**
+    - `auraPhaseMs` now uses `floor(x + 0.5)` = TS `Math.round(pulseMs*scale/3)`
+      (slow 5200 → `1733.0`, not `1733.33…`).
+    - `auraLayerAlphas` now subtracts `phase * i` so later layers genuinely LAG
+      (TS one-time `Animated.delay(phase*i)`), pinned by a t=350 lag-direction
+      assertion in `AuraParallaxTest`.
+    - `AuraVisualizer` no longer creates `rememberInfiniteTransition` in FROZEN
+      mode: frozen branch renders static `FROZEN_ALPHAS` via shared
+      `AuraLayerStack` (zero loops, same `aura-visualizer`/3-layer tags).
+  - **F24 Player shuffle/repeat no-ops wired:** `PulsePlaybackEnv` now exposes
+    provider-owned `shuffle: StateFlow<Boolean>`, `repeatMode:
+    StateFlow<PulseRepeatMode>`, `setShuffle(on)`, and `cycleRepeat()` (cycle
+    `OFF→QUEUE→TRACK→OFF`); `PlayerScreen` renders active/selected controls,
+    invokes the env (no empty `onClick = {}`), and shows the 7dp orange
+    `player-repeat-one` badge in TRACK mode. `FakePlaybackEnv` records calls and
+    updates state; new `F24_player_shuffleAndRepeatControlsDrivePlayerState`
+    test proves both callbacks + visual state transitions.
+  - **Verification (real output after final edit):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → `BUILD SUCCESSFUL` (13 XML / **118 tests**, 0 failed,
+      0 skipped/errors).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → `BUILD SUCCESSFUL` (73 XML reports / **449 passed / 449
+      total**, 0 failed, 0 skipped/errors).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, F `21/32`, total `146/220`. (Gate first
+      surfaced 4 `NO_SILENT_CATCH` violations on the comment-only catch bodies
+      created by the cancellation split; fixed by returning typed `null`/`false`
+      values, re-ran lane + full builds, gate then passed.)
+  - **Residual notes / integration dependency:** `PulsePlaybackEnv` gained the
+    four shuffle/repeat members above — the production provider implementing
+    that env (outside this lane's writable scope) must back them with the
+    playback engine (classic upcoming-queue spread shuffle + engine repeat mode);
+    no production `PulsePlaybackEnv` implementation exists in this repo yet
+    (only `FakePlaybackEnv`). No open `lane:ui-core` GitHub issues; open
+    issues #4–#9, #11–#13 are `lane:integration`/other lanes and were not
+    touched. Shared wave status NOT marked complete.
+  - **Next bounded task:** runner boundary enforcement + CI re-run; then
+    integration lane implements the four new `PulsePlaybackEnv` members against
+    the real player engine. No further feature/core defects known.

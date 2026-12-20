@@ -108,16 +108,21 @@ fun auraCycleMs(motion: AuraMotion, mode: AuraMode): Int {
     return (motion.pulseMs * scale).roundToInt()
 }
 
-/** Phase offset between consecutive layers: `pulseMs * scale / 3`. */
+/**
+ * Phase offset between consecutive layers: `round(pulseMs * scale / 3)`
+ * (same rounded delay the TypeScript native-driver loops use).
+ */
 fun auraPhaseMs(motion: AuraMotion, mode: AuraMode): Double {
     val scale = if (mode == AuraMode.CALM) 2.0 else 1.0
-    return motion.pulseMs * scale / 3.0
+    return kotlin.math.floor((motion.pulseMs * scale) / 3.0 + 0.5)
 }
 
 /**
  * Layer opacities at `elapsedMs` for the live (full/calm) modes: each layer
- * loops 0→1→0 over half the scaled period with cosine ease, delayed by
- * `phase * i`. Frozen mode returns the static opacities.
+ * loops 0→1→0 over half the scaled period with cosine ease, lagging behind
+ * the previous layer by `phase * i` (TS starts each later loop after that
+ * delay; the loop is periodic so elapsed time wraps). Frozen mode returns
+ * the static opacities.
  */
 fun auraLayerAlphas(elapsedMs: Double, motion: AuraMotion, mode: AuraMode): List<Double> {
     if (mode == AuraMode.FROZEN) return AuraSpec.FROZEN_ALPHAS
@@ -126,7 +131,8 @@ fun auraLayerAlphas(elapsedMs: Double, motion: AuraMotion, mode: AuraMode): List
     val half = (motion.pulseMs * scale / 2.0).roundToInt().toDouble().coerceAtLeast(1.0)
     val phase = auraPhaseMs(motion, mode)
     return (0 until AuraSpec.LAYER_COUNT).map { i ->
-        val t = ((elapsedMs + phase * i) % cycle + cycle) % cycle
+        val local = elapsedMs - phase * i
+        val t = ((local % cycle) + cycle) % cycle
         val progress = if (t < half) t / half else (cycle - t) / half
         val clamped = max(0.0, min(1.0, progress))
         val eased = (1.0 - cos(PI * clamped)) / 2.0
@@ -136,7 +142,8 @@ fun auraLayerAlphas(elapsedMs: Double, motion: AuraMotion, mode: AuraMode): List
 
 /**
  * The Aura visualizer: three gradient layers whose opacity breathes with
- * energy. Frozen uses static opacities; calm doubles the period.
+ * energy. Frozen mode composes NO infinite transition (zero loops, static
+ * opacities); calm doubles the period.
  */
 @Composable
 fun AuraVisualizer(
@@ -149,6 +156,21 @@ fun AuraVisualizer(
     val mode = auraMode(reduceMotion, dataSaver)
     val motion = auraMotion(energy)
     val layers = auraLayers(palette)
+    Box(modifier = modifier.testTag("aura-visualizer")) {
+        if (mode == AuraMode.FROZEN) {
+            AuraLayerStack(layers = layers, alphas = AuraSpec.FROZEN_ALPHAS)
+        } else {
+            AnimatedAuraLayerStack(layers = layers, motion = motion, mode = mode)
+        }
+    }
+}
+
+@Composable
+private fun AnimatedAuraLayerStack(
+    layers: List<AuraLayerSpec>,
+    motion: AuraMotion,
+    mode: AuraMode,
+) {
     val cycle = auraCycleMs(motion, mode).coerceAtLeast(1)
     val transition = rememberInfiniteTransition(label = "aura")
     val progress by transition.animateFloat(
@@ -160,29 +182,33 @@ fun AuraVisualizer(
         ),
         label = "auraPulse",
     )
-    val alphas = if (mode == AuraMode.FROZEN) {
-        AuraSpec.FROZEN_ALPHAS
-    } else {
-        auraLayerAlphas(progress.toDouble() * cycle, motion, mode)
-    }
-    Box(modifier = modifier.testTag("aura-visualizer")) {
-        layers.forEachIndexed { index, layer ->
-            val parsed = layer.colors.map { CssColor.parse(it) }
-            val applyAlpha = alphas.getOrElse(index) { AuraSpec.MIN_GLOW }.toFloat()
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = applyAlpha }
-                    .drawBehind {
-                        val brush = Brush.linearGradient(
-                            colors = parsed,
-                            start = Offset(size.width * layer.start.first.toFloat(), size.height * layer.start.second.toFloat()),
-                            end = Offset(size.width * layer.end.first.toFloat(), size.height * layer.end.second.toFloat()),
-                        )
-                        drawRect(brush = brush)
-                    }
-                    .testTag("aura-layer-$index"),
-            )
-        }
+    AuraLayerStack(
+        layers = layers,
+        alphas = auraLayerAlphas(progress.toDouble() * cycle, motion, mode),
+    )
+}
+
+@Composable
+private fun AuraLayerStack(
+    layers: List<AuraLayerSpec>,
+    alphas: List<Double>,
+) {
+    layers.forEachIndexed { index, layer ->
+        val parsed = layer.colors.map { CssColor.parse(it) }
+        val applyAlpha = alphas.getOrElse(index) { AuraSpec.MIN_GLOW }.toFloat()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = applyAlpha }
+                .drawBehind {
+                    val brush = Brush.linearGradient(
+                        colors = parsed,
+                        start = Offset(size.width * layer.start.first.toFloat(), size.height * layer.start.second.toFloat()),
+                        end = Offset(size.width * layer.end.first.toFloat(), size.height * layer.end.second.toFloat()),
+                    )
+                    drawRect(brush = brush)
+                }
+                .testTag("aura-layer-$index"),
+        )
     }
 }

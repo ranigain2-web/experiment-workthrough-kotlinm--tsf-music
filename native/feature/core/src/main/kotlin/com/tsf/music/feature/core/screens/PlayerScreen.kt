@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.skipPrevious
 import com.tsf.music.feature.core.contracts.togglePlayback
@@ -97,6 +99,7 @@ import com.tsf.music.feature.core.player.stepWithinBound
 import com.tsf.music.feature.core.theme.AuraVisualizer
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -153,6 +156,8 @@ fun PlayerScreen(
     val favorites by env.favorites.collectAsState()
     val loading by env.loading.collectAsState()
     val queue by env.queue.collectAsState()
+    val shuffleOn by env.shuffle.collectAsState()
+    val repeatMode by env.repeatMode.collectAsState()
     val active = state.currentTrack
 
     var palette by remember { mutableStateOf(PaletteMath.fallbackPalette("player-none")) }
@@ -195,6 +200,8 @@ fun PlayerScreen(
         palette = if (track != null && paletteSource != null) {
             try {
                 paletteSource.paletteFor(track)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 PaletteMath.fallbackPalette(track.artwork.ifBlank { track.id })
             }
@@ -211,6 +218,8 @@ fun PlayerScreen(
         }
         lyricPayload = try {
             env.lyrics.fetch(track)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             LyricsPayload(miss = true)
         }
@@ -277,6 +286,8 @@ fun PlayerScreen(
         scope.launch {
             val saved = try {
                 service.add(track.id, pos, "", now())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 null
             }
@@ -295,6 +306,8 @@ fun PlayerScreen(
         scope.launch {
             val saved = try {
                 memoryService.attach(track.id, now(), note)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 null
             }
@@ -315,14 +328,17 @@ fun PlayerScreen(
     fun removeMemoryTag(id: String) {
         val track = active ?: return
         scope.launch {
-            try {
+            val rest = try {
                 memoryService.remove(id)
-                val rest = memoryService.list(track.id)
+                memoryService.list(track.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                null
+            }
+            if (rest != null) {
                 memories = rest
                 if (rest.isEmpty()) memoryOpen = false
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                // the row stays — a failed delete never lies about success
             }
         }
     }
@@ -340,14 +356,15 @@ fun PlayerScreen(
 
     fun armFocus(mins: Int) {
         scope.launch {
-            try {
-                val picks = env.surprisePick()
-                if (picks != null && queue.isEmpty()) {
-                    env.replaceQueue(listOf(picks))
-                }
+            val picks = try {
+                env.surprisePick()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                // timer still arms even when catalog unavailable — honest
+                null
+            }
+            if (picks != null && queue.isEmpty()) {
+                env.replaceQueue(listOf(picks))
             }
             focusEngine.arm(mins)
             focusState = focusEngine.state
@@ -663,7 +680,12 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    PulseActionButton(label = "\u21C4", testId = "player-shuffle", onClick = {})
+                    PulseActionButton(
+                        label = "\u21C4",
+                        testId = "player-shuffle",
+                        active = shuffleOn,
+                        onClick = { scope.launch { env.setShuffle(!shuffleOn) } },
+                    )
                     PulseActionButton(
                         label = "\u23EE",
                         testId = "player-prev",
@@ -691,7 +713,13 @@ fun PlayerScreen(
                         testId = "player-next",
                         onClick = { scope.launch { env.controller.skipNext() } },
                     )
-                    PulseActionButton(label = "\u21BB", testId = "player-repeat", onClick = {})
+                    PulseActionButton(
+                        label = "\u21BB",
+                        testId = "player-repeat",
+                        active = repeatMode != PulseRepeatMode.OFF,
+                        repeatOne = repeatMode == PulseRepeatMode.TRACK,
+                        onClick = { scope.launch { env.cycleRepeat() } },
+                    )
                 }
 
                 // lyrics card
@@ -1063,6 +1091,8 @@ fun PlayerScreen(
                                 env.replaceQueue(nextQueue)
                                 toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (e: Exception) {
                             toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
                         } finally {
@@ -1244,6 +1274,7 @@ private fun PulseActionButton(
     testId: String,
     onClick: () -> Unit,
     active: Boolean = false,
+    repeatOne: Boolean = false,
 ) {
     Box(
         modifier = Modifier
@@ -1252,9 +1283,21 @@ private fun PulseActionButton(
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)
             .testTag(testId)
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                selected = active
+            },
     ) {
         MonoText(label, size = 9.5.sp, color = PulseColors.ink, bold = true)
+        if (repeatOne) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(7.dp)
+                    .background(PulseColors.orange)
+                    .testTag("player-repeat-one"),
+            )
+        }
     }
 }
 

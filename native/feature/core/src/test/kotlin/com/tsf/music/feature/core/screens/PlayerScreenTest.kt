@@ -1,6 +1,8 @@
 package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,6 +21,7 @@ import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.library.MemoryTagsService
 import com.tsf.music.feature.core.library.memoryTagId
@@ -185,6 +188,53 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("player-dismiss").performScrollTo().performClick()
         settle()
         assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun F24_player_shuffleAndRepeatControlsDrivePlayerState() {
+        val track = fixtureTrack("t1", title = "Song One")
+        val env = playerEnv(track = track)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-shuffle").performScrollTo().assertIsNotSelected()
+        compose.onNodeWithTag("player-repeat").performScrollTo().assertIsNotSelected()
+        compose.onNodeWithTag("player-repeat-one", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("player-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true), env.shuffleCalls)
+        compose.onNodeWithTag("player-shuffle").assertIsSelected()
+        compose.onNodeWithTag("player-shuffle").performClick()
+        settle()
+        assertEquals(listOf(true, false), env.shuffleCalls)
+        compose.onNodeWithTag("player-shuffle").assertIsNotSelected()
+
+        compose.onNodeWithTag("player-repeat").performClick()
+        settle()
+        assertEquals(listOf(PulseRepeatMode.QUEUE), env.repeatCalls)
+        compose.onNodeWithTag("player-repeat").assertIsSelected()
+        compose.onNodeWithTag("player-repeat-one", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("player-repeat").performClick()
+        settle()
+        assertEquals(listOf(PulseRepeatMode.QUEUE, PulseRepeatMode.TRACK), env.repeatCalls)
+        compose.onNodeWithTag("player-repeat").assertIsSelected()
+        compose.onNodeWithTag("player-repeat-one", useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithTag("player-repeat").performClick()
+        settle()
+        assertEquals(
+            listOf(PulseRepeatMode.QUEUE, PulseRepeatMode.TRACK, PulseRepeatMode.OFF),
+            env.repeatCalls,
+        )
+        compose.onNodeWithTag("player-repeat").assertIsNotSelected()
+        compose.onNodeWithTag("player-repeat-one", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

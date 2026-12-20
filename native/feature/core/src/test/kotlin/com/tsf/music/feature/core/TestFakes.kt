@@ -20,6 +20,7 @@ import com.tsf.music.feature.core.contracts.PulseLibrarySource
 import com.tsf.music.feature.core.contracts.PulseLyricsSource
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSearchSource
 import com.tsf.music.feature.core.contracts.SearchMode
 import com.tsf.music.feature.core.contracts.SearchOutcome
@@ -109,6 +110,10 @@ class FakePlaybackEnv(
     private val queueFlow = MutableStateFlow(initialQueue)
     override val queue: StateFlow<List<Track>> = queueFlow
     override val queueIndex = MutableStateFlow(0)
+    private val shuffleFlow = MutableStateFlow(false)
+    override val shuffle: StateFlow<Boolean> = shuffleFlow
+    private val repeatFlow = MutableStateFlow(PulseRepeatMode.OFF)
+    override val repeatMode: StateFlow<PulseRepeatMode> = repeatFlow
     var lyricsFetches = 0
     override val lyrics: PulseLyricsSource = PulseLyricsSource {
         lyricsFetches += 1
@@ -117,6 +122,8 @@ class FakePlaybackEnv(
 
     val toggledFavorites = mutableListOf<Track>()
     val replacedQueues = mutableListOf<List<Track>>()
+    val shuffleCalls = mutableListOf<Boolean>()
+    val repeatCalls = mutableListOf<PulseRepeatMode>()
     val rates = mutableListOf<Double>()
     val crossfades = mutableListOf<Int>()
     val seeks = mutableListOf<Long>()
@@ -135,6 +142,21 @@ class FakePlaybackEnv(
     override suspend fun replaceQueue(tracks: List<Track>) {
         replacedQueues += tracks
         queueFlow.value = tracks
+    }
+
+    override suspend fun setShuffle(on: Boolean) {
+        shuffleCalls += on
+        shuffleFlow.value = on
+    }
+
+    override suspend fun cycleRepeat() {
+        val next = when (repeatFlow.value) {
+            PulseRepeatMode.OFF -> PulseRepeatMode.QUEUE
+            PulseRepeatMode.QUEUE -> PulseRepeatMode.TRACK
+            PulseRepeatMode.TRACK -> PulseRepeatMode.OFF
+        }
+        repeatFlow.value = next
+        repeatCalls += next
     }
 
     override suspend fun setPlaybackRate(rate: Double) {
