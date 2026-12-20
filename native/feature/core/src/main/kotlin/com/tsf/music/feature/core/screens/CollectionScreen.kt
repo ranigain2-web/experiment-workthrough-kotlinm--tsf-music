@@ -50,17 +50,21 @@ import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.CollectionKind
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.PulseTrackMenu
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.CrateCollection
 import com.tsf.music.feature.core.contracts.PulseCrateSource
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.library.ArtistTimelineSpec
 import com.tsf.music.feature.core.library.groupTracksByDecade
+import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.player.pickUnfavorited
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -86,9 +90,13 @@ fun CollectionScreen(
     paletteSource: PulsePaletteSource? = null,
     onOpenCollection: (Collection) -> Unit = {},
     toast: ToastController? = null,
+    env: PulsePlaybackEnv? = null,
+    bookmarks: BookmarkService? = null,
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
+    val rowPlayback = rememberSongRowPlaybackState(env)
     val seedCollection = remember(initialCollection, kind, id, title) {
         initialCollection ?: Collection(
             id = id,
@@ -629,10 +637,27 @@ fun CollectionScreen(
                         track = track,
                         downloaded = downloadedStates[track.id]
                             ?: (track.localUri?.isNotEmpty() == true),
+                        isActive = rowPlayback.activeTrackId == track.id,
+                        isPlaying = rowPlayback.isPlaying,
                         onPress = { onPlay(trackList, i) },
+                        onLongPress = if (env != null) {
+                            { menuTrack = track }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
+        }
+        if (env != null) {
+            PulseTrackMenu(
+                track = menuTrack,
+                visible = menuTrack != null,
+                env = env,
+                toast = toastController,
+                bookmarks = bookmarks,
+                onClose = { menuTrack = null },
+            )
         }
         ToastHost(controller = toastController)
     }

@@ -42,11 +42,15 @@ import com.tsf.music.core.designsystem.hardShadow
 import com.tsf.music.core.model.Playlist
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.PulseTrackMenu
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.PulseCrateSource
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -63,9 +67,13 @@ fun PlaylistScreen(
     onPlay: (List<Track>, Int) -> Unit,
     modifier: Modifier = Modifier,
     toast: ToastController? = null,
+    env: PulsePlaybackEnv? = null,
+    bookmarks: BookmarkService? = null,
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
+    val rowPlayback = rememberSongRowPlaybackState(env)
     var playlist by remember(playlistId) { mutableStateOf<Playlist?>(null) }
     var loaded by remember(playlistId) { mutableStateOf(false) }
     var reloadKey by remember(playlistId) { mutableIntStateOf(0) }
@@ -341,7 +349,14 @@ fun PlaylistScreen(
                                 title = track.title,
                                 artist = track.artist,
                                 track = track,
+                                isActive = rowPlayback.activeTrackId == track.id,
+                                isPlaying = rowPlayback.isPlaying,
                                 onPress = { onPlay(p.tracks, i) },
+                                onLongPress = if (env != null) {
+                                    { menuTrack = track }
+                                } else {
+                                    null
+                                },
                                 trailing = {
                                     Brutal(
                                         onClick = { removeTrack(track.id) },
@@ -361,6 +376,16 @@ fun PlaylistScreen(
                     }
                 }
             }
+        }
+        if (env != null) {
+            PulseTrackMenu(
+                track = menuTrack,
+                visible = menuTrack != null,
+                env = env,
+                toast = toastController,
+                bookmarks = bookmarks,
+                onClose = { menuTrack = null },
+            )
         }
         ToastHost(controller = toastController)
     }

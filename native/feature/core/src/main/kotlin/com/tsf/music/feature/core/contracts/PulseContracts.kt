@@ -156,6 +156,96 @@ interface PulsePlaybackEnv {
     suspend fun removeFromQueue(trackId: String) {
         replaceQueue(queue.value.filter { it.id != trackId })
     }
+
+    /* ── TrackMenu (Player SAVE → TS TrackMenu) ──────────────────────── */
+
+    /**
+     * TS `playNext`: insert directly after the active track. The default is
+     * real in-memory queue behavior over this env's queue; providers with a
+     * native engine forward to it instead. `false` is an honest failure.
+     */
+    suspend fun playNext(track: Track): Boolean {
+        val currentId = controller.state.value.currentTrack?.id
+        val currentQueue = queue.value
+        val activeIdx = currentQueue.indexOfFirst { it.id == currentId }
+        val insertAt = if (activeIdx >= 0) activeIdx + 1 else currentQueue.size
+        replaceQueue(currentQueue.toMutableList().apply { add(insertAt, track) })
+        return true
+    }
+
+    /** TS `addToQueue`: append after every queued track. */
+    suspend fun addToQueue(track: Track): Boolean {
+        replaceQueue(queue.value + track)
+        return true
+    }
+
+    /** Playlists offered by the "Add to playlist" picker (TS `getPlaylists`). */
+    suspend fun trackMenuPlaylists(): List<Playlist> = emptyList()
+
+    /** TS `addTrackToPlaylist`: false → "Already in {name}", never a fake add. */
+    suspend fun addToPlaylist(playlistId: String, track: Track): PulsePlaylistAddResult =
+        PulsePlaylistAddResult.FAILED
+
+    /** TS `createPlaylist(name, [track])`; null is an honest failure. */
+    suspend fun createPlaylistWithTrack(name: String, track: Track): Playlist? = null
+
+    /** TS `isDownloaded(track.id)` — read when the menu opens. */
+    suspend fun isDownloaded(trackId: String): Boolean {
+        return false
+    }
+
+    /** TS `downloadTrack(track)` — true only when the bytes really landed. */
+    suspend fun downloadTrack(track: Track): Boolean {
+        return false
+    }
+
+    /** TS `mindbeat.notForMe(track, 'user_queue')`; false is an honest failure. */
+    suspend fun notForMe(track: Track): Boolean {
+        return false
+    }
+
+    /** TS `mindbeat.boostArtist(track.artist)` (provider-native credit string). */
+    suspend fun boostArtist(artist: String): Boolean {
+        return false
+    }
+
+    /** TS `mindbeat.muteArtist(track.artist)` (provider-native credit string). */
+    suspend fun muteArtist(artist: String): Boolean {
+        return false
+    }
+
+    /** TS `stories.getStory(contentKeyOf(track))`; null when none exists. */
+    suspend fun trackStory(track: Track): String? = null
+
+    /** TS `stories.setStory(...)`; false never claims a memory was saved. */
+    suspend fun saveTrackStory(track: Track, text: String): Boolean {
+        return false
+    }
+
+    /** TS `stories.removeStory(...)`; false never claims a memory was removed. */
+    suspend fun removeTrackStory(track: Track): Boolean {
+        return false
+    }
+
+    /** TS `getMetaOverridesSync()[metaOverrideKeyFor(track)]`. */
+    suspend fun metaOverride(track: Track): PulseMetaOverride? = null
+
+    /** TS `saveMetaOverride(...)`; the screen only toasts after a true result. */
+    suspend fun saveMetaOverride(track: Track, override: PulseMetaOverride): Boolean {
+        return false
+    }
+
+    /** TS `removeMetaOverride(...)` ("Reset info" / blank restore). */
+    suspend fun removeMetaOverride(track: Track): Boolean {
+        return false
+    }
+
+    /**
+     * TS `startRadio(active)`: 12-song radio from the active seed. The
+     * default is honest "not enough songs" — a provider without a radio
+     * must never claim a fake station.
+     */
+    suspend fun startRadio(track: Track): PulseRadioOutcome = PulseRadioOutcome.NoSongs
 }
 
 suspend fun PlayerController.playQueue(tracks: List<Track>, index: Int) {

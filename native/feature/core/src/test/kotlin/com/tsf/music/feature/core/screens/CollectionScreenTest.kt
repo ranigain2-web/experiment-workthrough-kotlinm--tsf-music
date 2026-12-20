@@ -4,19 +4,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.CollectionKind
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeCrateSource
 import com.tsf.music.feature.core.FakePaletteSource
+import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ProvidePulseImageLoader
 import com.tsf.music.feature.core.components.PulseImageLoader
 import com.tsf.music.feature.core.contracts.CrateCollection
@@ -761,5 +766,82 @@ class CollectionScreenTest : PulseComposeBase() {
         assertEquals(42f to 42f, size("collection-download-crate"))
         assertEquals(48f to 48f, size("collection-shuffle"))
         assertEquals(56f to 56f, size("collection-play"))
+    }
+
+    @Test
+    fun F24_collection_activeRowSwapsArtworkForEqualizerBlockFromPlaybackState() {
+        val t1 = fixtureTrack("t1", title = "Track One")
+        val t2 = fixtureTrack("t2", title = "Track Two")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, kind = kind),
+                    tracks = listOf(t1, t2),
+                )
+            }
+        }
+        val controller = com.tsf.music.feature.core.RecordingController(
+            com.tsf.music.core.model.PlaybackSnapshot(currentTrack = t2, isPlaying = true),
+        )
+        val env = FakePlaybackEnv(controller = controller, initialQueue = listOf(t1, t2))
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "active-crate",
+                title = "Active Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+                env = env,
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("track-artwork", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun F24_collection_longPressOpensTrackMenuForPressedRowAndQueuesIt() {
+        val t1 = fixtureTrack("t1", title = "Track One")
+        val t2 = fixtureTrack("t2", title = "Track Two", artist = "Artist Two")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, kind = kind),
+                    tracks = listOf(t1, t2),
+                )
+            }
+        }
+        val env = FakePlaybackEnv(initialQueue = listOf(t1, t2))
+        val toast = ToastController()
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "menu-crate",
+                title = "Menu Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+                toast = toast,
+                env = env,
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
+
+        compose.onAllNodesWithTag("track-row")[1].performScrollTo().performTouchInput { longClick() }
+        waitLoaded()
+
+        compose.onNodeWithTag("track-menu").assertExists()
+        compose.onNodeWithTag("track-menu-title").assertTextEquals("TRACK TWO")
+        compose.onNodeWithTag("track-menu-artist").assertTextEquals("ARTIST TWO")
+
+        compose.onNodeWithTag("track-menu-play-next").performScrollTo().performClick()
+        waitLoaded()
+
+        assertEquals(listOf(t2), env.playNextCalls)
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
+        assertEquals("Playing next: Track Two", toast.current?.message)
     }
 }

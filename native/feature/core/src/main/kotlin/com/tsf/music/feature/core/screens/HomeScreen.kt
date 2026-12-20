@@ -50,9 +50,11 @@ import com.tsf.music.feature.core.components.Artwork
 import com.tsf.music.feature.core.contracts.FeedPage
 import com.tsf.music.feature.core.contracts.PulseHomeData
 import com.tsf.music.feature.core.contracts.PulseHomeSource
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.floor
@@ -79,8 +81,10 @@ fun HomeScreen(
     onOpenCollection: (Collection) -> Unit,
     onOpenArtist: (String) -> Unit,
     modifier: Modifier = Modifier,
+    env: PulsePlaybackEnv? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val rowPlayback = rememberSongRowPlaybackState(env)
     var retryKey by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<PulseHomeData?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -305,6 +309,8 @@ fun HomeScreen(
                         title = track.title,
                         artist = track.artist,
                         track = track,
+                        isActive = rowPlayback.activeTrackId == track.id,
+                        isPlaying = rowPlayback.isPlaying,
                         onPress = { onPlay(shown.trending, i) },
                     )
                 }
@@ -321,6 +327,8 @@ fun HomeScreen(
                         title = track.title,
                         artist = track.artist,
                         track = track,
+                        isActive = rowPlayback.activeTrackId == track.id,
+                        isPlaying = rowPlayback.isPlaying,
                         onPress = { onPlay(shown.recents, i) },
                     )
                 }
@@ -369,6 +377,8 @@ fun HomeScreen(
                         title = track.title,
                         artist = track.artist,
                         track = track,
+                        isActive = rowPlayback.activeTrackId == track.id,
+                        isPlaying = rowPlayback.isPlaying,
                         onPress = { onPlay(shown.favorites, i) },
                     )
                 }
@@ -391,6 +401,8 @@ fun HomeScreen(
                     title = track.title,
                     artist = track.artist,
                     track = track,
+                    isActive = rowPlayback.activeTrackId == track.id,
+                    isPlaying = rowPlayback.isPlaying,
                     onPress = { onPlay(feedBatches, i) },
                 )
             }
