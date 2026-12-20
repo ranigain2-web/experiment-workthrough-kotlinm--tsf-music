@@ -44,9 +44,13 @@ END_MARKER = "<!-- TELEMETRY:END -->"
 # this set only in the same commit that restores its [x] in WHATS_NOT_BUILT.md.
 # Restored 2026-12-19 with the Android-library migration (P0 #3): E1/E3/E4/
 # E5/E8/E9/E12 now have full Kotlin implementations + lock tests on the real
-# Android SQLite backend, and A47 has real boot wiring. A33 (WebView/minter),
-# C3 (blame splits) and G8 (defensive-parse clauses) remain genuinely absent.
-REVERTED_IDS = {"A33", "G8"}
+# Android SQLite backend, and A47 has real boot wiring.
+# Restored 2026-12-20 (Wave 5 audio integration): A33 now has the real
+# HiddenPoWebViewHost (real yt_po_page_engine.js asset + origin/WebView
+# lockdown) and YtPoTokenBridge behavioral lock tests (single-flight, 11h
+# TTL, timeout, token length, tokenless failure, poisoned reload).
+# G8 (defensive-parse clauses) remains genuinely absent.
+REVERTED_IDS = {"G8"}
 
 
 def load_canonical_invariants(doc_path: Path) -> set[str]:

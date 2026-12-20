@@ -50,7 +50,11 @@ interface PoWebViewHost {
     fun onPoisoned()
 }
 
-class YtPoTokenBridge(private val host: PoWebViewHost) {
+class YtPoTokenBridge(
+    private val host: PoWebViewHost,
+    private val sessionTimeoutMs: Long = YT_PO_SESSION_TIMEOUT_MS,
+    private val playerTimeoutMs: Long = YT_PO_PLAYER_TIMEOUT_MS,
+) {
     private data class CachedPair(val visitorData: String, val webPot: String, val expiresAt: Long)
 
     private val mintLock = Mutex()
@@ -74,8 +78,8 @@ class YtPoTokenBridge(private val host: PoWebViewHost) {
             if (!host.isPageLive()) return@withLock null
             try {
                 val req = buildJsonObject { put("type", "yt-mint-session") }
-                val resp = withTimeoutOrNull(YT_PO_SESSION_TIMEOUT_MS) {
-                    host.request(req, YT_PO_SESSION_TIMEOUT_MS)
+                val resp = withTimeoutOrNull(sessionTimeoutMs) {
+                    host.request(req, sessionTimeoutMs)
                 } ?: throw IllegalStateException("ytPoToken session timeout")
                 val visitor = resp.str("visitorData") ?: ""
                 val webPot = resp.str("webPot")
@@ -105,8 +109,8 @@ class YtPoTokenBridge(private val host: PoWebViewHost) {
                 put("type", "yt-mint-player")
                 put("videoId", videoId)
             }
-            val resp = withTimeoutOrNull(YT_PO_PLAYER_TIMEOUT_MS) {
-                host.request(req, YT_PO_PLAYER_TIMEOUT_MS)
+            val resp = withTimeoutOrNull(playerTimeoutMs) {
+                host.request(req, playerTimeoutMs)
             }
             val pot = resp?.str("pot")
             if (!validToken(pot)) null else pot
