@@ -14,6 +14,8 @@ const val SIG_ZERO: String = "zero"
 
 /** Deps the engine needs from the host app (mindbeat on-device). */
 interface EngineDeps : LearnDeps {
+    /** Recent searches (≤12) seed the SymSpell lexicon at init (B7). */
+    suspend fun recentSearches(): List<String> = emptyList()
     fun artistAffinity(artist: String): Double = 0.0
     fun mutedArtists(): Set<String> = emptySet()
     /** BAR 3.8 — session vibe context (null when the room is quiet). */

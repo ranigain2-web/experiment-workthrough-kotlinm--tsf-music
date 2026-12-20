@@ -1,14 +1,19 @@
 package com.tsf.music.core.search
 
+import com.tsf.music.core.mindbeat.ARTIST_PRIORS
+import com.tsf.music.core.mindbeat.GENRE_PRIORS
+import com.tsf.music.core.mindbeat.MOOD_PRIORS
 import com.tsf.music.core.model.SearchReasonCode
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
+import com.tsf.music.core.network.ARTIST_SEEDS
 import com.tsf.music.core.network.LyricOrigin
 import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.network.searchLyricByFragment
 import com.tsf.music.core.network.searchSaavn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,26 +38,68 @@ private val corrCounter = AtomicLong(0)
 private fun correlationId(): String =
     "${NetworkRuntime.nowMs().toString(36)}-${corrCounter.incrementAndGet().toString(36)}"
 
-/** Assemble the SymSpell lexicon + classifier vocab (lazy, once). */
+/**
+ * Assemble the SymSpell lexicon + classifier vocab (lazy, once, single-flight).
+ *
+ * Mirrors `src/api/music.ts:65-99`: default classifier vocab comes from the
+ * MINDBEAT priors (moods + genres) and `ARTIST_PRIORS` + `ARTIST_SEEDS`, and
+ * recent searches seed the SymSpell lexicon at frequency 5. Concurrent callers
+ * share the one in-flight job; a cancelled/failed init clears the latch so a
+ * later call retries instead of leaving the engine permanently uninitialised.
+ */
 private val lexiconInitLock = Any()
-@Volatile private var lexiconInitStarted = false
+private var lexiconInitJob: Deferred<Unit>? = null
 
-/** Test hook: allow the one-time lexicon init latch to be re-exercised. */
+/** Test hook: cancel + clear the one-time lexicon init job. */
 internal fun resetSearchEngineInitForTests() {
-    synchronized(lexiconInitLock) { lexiconInitStarted = false }
+    val old = synchronized(lexiconInitLock) {
+        val prev = lexiconInitJob
+        lexiconInitJob = null
+        prev
+    }
+    old?.cancel()
 }
 
 suspend fun initSearchEngine(
     deps: LearnDeps? = null,
     extraArtists: List<String> = emptyList(),
 ) {
-    synchronized(lexiconInitLock) {
-        if (lexiconInitStarted) return
-        lexiconInitStarted = true
+    val job = synchronized(lexiconInitLock) {
+        lexiconInitJob ?: engineScope.async(start = CoroutineStart.LAZY) {
+            runSearchEngineInit(deps, extraArtists)
+        }.also { created ->
+            created.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    synchronized(lexiconInitLock) {
+                        if (lexiconInitJob === created) lexiconInitJob = null
+                    }
+                }
+            }
+            lexiconInitJob = created
+        }
     }
-    if (extraArtists.isNotEmpty()) {
-        registerArtistLexicon(knownArtistLexicon().toList() + extraArtists)
+    job.start()
+    job.await()
+}
+
+private suspend fun runSearchEngineInit(deps: LearnDeps?, extraArtists: List<String>) {
+    // 1. classifier vocab — vibe words from the MINDBEAT priors.
+    val vibeWords = LinkedHashSet<String>()
+    for (m in MOOD_PRIORS) {
+        vibeWords.add(m.key)
+        vibeWords.addAll(m.words)
     }
+    vibeWords.addAll(GENRE_PRIORS.keys)
+    registerVibeVocab(vibeWords.toList())
+
+    // 2. artist lexicon — priors + seeds + caller extras (profile tops).
+    val artists = LinkedHashSet<String>()
+    artists.addAll(ARTIST_PRIORS.keys)
+    for (seed in ARTIST_SEEDS) artists.add(seed.name)
+    artists.addAll(extraArtists)
+    registerArtistLexicon(artists.toList())
+
+    // 3. SymSpell — snapshot restore first, scratch build as fallback.
     var restored = false
     if (deps != null) {
         val snap = try {
@@ -66,7 +113,15 @@ suspend fun initSearchEngine(
         if (!snap.isNullOrEmpty()) restored = restoreLexicon(snap)
     }
     if (!restored && !lexiconReady()) {
-        buildLexicon(listOf(knownArtistLexicon().toList(), knownVibeVocab().toList()))
+        val recents = try {
+            (deps as? EngineDeps)?.recentSearches() ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            NetworkRuntime.bestEffortFailure("search.engine.initRecents", t)
+            emptyList()
+        }
+        buildLexicon(listOf(artists.toList(), vibeWords.toList()), recents)
     }
 }
 
