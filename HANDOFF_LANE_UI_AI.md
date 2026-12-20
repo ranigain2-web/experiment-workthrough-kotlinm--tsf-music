@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 14:51 UTC`
+- **Last updated (UTC):** `2026-12-20 15:24 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -469,3 +469,27 @@ Behavior source of truth: `src/screens/StatsScreen.tsx`, `src/components/RadarCh
 **Next bounded task:** close the TasteScreen busy-state/copy and ai-screen adaptive gaps
 above with Red/Green tests, then audit WireScreen dispatch result artwork/rows; keep all
 changes inside `native/feature/ai/` and update this handoff.
+
+## 11. F22 Taste busy/copy + adaptive hosts + Wire dispatch parity (2026-12-20 15:24 UTC)
+
+**Commit:** `3265617d4f9d2f1d3cf141bea1ac9e0b2018b887` (`F22: finish Taste busy copy, adaptive hosts and Wire dispatch parity`). This closes all three gaps listed in §10. No lane issue was open; no WIP branch exists for this lane; no push performed.
+
+Behavior source of truth: `src/screens/TasteScreen.tsx`, `src/screens/MindbeatWireScreen.tsx`, `src/components/Artwork.tsx`, `src/components/TrackRow.tsx`, and F12 (`browseColumnsFor` / `playerArtSize` locks).
+
+- [x] **TasteScreen blend busy/copy parity** (`TasteScreen.kt`): `TasteActions.onCreateBlend` is now `suspend (String) -> Unit` (existing lambda call sites stay source-compatible) and is awaited in `rememberCoroutineScope` with `try/finally`; blank/whitespace codes and taps while blending are ignored (`!blendCode.trim() || blending`), and the button text swaps `CREATE BLEND PLAYLIST` → `BLENDING…` without disabling the button, matching TS.
+- [x] **TasteScreen conditional headings** (`TasteScreen.kt`): the genre/language block only renders when either list is non-empty; `Moods & genres` renders only with non-empty genres and `Languages` only with non-empty languages. Existing `taste-*` tags and callbacks preserved.
+- [x] **Adaptive hosts on every AI screen** (`AiWindow.kt`, `AIScreen.kt`, `WireScreen.kt`, `StatsScreen.kt`, `GenreExplorerScreen.kt`): `AiResponsive` carries a stable `ai-responsive` test tag, and a new `AiResponsiveColumn` root wrapper hosts single-column screens inside `AiResponsive` so live re-measure and the 600/840dp `WindowSizeClass` + locked `Windowing.browseColumnsFor` are available without inventing width-dependent layouts absent from TS. Taste/Premium already hosted; all six AI surfaces now do.
+- [x] **Wire dispatch track rows** (`WireScreen.kt`): `WireResult` gains a defaulted `tracks: List<Track> = emptyList()` (all existing 4-arg constructors remain valid). When rows are present the card count shows `tracks.size` (`${tracks.size} of 25 tracks`), and each track renders with artwork, explicit badge, uppercase title, preview tag, artist · album meta, and the truthful reason chip only for recommended tracks with a reason (chip below meta, matching `TrackRow.tsx`). Tapping a row calls the caller's `playQueue(result.tracks, index)` seam and then the new defaulted `onOpenPlayer` callback, mirroring TS `playQueue(result.tracks, i, 'ai_playlist'); nav.navigate('Player')`. Empty `tracks` keeps the prior summary-only card behavior and count.
+- [x] **Wire artwork + hatch/photo fallback** (`AiArtwork.kt`, `WireScreen.kt`): lane-local `AiArtwork` mirrors TS `Artwork` — square, zero radius, 1.5dp ink border, paper2 base, `#E3E0D4` diagonal hatch, word initials (max two words) or musical-note glyph. Wire dispatch uses first track `artwork` + `id` at 76dp (fallback id `ai`, and legacy seed when no rows); rows use 44dp art seeded by track id. Bitmap decoding stays behind a new `AiImageLoader` / `LocalAiImageLoader` / `ProvideAiImageLoader` seam; without a loader (or with blank URI) the honest hatch fallback renders, never a wrong image. No dependency or build-file changes.
+- [x] **Tests** (Red → Green): `TasteScreenTest` +3 (blank/double-submit busy label until completion, both-empty headings hidden, language-only heading independent); `WireDispatchFidelityTest` +3 (3-row dispatch count/rows/reason/preview/full-queue index + player callback, loader receives first-track `artwork|id|76.0` + row `44.0` and empty-URI stays hatch, no-loader fallback renders 2 note glyphs); `AiArtworkTest` +1 (TS word-stamp rules); `AiWindowTest` +1 assertion and `Wave6bShellScreenTest` +5 assertions for `ai-responsive` on every screen. Lane tests: 123 → **130**.
+- [x] **Red/Green corrections (honest log):** Wire dispatch test first failed to compile on missing `WireResult.tracks` / `AiImageLoader`, then after implementation had one test-only failure because the row's `wire-photo` tag is inside a `clickable` merged semantics node — queried with `useUnmergedTree = true`; `AiArtworkTest` initially expected `LD` for `"Lo-fi Dreams"`, corrected to `LF` after re-reading TS punctuation splitting (`Lo fi Dreams`). A nullable `track.reason` smart-cast compile error (cross-module property) was fixed by capturing a local `val reason = track.reason`; an unused `playQueue` return warning was removed via a small `enqueueDispatch` helper.
+
+**Verification (real output, 2026-12-20 15:23 UTC):**
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → BUILD SUCCESSFUL, **130 / 130 tests, 0 failed, 0 errors, 0 skipped** across 20 XML reports.
+- Full gate: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → BUILD SUCCESSFUL, **335 actionable tasks**, debug APK assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **771 passed / 771 total** (`0 failed`, `0 skipped` across 122 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: changes touch only `native/feature/ai/` + this handoff; no new catches, `TODO`/`FIXME`, `NotImplementedError`, RNG, stubs, shared files or build files; `git diff --check` clean.
+
+**Blockers:** none in-lane. App navigation/wiring into `:app` remains runner/integration. Integration note: Wire artwork now reads `LocalAiImageLoader`; the app should provide an `AiImageLoader` alongside `LocalPulseImageLoader` (or unify the seam in `:core:designsystem` later) — no `:core:model` contract request needed.
+
+**Known remaining gaps / next bounded audit:** none of the §10 gaps remain. Next bounded task: audit the remaining Wire dispatch card structure against TS (header play-all placement vs. the three-button row) and verify `:feature:ai` screens' TS copy/state parity in a fresh Red/Green slice; keep all changes inside `native/feature/ai/`.
