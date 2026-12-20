@@ -136,14 +136,14 @@ object PcmGainCore {
 
 /**
  * D26 — real Media3 AudioProcessor inserted into the audio sink pipeline.
- * Applies the persistent ReplayGain factor from [VolumeBus] and a hard
- * full-scale limiter. The stream volume handled by [VolumeBus] carries
- * Smart Volume × fade (the facade divides out the ReplayGain factor before
- * writing player volume); PCM carries the ReplayGain factor.
+ * Applies the DSP share of the Volume Bus product (ReplayGain × >1 Smart
+ * Volume lift) with a hard full-scale limiter. The stream volume handled
+ * by [VolumeBus] carries Smart Volume ≤1 × fade; `stream × dsp` equals
+ * the exact bus product.
  */
 @OptIn(UnstableApi::class)
 class GainLimiterAudioProcessor(
-    private val gainProvider: () -> Double = { VolumeBus.currentReplayGainFactor() },
+    private val gainProvider: () -> Double = { VolumeBus.currentDspGainFactor() },
 ) : BaseAudioProcessor() {
     private var encoding: Int = C.ENCODING_INVALID
     var lastAppliedGain: Double = 1.0
@@ -321,9 +321,10 @@ class FftVisualizerAudioProcessor(
     private var sampleRate: Int = 0
     private var channelCount: Int = 1
     private var lastFrameAt = Long.MIN_VALUE
-    private val window = DoubleArray(PcmFft.FFT_SIZE)
-    private var filled = 0
-    private var carry = 0
+    private val ring = DoubleArray(PcmFft.FFT_SIZE)
+    private var ringPos = 0
+    private var ringCount = 0
+    private var hasWindow = false
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.channelCount <= 0 || inputAudioFormat.sampleRate <= 0) {
@@ -396,31 +397,46 @@ class FftVisualizerAudioProcessor(
     }
 
     private fun feed(samples: DoubleArray) {
-        var idx = 0
-        while (idx < samples.size) {
-            val space = PcmFft.FFT_SIZE - filled
-            val take = min(space, samples.size - idx)
-            System.arraycopy(samples, idx, window, filled, take)
-            filled += take
-            idx += take
-            if (filled == PcmFft.FFT_SIZE) {
-                maybePublish()
-                filled = 0
-            }
+        if (samples.isEmpty()) return
+        for (sample in samples) {
+            ring[ringPos] = sample
+            ringPos += 1
+            if (ringPos == ring.size) ringPos = 0
+            if (ringCount < ring.size) ringCount += 1
+        }
+        if (ringCount == ring.size) {
+            hasWindow = true
+            maybePublish()
         }
     }
 
+    private fun orderedWindow(): DoubleArray {
+        val out = DoubleArray(ring.size)
+        if (ringPos == 0) {
+            System.arraycopy(ring, 0, out, 0, ring.size)
+        } else {
+            System.arraycopy(ring, ringPos, out, 0, ring.size - ringPos)
+            System.arraycopy(ring, 0, out, ring.size - ringPos, ringPos)
+        }
+        return out
+    }
+
     private fun maybePublish() {
+        if (!hasWindow) return
         val now = nowMs()
         if (lastFrameAt != Long.MIN_VALUE && now - lastFrameAt < frameIntervalMs) return
+        // A frame produced inside the publish interval stays pending in the
+        // sliding window and is analyzed on the next allowed call.
         lastFrameAt = now
-        val bands = PcmFft.analyze(window, sampleRate)
+        hasWindow = false
+        val bands = PcmFft.analyze(orderedWindow(), sampleRate)
         _spectrum.value = VisualizerSpectrum(bands = bands, sampleRate = sampleRate, frameAtMs = now)
     }
 
     override fun onFlush() {
-        filled = 0
-        carry = 0
+        ringPos = 0
+        ringCount = 0
+        hasWindow = false
         lastFrameAt = Long.MIN_VALUE
     }
 
@@ -428,8 +444,9 @@ class FftVisualizerAudioProcessor(
         inputEncoding = C.ENCODING_INVALID
         sampleRate = 0
         channelCount = 1
-        filled = 0
-        carry = 0
+        ringPos = 0
+        ringCount = 0
+        hasWindow = false
         lastFrameAt = Long.MIN_VALUE
         _spectrum.value = VisualizerSpectrum()
     }

@@ -86,11 +86,14 @@ class SleepTimerCore(
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("sleepTimer.pause", t)
+        } finally {
+            // Cancellation must propagate, but the armed latch, fade factor
+            // and listeners are always cleared so the timer cannot stay stuck.
+            VolumeBus.clearFadeFactor("sleep")
+            endAt = null
+            minutes = null
+            notifyListeners()
         }
-        VolumeBus.clearFadeFactor("sleep")
-        endAt = null
-        minutes = null
-        notifyListeners()
     }
 
     fun arm(mins: Int) {

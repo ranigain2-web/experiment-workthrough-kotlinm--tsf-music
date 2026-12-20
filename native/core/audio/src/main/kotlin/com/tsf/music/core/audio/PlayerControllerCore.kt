@@ -391,6 +391,16 @@ class PlayerControllerCore(
         engine.add(playable)
         engine.skipTo(startAt.coerceAtLeast(0))
         engine.play()
+        // D37 — a queue reset drops the engine rate to 1.0; re-apply the
+        // persisted choice after play (TS reapplyPlaybackRate parity).
+        try {
+            val savedRate = PlaybackRateCore.nearestAllowedRate(deps.store.getPlaybackRate())
+            engine.setRate(savedRate)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.rate.reapply", t)
+        }
         originalQueue.clear()
         originalQueue.addAll(original.filter { t -> playable.any { it.id == t.id } })
         restoredActiveId = null

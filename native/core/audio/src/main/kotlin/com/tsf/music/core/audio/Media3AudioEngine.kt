@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.TextureView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -15,7 +19,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -30,8 +37,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.OkHttpClient
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * D18/D20/D21/D26/D28/D37 — real Media3 audio engine: dual ExoPlayer
@@ -51,8 +56,19 @@ class Media3AudioEngine(
 
     val staleUrlCache: StaleUrlCache = StaleUrlCache()
 
-    val gainProcessor: GainLimiterAudioProcessor = GainLimiterAudioProcessor()
-    val fftProcessor: FftVisualizerAudioProcessor = FftVisualizerAudioProcessor(nowMs)
+    // Each ExoPlayer owns its own AudioProcessor instances: BaseAudioProcessor
+    // is stateful and not thread-safe, so sharing one instance across the
+    // active + standby players races during crossfade handoff.
+    private val gainProcessors: Array<GainLimiterAudioProcessor> =
+        Array(2) { GainLimiterAudioProcessor() }
+    private val fftProcessors: Array<FftVisualizerAudioProcessor> =
+        Array(2) { FftVisualizerAudioProcessor(nowMs) }
+
+    /** Active slot's processors (kept for observability/inspection). */
+    val gainProcessor: GainLimiterAudioProcessor
+        get() = gainProcessors[activeSlot]
+    val fftProcessor: FftVisualizerAudioProcessor
+        get() = fftProcessors[activeSlot]
 
     private val httpClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
     private val dataSourceFactory: StaleUrlDataSourceFactory by lazy {
@@ -62,8 +78,8 @@ class Media3AudioEngine(
         DefaultMediaSourceFactory(appContext).setDataSourceFactory(dataSourceFactory)
     }
 
-    private val playerA: ExoPlayer = buildPlayer()
-    private val playerB: ExoPlayer = buildPlayer()
+    private val playerA: ExoPlayer = buildPlayer(0)
+    private val playerB: ExoPlayer = buildPlayer(1)
 
     /** MediaSession-facing facade; routes every command to the active engine. */
     val sessionPlayer: Player = EngineSessionPlayer()
@@ -78,6 +94,8 @@ class Media3AudioEngine(
 
     @Volatile
     private var baseOutputGain: Double = 1.0
+    @Volatile
+    private var baseNonCrossfadeGain: Double = 1.0
     private var crossfadeActive: Boolean = false
     private var crossfadeTargetIndex: Int = -1
     private var crossfadeProgress: Double = 0.0
@@ -108,16 +126,13 @@ class Media3AudioEngine(
         playerB.addListener(playerBListener)
         playerA.volume = 1f
         playerB.volume = 0f
-        val current = VolumeBus.currentWrittenVolume()
-        val rg = safeGain(VolumeBus.currentReplayGainFactor())
-        baseOutputGain = clamp01(current / rg)
+        baseOutputGain = clamp01(VolumeBus.currentStreamGainFactor())
+        baseNonCrossfadeGain = clamp01(VolumeBus.currentStreamGainExcludingCrossfade())
         VolumeBus.writer = { effective -> onBusVolume(effective) }
     }
 
-    private fun safeGain(v: Double): Double = if (v.isFinite() && v > 0.0) v else 1.0
-
-    private fun buildPlayer(): ExoPlayer {
-        val processors = arrayOf<AudioProcessor>(gainProcessor, fftProcessor)
+    private fun buildPlayer(slot: Int): ExoPlayer {
+        val processors = arrayOf<AudioProcessor>(gainProcessors[slot], fftProcessors[slot])
         val renderers = DspRenderersFactory(appContext, processors)
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -258,6 +273,11 @@ class Media3AudioEngine(
         playerB.stop()
         playerA.clearMediaItems()
         playerB.clearMediaItems()
+        // A queue reset resets the engine rate; the controller re-applies the
+        // persisted choice after play() (D37, TS TrackPlayer.reset parity).
+        val defaultParams = PlaybackParameters(PlaybackRate.DEFAULT_RATE.toFloat())
+        playerA.playbackParameters = defaultParams
+        playerB.playbackParameters = defaultParams
         VolumeBus.clearFadeFactor("crossfade")
     }
 
@@ -434,10 +454,15 @@ class Media3AudioEngine(
     // ── D25/D26 — bus actuation (ReplayGain in DSP, smart×fade in stream volume) ──
 
     private fun onBusVolume(effective: Double) {
-        val rg = safeGain(VolumeBus.currentReplayGainFactor())
-        val base = if (effective.isFinite()) clamp01(effective / rg) else 0.0
+        val stream = if (effective.isFinite()) clamp01(VolumeBus.currentStreamGainFactor()) else 0.0
+        val nonCrossfade = if (effective.isFinite()) {
+            clamp01(VolumeBus.currentStreamGainExcludingCrossfade())
+        } else {
+            0.0
+        }
         onMain {
-            baseOutputGain = base
+            baseOutputGain = stream
+            baseNonCrossfadeGain = nonCrossfade
             applyCurrentVolumes()
         }
     }
@@ -454,17 +479,13 @@ class Media3AudioEngine(
             return
         }
         val p = crossfadeProgress.coerceIn(0.0, 1.0)
-        val cos = CrossfadeCore.fadeCurveFactor(p)
-        val sin = sin(p * PI / 2.0)
-        val crossfadeOwnsBus = VolumeBus.activeFadeOwner() == "crossfade"
-        if (crossfadeOwnsBus) {
-            val nonFadeBase = if (cos > 1e-4) base / cos else base
-            active.volume = base.toFloat()
-            standby.volume = clamp01(nonFadeBase * sin).toFloat()
-        } else {
-            active.volume = clamp01(base * cos).toFloat()
-            standby.volume = clamp01(base * sin).toFloat()
-        }
+        // baseNonCrossfadeGain already excludes any bus-owned crossfade fade
+        // (while retaining higher-precedence sleep/focus and Smart ≤1 factors),
+        // so the engine owns one fresh equal-power spatial ramp with no
+        // division-by-near-zero fallback.
+        val (activeGain, standbyGain) = VolumeBus.crossfadeStreamGains(baseNonCrossfadeGain, p)
+        active.volume = activeGain.toFloat()
+        standby.volume = standbyGain.toFloat()
     }
 
     // ── D20/D21 — dual-ExoPlayer crossfade and gapless handoff ────────
@@ -560,10 +581,10 @@ class Media3AudioEngine(
         old.stop()
         old.clearMediaItems()
         old.volume = 0f
-        VolumeBus.clearFadeFactor("crossfade")
         crossfadeActive = false
         crossfadeTargetIndex = -1
         crossfadeProgress = 0.0
+        VolumeBus.clearFadeFactor("crossfade")
         for (l in oldListeners) {
             fresh.addListener(l)
         }
@@ -593,8 +614,14 @@ class Media3AudioEngine(
 
     // ── MediaSession projection facade ────────────────────────────────
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private inner class EngineSessionPlayer : ForwardingPlayer(activePlayer()) {
         override fun getApplicationLooper(): Looper = Looper.getMainLooper()
+
+        // ForwardingPlayer(activePlayer()) captures whichever slot was active
+        // at construction. Every Player method is overridden to resolve the
+        // live active slot after a gapless handoff.
+        override fun getWrappedPlayer(): Player = activePlayer()
 
         override fun addListener(listener: Player.Listener) {
             onMain {
@@ -616,17 +643,34 @@ class Media3AudioEngine(
             activePlayer().setMediaItems(mediaItems, resetPosition)
         override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
             activePlayer().setMediaItems(mediaItems, startIndex, startPositionMs)
+        override fun setMediaItem(mediaItem: MediaItem) = activePlayer().setMediaItem(mediaItem)
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) =
+            activePlayer().setMediaItem(mediaItem, startPositionMs)
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) =
+            activePlayer().setMediaItem(mediaItem, resetPosition)
+        override fun addMediaItem(mediaItem: MediaItem) = activePlayer().addMediaItem(mediaItem)
+        override fun addMediaItem(index: Int, mediaItem: MediaItem) =
+            activePlayer().addMediaItem(index, mediaItem)
         override fun addMediaItems(mediaItems: List<MediaItem>) = activePlayer().addMediaItems(mediaItems)
         override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) =
             activePlayer().addMediaItems(index, mediaItems)
+        override fun moveMediaItem(fromIndex: Int, toIndex: Int) =
+            activePlayer().moveMediaItem(fromIndex, toIndex)
+        override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) =
+            activePlayer().moveMediaItems(fromIndex, toIndex, newIndex)
+        override fun replaceMediaItem(index: Int, mediaItem: MediaItem) =
+            activePlayer().replaceMediaItem(index, mediaItem)
+        override fun replaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: List<MediaItem>) =
+            activePlayer().replaceMediaItems(fromIndex, toIndex, mediaItems)
+        override fun removeMediaItem(index: Int) = activePlayer().removeMediaItem(index)
         override fun removeMediaItems(fromIndex: Int, toIndex: Int) =
             activePlayer().removeMediaItems(fromIndex, toIndex)
         override fun clearMediaItems() = activePlayer().clearMediaItems()
-        override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) =
-            activePlayer().moveMediaItems(fromIndex, toIndex, newIndex)
 
         override fun prepare() = activePlayer().prepare()
         override fun getPlaybackState(): Int = activePlayer().playbackState
+        override fun getPlaybackSuppressionReason(): Int = activePlayer().playbackSuppressionReason
+        override fun canAdvertiseSession(): Boolean = activePlayer().canAdvertiseSession()
         override fun isPlaying(): Boolean = wantPlaying && activePlayer().isPlaying
         override fun getPlayerError(): PlaybackException? = activePlayer().playerError
         override fun play() = playMain()
@@ -680,8 +724,17 @@ class Media3AudioEngine(
         }
         override fun getMediaMetadata(): MediaMetadata = activePlayer().mediaMetadata
         override fun getPlaylistMetadata(): MediaMetadata = activePlayer().playlistMetadata
+        override fun setPlaylistMetadata(playlistMetadata: MediaMetadata) {
+            activePlayer().setPlaylistMetadata(playlistMetadata)
+        }
         override fun getCurrentTimeline(): Timeline = activePlayer().currentTimeline
+        override fun getCurrentPeriodIndex(): Int = activePlayer().currentPeriodIndex
+        override fun getCurrentWindowIndex(): Int = activePlayer().currentWindowIndex
         override fun getCurrentMediaItemIndex(): Int = activeIndex ?: 0
+        override fun getNextWindowIndex(): Int = activePlayer().nextWindowIndex
+        override fun getNextMediaItemIndex(): Int = activePlayer().nextMediaItemIndex
+        override fun getPreviousWindowIndex(): Int = activePlayer().previousWindowIndex
+        override fun getPreviousMediaItemIndex(): Int = activePlayer().previousMediaItemIndex
         override fun getCurrentMediaItem(): MediaItem? = activePlayer().currentMediaItem
         override fun getMediaItemCount(): Int = queue.size
         override fun getMediaItemAt(index: Int): MediaItem {
@@ -699,13 +752,55 @@ class Media3AudioEngine(
         override fun getCurrentPosition(): Long = activePlayer().currentPosition
         override fun getBufferedPosition(): Long = activePlayer().bufferedPosition
         override fun getBufferedPercentage(): Int = activePlayer().bufferedPercentage
+        override fun getTotalBufferedDuration(): Long = activePlayer().totalBufferedDuration
+        override fun isCurrentWindowDynamic(): Boolean = activePlayer().isCurrentWindowDynamic
+        override fun isCurrentMediaItemDynamic(): Boolean = activePlayer().isCurrentMediaItemDynamic
+        override fun isCurrentWindowLive(): Boolean = activePlayer().isCurrentWindowLive
+        override fun isCurrentMediaItemLive(): Boolean = activePlayer().isCurrentMediaItemLive
+        override fun getCurrentLiveOffset(): Long = activePlayer().currentLiveOffset
+        override fun isCurrentWindowSeekable(): Boolean = activePlayer().isCurrentWindowSeekable
+        override fun isCurrentMediaItemSeekable(): Boolean = activePlayer().isCurrentMediaItemSeekable
+        override fun isPlayingAd(): Boolean = activePlayer().isPlayingAd
         override fun getAudioAttributes(): AudioAttributes = activePlayer().audioAttributes
+        override fun getAudioSessionId(): Int = activePlayer().audioSessionId
         override fun setVolume(volume: Float) = activePlayer().setVolume(volume)
         override fun getVolume(): Float = activePlayer().volume
+        override fun mute() = activePlayer().mute()
+        override fun unmute() = activePlayer().unmute()
         override fun getCurrentManifest(): Any? = activePlayer().currentManifest
+        override fun getVideoSize(): VideoSize = activePlayer().videoSize
+        override fun getSurfaceSize(): Size = activePlayer().surfaceSize
+        override fun clearVideoSurface() = activePlayer().clearVideoSurface()
+        override fun clearVideoSurface(surface: Surface?) = activePlayer().clearVideoSurface(surface)
+        override fun setVideoSurface(surface: Surface?) = activePlayer().setVideoSurface(surface)
+        override fun setVideoSurfaceHolder(surfaceHolder: SurfaceHolder?) =
+            activePlayer().setVideoSurfaceHolder(surfaceHolder)
+        override fun clearVideoSurfaceHolder(surfaceHolder: SurfaceHolder?) =
+            activePlayer().clearVideoSurfaceHolder(surfaceHolder)
+        override fun setVideoSurfaceView(surfaceView: SurfaceView?) =
+            activePlayer().setVideoSurfaceView(surfaceView)
+        override fun clearVideoSurfaceView(surfaceView: SurfaceView?) =
+            activePlayer().clearVideoSurfaceView(surfaceView)
+        override fun setVideoTextureView(textureView: TextureView?) =
+            activePlayer().setVideoTextureView(textureView)
+        override fun clearVideoTextureView(textureView: TextureView?) =
+            activePlayer().clearVideoTextureView(textureView)
+        override fun getCurrentCues(): CueGroup = activePlayer().currentCues
         override fun getDeviceInfo() = activePlayer().deviceInfo
         override fun getDeviceVolume(): Int = activePlayer().deviceVolume
         override fun isDeviceMuted(): Boolean = activePlayer().isDeviceMuted
+        override fun setDeviceVolume(volume: Int) = activePlayer().setDeviceVolume(volume)
+        override fun setDeviceVolume(volume: Int, flags: Int) =
+            activePlayer().setDeviceVolume(volume, flags)
+        override fun increaseDeviceVolume() = activePlayer().increaseDeviceVolume()
+        override fun increaseDeviceVolume(flags: Int) = activePlayer().increaseDeviceVolume(flags)
+        override fun decreaseDeviceVolume() = activePlayer().decreaseDeviceVolume()
+        override fun decreaseDeviceVolume(flags: Int) = activePlayer().decreaseDeviceVolume(flags)
+        override fun setDeviceMuted(muted: Boolean) = activePlayer().setDeviceMuted(muted)
+        override fun setDeviceMuted(muted: Boolean, flags: Int) =
+            activePlayer().setDeviceMuted(muted, flags)
+        override fun setAudioAttributes(audioAttributes: AudioAttributes, handleAudioFocus: Boolean) =
+            activePlayer().setAudioAttributes(audioAttributes, handleAudioFocus)
         override fun getAvailableCommands(): Player.Commands = activePlayer().availableCommands
         override fun isCommandAvailable(command: Int): Boolean = activePlayer().isCommandAvailable(command)
         override fun getSeekBackIncrement(): Long = activePlayer().seekBackIncrement
@@ -713,6 +808,9 @@ class Media3AudioEngine(
         override fun getMaxSeekToPreviousPosition(): Long = activePlayer().maxSeekToPreviousPosition
         override fun getCurrentAdGroupIndex(): Int = activePlayer().currentAdGroupIndex
         override fun getCurrentAdIndexInAdGroup(): Int = activePlayer().currentAdIndexInAdGroup
+        override fun getContentDuration(): Long = activePlayer().contentDuration
+        override fun getContentPosition(): Long = activePlayer().contentPosition
+        override fun getContentBufferedPosition(): Long = activePlayer().contentBufferedPosition
     }
 
     private fun setRepeatModeMain(mode: RepeatMode) {
