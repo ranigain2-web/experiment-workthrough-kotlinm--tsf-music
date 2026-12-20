@@ -1,0 +1,121 @@
+name: OpenCode Lane Workers
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Lane to run
+        required: true
+        type: choice
+        options:
+          - audio
+          - ui-core
+          - ui-ai
+      model:
+        description: OpenCode model override
+        required: false
+        default: opencode/deepseek-v4.1-flash-free#max
+        type: string
+      budget_minutes:
+        description: OpenCode time budget
+        required: false
+        default: 105
+        type: number
+      chain_depth:
+        description: Internal chain counter
+        required: false
+        default: 0
+        type: number
+      force_run:
+        description: Bypass pause and completion brakes
+        required: false
+        default: false
+        type: boolean
+      extra_instruction:
+        description: Optional lane-specific focus
+        required: false
+        default: ""
+        type: string
+  schedule:
+    - cron: "11 */3 * * *"
+    - cron: "31 */3 * * *"
+    - cron: "51 */3 * * *"
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  worker:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && matrix.lane == github.event.inputs.lane) ||
+      (github.event_name == 'schedule' &&
+        ((matrix.lane == 'audio' && github.event.schedule == '11 */3 * * *') ||
+         (matrix.lane == 'ui-core' && github.event.schedule == '31 */3 * * *') ||
+         (matrix.lane == 'ui-ai' && github.event.schedule == '51 */3 * * *')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    concurrency:
+      group: opencode-worker-${{ github.event.inputs.lane || matrix.lane }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [audio, ui-core, ui-ai]
+    steps:
+      - name: Checkout native integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: native-kotlin-compose
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "tsf-opencode-bot"
+          git config user.email "tsf-opencode-bot@users.noreply.github.com"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK API 36 and compile SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 platforms;android-37 build-tools;36.0.0 platform-tools"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install OpenCode v2 CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.opencode/bin/opencode" --version
+
+      - name: Run isolated lane worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE_ID: ${{ matrix.lane }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
+          CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
+          FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
+          EXTRA_INSTRUCTION_INPUT: ${{ github.event.inputs.extra_instruction || '' }}
+          BUILDER_PAUSED_VAR: ${{ vars.BUILDER_PAUSED || 'false' }}
+          MAX_CHAIN_VAR: ${{ vars.MAX_CHAIN || '8' }}
+          CHAIN_DISPATCH_TOKEN: ${{ secrets.CHAIN_DISPATCH_TOKEN }}
+        run: bash .github/scripts/run_worker.sh
+
+      - name: Upload compressed lane logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-lane-${{ matrix.lane }}-${{ github.run_id }}
+          retention-days: 7
+          path: /tmp/artifact-bundle/opencode-lane-${{ matrix.lane }}-*.tar.gz
+          if-no-files-found: ignore
