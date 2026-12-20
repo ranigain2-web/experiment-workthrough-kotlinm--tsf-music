@@ -1,0 +1,622 @@
+package com.tsf.music.feature.core.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tsf.music.core.designsystem.Brutal
+import com.tsf.music.core.designsystem.Kicker
+import com.tsf.music.core.designsystem.MonoText
+import com.tsf.music.core.designsystem.OutlineText
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
+import com.tsf.music.core.designsystem.PulseTypeStyles
+import com.tsf.music.core.designsystem.Ticker
+import com.tsf.music.core.model.Collection
+import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.contracts.FeedPage
+import com.tsf.music.feature.core.contracts.PulseHomeData
+import com.tsf.music.feature.core.contracts.PulseHomeSource
+import com.tsf.music.feature.core.ui.PulseChip
+import com.tsf.music.feature.core.ui.SectionLabel
+import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.launch
+import kotlin.math.floor
+
+/** Daypart masthead copy — exact port of `daypart()` in HomeScreen.tsx. */
+fun dayPartForHour(hour: Int): Pair<String, String> = when {
+    hour >= 23 || hour < 5 -> "Late Night Frequencies" to "Quiet-hours dispatch — lo-fi, medleys, long drives."
+    hour < 12 -> "Morning Momentum" to "Front-loaded openers — devotional calm into easy anthems."
+    hour < 17 -> "Afternoon Drift" to "Mid-tempo flow to carry the day. No skips filed."
+    else -> "Evening Glow" to "Golden-hour energy, rebuilt from the mixes you outgrew."
+}
+
+/** F17 quick tile width: floor((w − 36 − 9) / 2). */
+fun homeQuickTileWidth(width: Int): Int = floor((width - 36 - 9) / 2.0).toInt()
+
+/**
+ * PULSE Front Page. Loads the household editorial data from [source] and
+ * primes an epoch-guarded endless feed with honest retry/exhausted rows.
+ */
+@Composable
+fun HomeScreen(
+    source: PulseHomeSource,
+    onPlay: (List<Track>, Int) -> Unit,
+    onOpenCollection: (Collection) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    var retryKey by remember { mutableIntStateOf(0) }
+    var data by remember { mutableStateOf<PulseHomeData?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var chip by remember { mutableStateOf("all") }
+
+    var feedEpoch by remember { mutableIntStateOf(0) }
+    var feedBatches by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var feedPage by remember { mutableIntStateOf(0) }
+    var feedState by remember { mutableStateOf("idle") }
+    var feedExhausted by remember { mutableStateOf(false) }
+    var feedPrimed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(retryKey) {
+        loading = true
+        loadError = null
+        try {
+            data = source.loadHome()
+        } catch (e: Exception) {
+            loadError = e.message ?: "edition unavailable"
+        } finally {
+            loading = false
+        }
+    }
+
+    fun launchFeedFetch(reset: Boolean) {
+        val epoch: Int
+        if (reset) {
+            feedEpoch += 1
+            epoch = feedEpoch
+            feedBatches = emptyList()
+            feedPage = 0
+            feedExhausted = false
+        } else {
+            epoch = feedEpoch
+        }
+        val pageToLoad = if (reset) 0 else feedPage
+        feedState = "loading"
+        scope.launch {
+            try {
+                val page: FeedPage = source.loadFeedPage(pageToLoad)
+                if (epoch != feedEpoch) return@launch
+                feedBatches = feedBatches + page.tracks
+                feedPage = pageToLoad + 1
+                feedExhausted = !page.hasMore
+                feedState = if (page.hasMore) "idle" else "exhausted"
+            } catch (e: Exception) {
+                if (epoch == feedEpoch) feedState = "retry"
+            }
+        }
+    }
+
+    LaunchedEffect(data, feedPrimed) {
+        if (data != null && !feedPrimed) {
+            feedPrimed = true
+            launchFeedFetch(reset = true)
+        }
+    }
+
+    val shown = data
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(PulseColors.paper)
+            .testTag("home-screen"),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 170.dp),
+    ) {
+        item {
+            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                if (loading) {
+                    MonoText("LOADING THE EDITION…", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                }
+                if (loadError != null) {
+                    Column(modifier = Modifier.testTag("home-error")) {
+                        MonoText(
+                            "COULD NOT LOAD THE EDITION",
+                            size = 10.sp,
+                            color = PulseColors.ink60,
+                            bold = true,
+                        )
+                        PulseChip(
+                            label = "RETRY",
+                            active = false,
+                            onClick = { retryKey += 1 },
+                            modifier = Modifier.padding(top = 8.dp),
+                            testId = "home-retry",
+                        )
+                    }
+                }
+            }
+        }
+        if (shown != null) {
+            item { HomeMasthead(shown) }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("all" to "ALL", "music" to "MUSIC", "ai" to "AI").forEach { (key, label) ->
+                        PulseChip(
+                            label = label,
+                            active = chip == key,
+                            onClick = { chip = key },
+                            testId = "home-chip-$key",
+                        )
+                    }
+                }
+            }
+            item { NowSoundHero(shown, onPlay) }
+            if (shown.ticker.isNotEmpty()) {
+                item {
+                    Box(modifier = Modifier.padding(vertical = 8.dp).testTag("home-ticker")) {
+                        Ticker(items = shown.ticker)
+                    }
+                }
+            }
+            if (chip != "music" && shown.mixes.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("MADE FOR YOU")
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScrollable(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            shown.mixes.forEach { mix ->
+                                MixCard(mixTitle = mix.title, subtitle = mix.subtitle, artwork = mix.artwork, onClick = {
+                                    onPlay(mix.tracks, 0)
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.quickTracks.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("THE QUICK STACK")
+                        Spacer(Modifier.height(8.dp))
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val tileWidth = homeQuickTileWidth(maxWidth.value.toInt()).coerceAtLeast(80).dp
+                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                shown.quickTracks.chunked(2).forEachIndexed { rowIdx, row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                        row.forEachIndexed { colIdx, track ->
+                                            val number = rowIdx * 2 + colIdx + 1
+                                            QuickTile(
+                                                number = number,
+                                                title = track.title,
+                                                width = tileWidth,
+                                                onClick = { onPlay(shown.quickTracks, rowIdx * 2 + colIdx) },
+                                            )
+                                        }
+                                        if (row.size == 1) Spacer(Modifier.width(tileWidth))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.popularArtists.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("POPULAR ARTISTS")
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScrollable(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            shown.popularArtists.take(10).forEach { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(84.dp)
+                                        .clickable { onOpenArtist(artist.artist) }
+                                        .testTag("home-artist"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Artwork(
+                                        uri = artist.artwork ?: "",
+                                        seed = artist.artist,
+                                        size = 76.dp,
+                                        shape = com.tsf.music.feature.core.components.ArtworkShape.CIRCLE,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    MonoText(
+                                        text = artist.artist,
+                                        size = 8.5.sp,
+                                        color = PulseColors.ink60,
+                                        bold = true,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.trending.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("TRENDING NOW")
+                    }
+                }
+                itemsIndexed(shown.trending, key = { i, t -> "trend-${t.id}-$i" }) { i, track ->
+                    SongRow(
+                        index = i,
+                        title = track.title,
+                        artist = track.artist,
+                        onPress = { onPlay(shown.trending, i) },
+                    )
+                }
+            }
+            if (shown.recents.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("JUMP BACK IN")
+                    }
+                }
+                itemsIndexed(shown.recents, key = { i, t -> "recent-${t.id}-$i" }) { i, track ->
+                    SongRow(
+                        index = null,
+                        title = track.title,
+                        artist = track.artist,
+                        onPress = { onPlay(shown.recents, i) },
+                    )
+                }
+            }
+            if (shown.newReleases.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("NEW RELEASES")
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScrollable(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            shown.newReleases.forEach { c ->
+                                CollectionCard(c, onClick = { onOpenCollection(c) })
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.charts.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("THE CHARTS")
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScrollable(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            shown.charts.forEach { c ->
+                                CollectionCard(c, onClick = { onOpenCollection(c) })
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.favorites.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        SectionLabel("YOUR CRATES · ${shown.favorites.size} LIKED")
+                    }
+                }
+                itemsIndexed(shown.favorites, key = { i, t -> "fav-${t.id}-$i" }) { i, track ->
+                    SongRow(
+                        index = null,
+                        title = track.title,
+                        artist = track.artist,
+                        onPress = { onPlay(shown.favorites, i) },
+                    )
+                }
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .testTag("endless-feed-songs"),
+            ) {
+                SectionLabel("THE ENDLESS FEED")
+            }
+        }
+        itemsIndexed(feedBatches, key = { i, t -> "feed-${t.id}-$i" }) { i, track ->
+            Box(modifier = Modifier.testTag("endless-feed-song")) {
+                SongRow(
+                    index = null,
+                    title = track.title,
+                    artist = track.artist,
+                    onPress = { onPlay(feedBatches, i) },
+                )
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .testTag("endless-feed-end"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when (feedState) {
+                    "loading" -> MonoText("TUNING THE FEED…", size = 9.5.sp, color = PulseColors.ink60)
+                    "retry" -> {
+                        MonoText("THE FEED STALLED", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                        Spacer(Modifier.height(6.dp))
+                        PulseChip(
+                            label = "RETRY FEED",
+                            active = false,
+                            onClick = { launchFeedFetch(reset = false) },
+                            testId = "endless-feed-retry",
+                        )
+                    }
+                    "exhausted" -> {
+                        MonoText("— END OF THE EDITION —", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                        Spacer(Modifier.height(4.dp))
+                        MonoText(
+                            "TSF MUSIC · PULSE EDITION · 320 KBPS ALWAYS",
+                            size = 8.5.sp,
+                            color = PulseColors.ink40,
+                        )
+                    }
+                    else -> {
+                        if (!feedExhausted) {
+                            PulseChip(
+                                label = "MORE FROM THE STACK",
+                                active = false,
+                                onClick = { launchFeedFetch(reset = false) },
+                                testId = "endless-feed-more",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.horizontalScrollable(): Modifier =
+    this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
+
+@Composable
+private fun HomeMasthead(data: PulseHomeData) {
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val (dayTitle, _) = dayPartForHour(hour)
+    val name = data.userName.trim().ifEmpty { "LISTENER" }
+    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MonoText(
+                text = "${dayTitle.uppercase()} EDITION",
+                size = 9.sp,
+                color = PulseColors.ink60,
+                bold = true,
+                letterSpacing = 2.2.sp,
+            )
+            MonoText("VOL. 34", size = 9.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.2.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                MonoText("GOOD DAY, ${name.uppercase()}", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                OutlineText(
+                    text = name.uppercase(),
+                    style = PulseTypeStyles.heroDisplay,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(PulseColors.orange)
+                    .testTag("home-avatar"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = name.substring(0, 1).uppercase(),
+                    color = PulseColors.ink,
+                    fontFamily = PulseFonts.display,
+                    fontSize = 18.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowSoundHero(data: PulseHomeData, onPlay: (List<Track>, Int) -> Unit) {
+    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Now Sound", style = PulseTypeStyles.title, color = PulseColors.ink)
+            val heroTracks = data.trending.ifEmpty { data.quickTracks }
+            if (heroTracks.isNotEmpty()) {
+                Brutal(
+                    onClick = { onPlay(heroTracks, 0) },
+                    shadow = 0.dp,
+                    pressOffset = 1.dp,
+                    modifier = Modifier.testTag("now-sound-play"),
+                ) {
+                    MonoText("RUN IT", size = 9.sp, color = PulseColors.ink, bold = true, modifier = Modifier.padding(8.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Brutal(
+            onClick = {
+                val tracks = data.trending.ifEmpty { data.quickTracks }
+                if (tracks.isNotEmpty()) onPlay(tracks, 0)
+            },
+            shadow = 5.dp,
+            onInk = true,
+            modifier = Modifier.fillMaxWidth().testTag("now-sound-hero"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PulseColors.ink)
+                    .padding(16.dp),
+            ) {
+                Kicker(dayPartForHour(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)).first.uppercase(), color = PulseColors.acid)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = data.nowSoundTitle,
+                    color = PulseColors.onInk,
+                    fontFamily = PulseFonts.display,
+                    fontSize = 26.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                MonoText(
+                    text = data.nowSoundSubtitle.ifBlank { "BUILT FROM YOUR LAST SESSION" },
+                    size = 9.5.sp,
+                    color = PulseColors.onInk60,
+                    maxLines = 2,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MixCard(mixTitle: String, subtitle: String, artwork: String, onClick: () -> Unit) {
+    Brutal(
+        onClick = onClick,
+        shadow = 3.dp,
+        modifier = Modifier.width(148.dp).testTag("shelf-card"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().background(PulseColors.paper2).padding(8.dp)) {
+            Artwork(uri = artwork, seed = mixTitle, size = 132.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = mixTitle.uppercase(),
+                color = PulseColors.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            MonoText(subtitle, size = 8.5.sp, color = PulseColors.ink60, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun CollectionCard(collection: Collection, onClick: () -> Unit) {
+    Brutal(
+        onClick = onClick,
+        shadow = 3.dp,
+        modifier = Modifier.width(140.dp).testTag("shelf-card"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().background(PulseColors.paper2).padding(8.dp)) {
+            Artwork(uri = collection.artwork, seed = collection.title, size = 124.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = collection.title.uppercase(),
+                color = PulseColors.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+            )
+            collection.subtitle?.let {
+                MonoText(it, size = 8.sp, color = PulseColors.ink60, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickTile(number: Int, title: String, width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Brutal(
+        onClick = onClick,
+        shadow = 3.dp,
+        modifier = Modifier.width(width).testTag("quick-tile"),
+    ) {
+        Row(
+            modifier = Modifier
+                .width(width)
+                .background(PulseColors.paper2)
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MonoText(
+                text = number.toString().padStart(2, '0'),
+                size = 14.sp,
+                color = PulseColors.orangeDeep,
+                bold = true,
+            )
+            Text(
+                text = title,
+                color = PulseColors.ink,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

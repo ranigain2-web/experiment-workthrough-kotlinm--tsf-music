@@ -1,0 +1,453 @@
+package com.tsf.music.feature.core
+
+import com.tsf.music.core.model.AudioCommand
+import com.tsf.music.core.model.Collection
+import com.tsf.music.core.model.CollectionKind
+import com.tsf.music.core.model.PlaybackSnapshot
+import com.tsf.music.core.model.PlaybackState
+import com.tsf.music.core.model.Playlist
+import com.tsf.music.core.model.PlayerController
+import com.tsf.music.core.model.Track
+import com.tsf.music.core.model.TrackSource
+import com.tsf.music.feature.core.contracts.CrateCollection
+import com.tsf.music.feature.core.contracts.FeedPage
+import com.tsf.music.feature.core.contracts.LibraryData
+import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.contracts.PulseCrateSource
+import com.tsf.music.feature.core.contracts.PulseHomeData
+import com.tsf.music.feature.core.contracts.PulseHomeSource
+import com.tsf.music.feature.core.contracts.PulseLibrarySource
+import com.tsf.music.feature.core.contracts.PulseLyricsSource
+import com.tsf.music.feature.core.contracts.PulsePaletteSource
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.PulseSearchSource
+import com.tsf.music.feature.core.contracts.SearchMode
+import com.tsf.music.feature.core.contracts.SearchOutcome
+import com.tsf.music.feature.core.contracts.SearchSourceFilter
+import com.tsf.music.feature.core.contracts.SearchSuggestion
+import com.tsf.music.feature.core.contracts.SmartCrates
+import com.tsf.music.feature.core.player.Bookmark
+import com.tsf.music.feature.core.player.BookmarksStore
+import com.tsf.music.feature.core.library.MemoryTag
+import com.tsf.music.feature.core.library.MemoryTagsStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Small deterministic track factory for UI tests. */
+fun fixtureTrack(
+    id: String,
+    title: String = "Track $id",
+    artist: String = "Artist $id",
+    artwork: String = "",
+    year: Int? = null,
+    album: String? = null,
+    duration: Double = 200.0,
+    source: TrackSource = TrackSource.SAAVN,
+): Track = Track(
+    id = id,
+    title = title,
+    artist = artist,
+    artwork = artwork,
+    duration = duration,
+    source = source,
+    year = year,
+    album = album,
+)
+
+fun fixturePlaylist(
+    id: String,
+    name: String = "Crate $id",
+    tracks: List<Track> = emptyList(),
+    pinnedAt: Long? = null,
+    createdAt: Long = 100L,
+    aiGenerated: Boolean = false,
+    prompt: String? = null,
+): Playlist = Playlist(
+    id = id,
+    name = name,
+    createdAt = createdAt,
+    tracks = tracks,
+    aiGenerated = aiGenerated,
+    prompt = prompt,
+    pinnedAt = pinnedAt,
+)
+
+fun fixtureCollection(
+    id: String,
+    title: String = "Collection $id",
+    subtitle: String? = "Featured",
+    kind: CollectionKind = CollectionKind.CHART,
+): Collection = Collection(id = id, title = title, artwork = "", subtitle = subtitle, kind = kind)
+
+class RecordingController(initial: PlaybackState = PlaybackSnapshot()) : PlayerController {
+    private val _state = MutableStateFlow(initial)
+    override val state: StateFlow<PlaybackState> = _state
+    val commands = mutableListOf<AudioCommand>()
+
+    override suspend fun dispatch(command: AudioCommand) {
+        commands += command
+    }
+
+    fun setState(next: PlaybackState) {
+        _state.value = next
+    }
+}
+
+class FakePlaybackEnv(
+    override val controller: RecordingController = RecordingController(),
+    initialFavorites: Set<String> = emptySet(),
+    initialQueue: List<Track> = emptyList(),
+    override val features: Map<String, Double> = emptyMap(),
+    override val pinnedQueueIds: Set<String> = emptySet(),
+    var lyricsPayload: LyricsPayload = LyricsPayload(miss = true),
+) : PulsePlaybackEnv {
+    override val tuning = MutableStateFlow(false)
+    override val optimistic = MutableStateFlow<Track?>(null)
+    private val favoritesFlow = MutableStateFlow(initialFavorites)
+    override val favorites: StateFlow<Set<String>> = favoritesFlow
+    override val loading = MutableStateFlow(false)
+    private val queueFlow = MutableStateFlow(initialQueue)
+    override val queue: StateFlow<List<Track>> = queueFlow
+    override val queueIndex = MutableStateFlow(0)
+    var lyricsFetches = 0
+    override val lyrics: PulseLyricsSource = PulseLyricsSource {
+        lyricsFetches += 1
+        lyricsPayload
+    }
+
+    val toggledFavorites = mutableListOf<Track>()
+    val replacedQueues = mutableListOf<List<Track>>()
+    val rates = mutableListOf<Double>()
+    val crossfades = mutableListOf<Int>()
+    val seeks = mutableListOf<Long>()
+    val removed = mutableListOf<String>()
+    var surprise: Track? = null
+    var surpriseCalls = 0
+    var failSurprise = false
+
+    override suspend fun toggleFavorite(track: Track) {
+        toggledFavorites += track
+        val next = favoritesFlow.value.toMutableSet()
+        if (!next.add(track.id)) next.remove(track.id)
+        favoritesFlow.value = next
+    }
+
+    override suspend fun replaceQueue(tracks: List<Track>) {
+        replacedQueues += tracks
+        queueFlow.value = tracks
+    }
+
+    override suspend fun setPlaybackRate(rate: Double) {
+        rates += rate
+    }
+
+    override suspend fun setCrossfadeSeconds(seconds: Int) {
+        crossfades += seconds
+    }
+
+    override suspend fun seekTo(positionMs: Long) {
+        seeks += positionMs
+        controller.dispatch(AudioCommand.SeekTo(positionMs.coerceAtLeast(0L)))
+    }
+
+    override suspend fun surprisePick(): Track? {
+        surpriseCalls += 1
+        if (failSurprise) throw IllegalStateException("catalog offline")
+        return surprise
+    }
+
+    override suspend fun removeFromQueue(trackId: String) {
+        removed += trackId
+        queueFlow.value = queueFlow.value.filter { it.id != trackId }
+    }
+}
+
+class FakeHomeSource(
+    var data: PulseHomeData = PulseHomeData(),
+    var loadHomeError: Exception? = null,
+    var feedHook: (Int) -> FeedPage = { FeedPage(emptyList(), hasMore = false) },
+) : PulseHomeSource {
+    var loadHomeCalls = 0
+    val feedPages = mutableListOf<Int>()
+
+    override suspend fun loadHome(): PulseHomeData {
+        loadHomeCalls += 1
+        loadHomeError?.let { throw it }
+        return data
+    }
+
+    override suspend fun loadFeedPage(page: Int): FeedPage {
+        feedPages += page
+        return feedHook(page)
+    }
+}
+
+data class SearchCall(
+    val query: String,
+    val mode: SearchMode,
+    val source: SearchSourceFilter,
+    val page: Int,
+)
+
+class FakeSearchSource(
+    var suggestionsHook: (String) -> List<SearchSuggestion> = { emptyList() },
+    var searchHook: (SearchCall) -> SearchOutcome = { SearchOutcome() },
+    var chartsHook: () -> List<Collection> = { emptyList() },
+) : PulseSearchSource {
+    val suggestionQueries = mutableListOf<String>()
+    val calls = mutableListOf<SearchCall>()
+    var chartsCalls = 0
+
+    override suspend fun suggestions(prefix: String): List<SearchSuggestion> {
+        suggestionQueries += prefix
+        return suggestionsHook(prefix)
+    }
+
+    override suspend fun search(
+        query: String,
+        mode: SearchMode,
+        source: SearchSourceFilter,
+        page: Int,
+    ): SearchOutcome {
+        val call = SearchCall(query, mode, source, page)
+        calls += call
+        return searchHook(call)
+    }
+
+    override suspend fun charts(): List<Collection> {
+        chartsCalls += 1
+        return chartsHook()
+    }
+}
+
+class FakeLibrarySource : PulseLibrarySource {
+    var data = LibraryData()
+    var loadError: Exception? = null
+    var loadCalls = 0
+    var smartCratesHook: () -> SmartCrates = { SmartCrates() }
+    var smartCratesCalls = 0
+
+    var createError: Exception? = null
+    var createResult: (String) -> Playlist? = { name -> fixturePlaylist("pl-new", name) }
+    var renameError: Exception? = null
+    var renameResult: (String, String) -> Boolean = { _, _ -> true }
+    var deleteError: Exception? = null
+    var deleteResult: (String) -> Boolean = { true }
+    var pinError: Exception? = null
+    var pinResult: (String, Boolean) -> Boolean = { _, _ -> true }
+
+    val created = mutableListOf<String>()
+    val renamed = mutableListOf<Pair<String, String>>()
+    val deleted = mutableListOf<String>()
+    val pinned = mutableListOf<Pair<String, Boolean>>()
+
+    override suspend fun loadLibrary(): LibraryData {
+        loadCalls += 1
+        loadError?.let { throw it }
+        return data
+    }
+
+    override suspend fun smartCrates(): SmartCrates {
+        smartCratesCalls += 1
+        return smartCratesHook()
+    }
+
+    override suspend fun createPlaylist(name: String): Playlist? {
+        created += name
+        createError?.let { throw it }
+        return createResult(name)
+    }
+
+    override suspend fun renamePlaylist(id: String, name: String): Boolean {
+        renamed += id to name
+        renameError?.let { throw it }
+        return renameResult(id, name)
+    }
+
+    override suspend fun deletePlaylist(id: String): Boolean {
+        deleted += id
+        deleteError?.let { throw it }
+        return deleteResult(id)
+    }
+
+    override suspend fun setPlaylistPinned(id: String, pinned: Boolean): Boolean {
+        this.pinned += id to pinned
+        pinError?.let { throw it }
+        return pinResult(id, pinned)
+    }
+}
+
+class FakeCrateSource : PulseCrateSource {
+    val playlists = LinkedHashMap<String, Playlist>()
+    var collectionHook: (CollectionKind, String, String) -> CrateCollection =
+        { kind, id, title ->
+            CrateCollection(collection = fixtureCollection(id, title, kind = kind), tracks = emptyList())
+        }
+    var collectionError: Exception? = null
+    val collectionCalls = mutableListOf<Triple<CollectionKind, String, String>>()
+
+    var favoriteIdsResult: Set<String> = emptySet()
+    var favoriteIdsError: Exception? = null
+    var toggleLikeHook: (Track) -> Boolean = { true }
+    val toggleLikeCalls = mutableListOf<String>()
+    val toggleLikeSeen = mutableListOf<Track>()
+
+    val favoriteIds = mutableSetOf<String>()
+    var downloadedIds = mutableSetOf<String>()
+    var downloadHook: (Track) -> Boolean = { true }
+    var downloadError: Exception? = null
+    var isDownloadedError: Exception? = null
+    val downloadCalls = mutableListOf<String>()
+
+    var getPlaylistsError: Exception? = null
+    var createPlaylistResult: (String) -> Playlist? = { name ->
+        fixturePlaylist("pl-created", name).also { playlists[it.id] = it }
+    }
+    val createdPlaylists = mutableListOf<String>()
+    var addedTracks = mutableListOf<Pair<String, String>>()
+    var addTrackResult = true
+
+    var removeError: Exception? = null
+    var removeResult = true
+    val removedCalls = mutableListOf<Pair<String, String>>()
+    var pinError: Exception? = null
+    var pinResult = true
+    val pinnedCalls = mutableListOf<Pair<String, Boolean>>()
+    var getPlaylistError: Exception? = null
+    var getPlaylistCalls = 0
+    var getPlaylistGate:kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    var artistTracksHook: (String) -> List<Track> = { emptyList() }
+    var searchHook: (String, Int) -> List<Track> = { _, _ -> emptyList() }
+
+    override suspend fun getPlaylist(id: String): Playlist? {
+        getPlaylistCalls += 1
+        getPlaylistGate?.await()
+        getPlaylistError?.let { throw it }
+        return playlists[id]
+    }
+
+    override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String): Boolean {
+        removedCalls += playlistId to trackId
+        removeError?.let { throw it }
+        if (!removeResult) return false
+        val current = playlists[playlistId] ?: return false
+        playlists[playlistId] = current.copy(tracks = current.tracks.filter { it.id != trackId })
+        return true
+    }
+
+    override suspend fun setPlaylistPinned(id: String, pinned: Boolean): Boolean {
+        pinnedCalls += id to pinned
+        pinError?.let { throw it }
+        if (!pinResult) return false
+        val current = playlists[id] ?: return false
+        playlists[id] = current.copy(pinnedAt = if (pinned) 9_000L else null)
+        return true
+    }
+
+    override suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection {
+        collectionCalls += Triple(kind, id, title)
+        collectionError?.let { throw it }
+        return collectionHook(kind, id, title)
+    }
+
+    override suspend fun search(query: String, limit: Int): List<Track> = searchHook(query, limit)
+
+    override suspend fun artistTracks(artist: String): List<Track> = artistTracksHook(artist)
+
+    override suspend fun favoriteIds(): Set<String> {
+        favoriteIdsError?.let { throw it }
+        return favoriteIdsResult
+    }
+
+    override suspend fun toggleLike(track: Track): Boolean {
+        toggleLikeCalls += track.id
+        toggleLikeSeen += track
+        return toggleLikeHook(track)
+    }
+
+    override suspend fun isDownloaded(trackId: String): Boolean {
+        isDownloadedError?.let { throw it }
+        return downloadedIds.contains(trackId)
+    }
+
+    override suspend fun downloadTrack(track: Track): Boolean {
+        downloadCalls += track.id
+        downloadError?.let { throw it }
+        return downloadHook(track).also { ok -> if (ok) downloadedIds += track.id }
+    }
+
+    override suspend fun getPlaylists(): List<Playlist> {
+        getPlaylistsError?.let { throw it }
+        return playlists.values.toList()
+    }
+
+    override suspend fun createPlaylist(name: String): Playlist? {
+        createdPlaylists += name
+        return createPlaylistResult(name)
+    }
+
+    override suspend fun addTrackToPlaylist(playlistId: String, track: Track): Boolean {
+        addedTracks += playlistId to track.id
+        return addTrackResult
+    }
+}
+
+class FakePaletteSource : PulsePaletteSource {
+    val calls = mutableListOf<Track>()
+    var fail = false
+    var palette: ((Track) -> com.tsf.music.feature.core.theme.DynamicPalette)? = null
+
+    override suspend fun paletteFor(track: Track): com.tsf.music.feature.core.theme.DynamicPalette {
+        calls += track
+        if (fail) throw IllegalStateException("decode failed")
+        return palette?.invoke(track)
+            ?: com.tsf.music.feature.core.theme.PaletteMath.fallbackPalette("pal-${track.id}")
+    }
+}
+
+class FakeMemoryStore : MemoryTagsStore {
+    val rows = LinkedHashMap<String, MemoryTag>()
+    var fail = false
+
+    override suspend fun get(id: String): MemoryTag? {
+        if (fail) throw IllegalStateException("memory store down")
+        return rows[id]?.copy()
+    }
+
+    override suspend fun all(): List<MemoryTag> {
+        if (fail) throw IllegalStateException("memory store down")
+        return rows.values.map { it.copy() }
+    }
+
+    override suspend fun put(tag: MemoryTag) {
+        rows[tag.id] = tag.copy()
+    }
+
+    override suspend fun del(id: String) {
+        rows.remove(id)
+    }
+}
+
+class FakeBookmarkStore : BookmarksStore {
+    val rows = LinkedHashMap<String, Bookmark>()
+    var fail = false
+
+    override suspend fun forTrack(recordingKey: String): List<Bookmark> {
+        if (fail) throw IllegalStateException("bookmark store down")
+        return rows.values.filter { it.recordingKey == recordingKey }.map { it.copy() }
+    }
+
+    override suspend fun all(): List<Bookmark> {
+        if (fail) throw IllegalStateException("bookmark store down")
+        return rows.values.map { it.copy() }
+    }
+
+    override suspend fun put(b: Bookmark) {
+        rows[b.id] = b.copy()
+    }
+
+    override suspend fun del(id: String) {
+        rows.remove(id)
+    }
+}

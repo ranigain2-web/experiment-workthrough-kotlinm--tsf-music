@@ -1,0 +1,687 @@
+package com.tsf.music.feature.core.screens
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import com.tsf.music.core.model.AudioCommand
+import com.tsf.music.core.model.PlaybackSnapshot
+import com.tsf.music.feature.core.FakeBookmarkStore
+import com.tsf.music.feature.core.FakeMemoryStore
+import com.tsf.music.feature.core.FakePlaybackEnv
+import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.RecordingController
+import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.fixtureTrack
+import com.tsf.music.feature.core.library.MemoryTagsService
+import com.tsf.music.feature.core.library.memoryTagId
+import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.bookmarkIdOf
+import com.tsf.music.feature.core.player.BookmarksStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.math.abs
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33], qualifiers = "w411dp-h1400dp")
+class PlayerScreenTest : PulseComposeBase() {
+
+    private fun playerEnv(
+        track: com.tsf.music.core.model.Track,
+        isPlaying: Boolean = false,
+        positionMs: Long = 30_000L,
+        durationMs: Long = 200_000L,
+        queue: List<com.tsf.music.core.model.Track> = listOf(track),
+        favorites: Set<String> = emptySet(),
+        features: Map<String, Double> = emptyMap(),
+        lyricsPayload: LyricsPayload = LyricsPayload(miss = true),
+    ): FakePlaybackEnv {
+        val controller = RecordingController(
+            PlaybackSnapshot(
+                currentTrack = track,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+            ),
+        )
+        return FakePlaybackEnv(
+            controller = controller,
+            initialFavorites = favorites,
+            initialQueue = queue,
+            features = features,
+            lyricsPayload = lyricsPayload,
+        )
+    }
+
+    private fun memoryService(): MemoryTagsService = MemoryTagsService(FakeMemoryStore())
+
+    @Test
+    fun F24_player_controlsProgressBookmarkDoubleTapShareAndDismiss() {
+        val track = fixtureTrack("t1", title = "Song One", artist = "Artist One", album = "Album One")
+        val env = playerEnv(track = track, favorites = setOf("t1"))
+        val memoryService = memoryService()
+        val bookmarkStore = FakeBookmarkStore()
+        val bookmarks = BookmarkService(bookmarkStore)
+        val clock = 500_000L
+        val shares = mutableListOf<String>()
+        var dismissed = 0
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService,
+                onDismiss = { dismissed += 1 },
+                bookmarks = bookmarks,
+                now = { clock },
+                onShare = { shares += it },
+            )
+        }
+        settle()
+        listOf(
+            "player-screen",
+            "player-wash",
+            "player-dismiss",
+            "player-queue-btn",
+            "player-artwork",
+            "player-like-btn",
+            "progress-bar",
+            "progress-fill",
+            "player-shuffle",
+            "player-prev",
+            "player-toggle",
+            "player-next",
+            "player-repeat",
+            "lyrics-card",
+            "player-cast-btn",
+            "player-share-btn",
+            "player-save-btn",
+            "player-focus-btn",
+        ).forEach { tag -> compose.onNodeWithTag(tag).assertExists() }
+        compose.onNodeWithText("SONG ONE").assertExists()
+        compose.onNodeWithText("ARTIST ONE \u00B7 ALBUM ONE").assertExists()
+        compose.onNodeWithText("0:30").assertExists()
+        compose.onNodeWithText("-2:50").assertExists()
+
+        compose.onNodeWithTag("player-prev").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("player-next").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("player-toggle").performScrollTo().performClick()
+        settle()
+        assertEquals(
+            listOf(AudioCommand.SkipPrevious, AudioCommand.SkipNext, AudioCommand.Resume),
+            env.controller.commands,
+        )
+
+        env.controller.setState(
+            PlaybackSnapshot(
+                currentTrack = track,
+                isPlaying = true,
+                positionMs = 30_000L,
+                durationMs = 200_000L,
+            ),
+        )
+        settle()
+        compose.onNodeWithTag("player-toggle").performScrollTo().performClick()
+        settle()
+        assertEquals(AudioCommand.Pause, env.controller.commands.last())
+
+        compose.onNodeWithTag("player-like-btn").performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(track), env.toggledFavorites)
+
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput { click(center) }
+        settle()
+        assertTrue(env.seeks.isNotEmpty())
+        assertTrue(abs(env.seeks.last() - 100_000L) <= 2_000L)
+
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput { longClick() }
+        settle()
+        settle()
+        val bookmarkId = bookmarkIdOf("t1", 30_000.0)
+        val saved = bookmarkStore.rows[bookmarkId]
+        assertNotNull(saved)
+        assertEquals(30_000.0, saved!!.positionMs, 0.0)
+        assertEquals(clock, saved.createdAt)
+        compose.onNodeWithText("BOOKMARK \u00B7 0:30").assertExists()
+        compose.onNodeWithTag("bookmark-dot-$bookmarkId").performScrollTo().assertExists()
+        val seeksBeforeDot = env.seeks.size
+        compose.onNodeWithTag("bookmark-dot-$bookmarkId").performScrollTo().performClick()
+        settle()
+        assertEquals(seeksBeforeDot + 1, env.seeks.size)
+        assertEquals(30_000L, env.seeks.last())
+
+        val togglesBeforeArt = env.toggledFavorites.size
+        compose.onNodeWithTag("player-artwork").performScrollTo().performClick()
+        settle()
+        assertEquals(togglesBeforeArt, env.toggledFavorites.size)
+        compose.onNodeWithTag("player-artwork").performScrollTo().performClick()
+        settle()
+        assertEquals(togglesBeforeArt + 1, env.toggledFavorites.size)
+        assertEquals(track, env.toggledFavorites.last())
+
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        assertEquals(listOf("NOW PLAYING \u00B7 Song One \u2014 Artist One"), shares)
+        compose.onNodeWithTag("player-cast-btn").performClick()
+        settle()
+        compose.onNodeWithText("NO CAST DEVICES NEARBY").assertExists()
+        val togglesBeforeSave = env.toggledFavorites.size
+        compose.onNodeWithTag("player-save-btn").performClick()
+        settle()
+        assertEquals(togglesBeforeSave + 1, env.toggledFavorites.size)
+
+        compose.onNodeWithTag("player-dismiss").performScrollTo().performClick()
+        settle()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun F24_player_singAlongKaraokeActiveLineAndTapSeek() {
+        val track = fixtureTrack("sa", title = "Karaoke Song")
+        val synced = "[00:01.00]Line one here\n" +
+            "[00:04.00]Line two words\n" +
+            "[00:08.00]Line three now\n" +
+            "[00:12.00]Line four end"
+        val env = playerEnv(
+            track = track,
+            isPlaying = true,
+            positionMs = 2_000L,
+            durationMs = 30_000L,
+            lyricsPayload = LyricsPayload(synced = synced),
+        )
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithText("SING ALONG").assertExists()
+        compose.onNodeWithTag("singalong-scroll").assertExists()
+        compose.onNodeWithTag("singalong-active").assertExists()
+        compose.onNodeWithTag("karaoke-active-line").assertExists()
+        compose.onNodeWithText("SYNCED \u00B7 TAP ANY LINE TO JUMP THERE").assertExists()
+
+        compose.onNodeWithTag("singalong-active").performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(1_000L), env.seeks)
+    }
+
+    @Test
+    fun F24_player_lyricsExcerptThreeLinesAndStoryLine() {
+        val track = fixtureTrack("ex", title = "Excerpt Song")
+        val plain = "[00:01]Excerpt line one\n" +
+            "[00:02]Excerpt line two\n" +
+            "[00:03]Excerpt line three\n" +
+            "[00:04]Excerpt line four"
+        val env = playerEnv(
+            track = track,
+            lyricsPayload = LyricsPayload(plain = plain),
+        )
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                story = "Recorded in one take.",
+            )
+        }
+        settle()
+        compose.onNodeWithText("LYRICS \u00B7 VIA LRCLIB").assertExists()
+        compose.onNodeWithTag("lyrics-excerpt").assertExists()
+        compose.onNodeWithText(
+            "Excerpt line one\nExcerpt line two\nExcerpt line three",
+        ).assertExists()
+        compose.onAllNodesWithText("Excerpt line four").assertCountEquals(0)
+        compose.onNodeWithTag("song-story-line").assertExists()
+        compose.onNodeWithText("Recorded in one take.", substring = true).assertExists()
+        compose.onNodeWithTag("singalong-scroll").assertDoesNotExist()
+    }
+
+    @Test
+    fun F24_player_lyricsMissTapRetriesFetch() {
+        val track = fixtureTrack("miss", title = "No Lyrics Song")
+        val env = playerEnv(
+            track = track,
+            lyricsPayload = LyricsPayload(miss = true),
+        )
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithTag("lyrics-miss-retry").performScrollTo().assertExists()
+        compose.onNodeWithText(
+            "NO LYRICS FILED \u00B7 INSTRUMENTAL OR OFF-DESK \u2014 TAP TO RETRY",
+        ).assertExists()
+        val before = env.lyricsFetches
+        assertTrue(before >= 1)
+        compose.onNodeWithTag("lyrics-miss-retry").performScrollTo().performClick()
+        settle()
+        settle()
+        assertEquals(before + 1, env.lyricsFetches)
+    }
+
+    @Test
+    fun F24_player_memoryTagsChipEditorSavePreviewDelete() {
+        val track = fixtureTrack("mem", title = "Memory Song")
+        val store = FakeMemoryStore()
+        val service = MemoryTagsService(store)
+        val clock = 1_750_000_000_000L
+        val first = runBlocking {
+            service.attach("mem", 1_700_000_000_000L, "first note")
+        }!!
+        val env = playerEnv(track = track)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = service,
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        settle()
+        compose.onNodeWithTag("memory-chip").performScrollTo().assertExists()
+        compose.onNodeWithText("MEMORIES \u00B7 1").assertExists()
+        compose.onNodeWithTag("memory-list").assertDoesNotExist()
+
+        compose.onNodeWithTag("memory-chip").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("memory-list").performScrollTo().assertExists()
+        compose.onNodeWithTag("memory-row-${first.id}").performScrollTo().assertExists()
+        compose.onNodeWithText("first note").assertExists()
+        compose.onNodeWithTag("memory-del-${first.id}").assertExists()
+
+        compose.onNodeWithTag("memory-tag-btn").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("memory-tag-editor").performScrollTo().assertExists()
+        compose.onNodeWithTag("memory-tag-input").performTextInput("second note")
+        settle()
+        compose.onNodeWithTag("memory-tag-save").performScrollTo().performClick()
+        settle()
+        settle()
+        val secondId = memoryTagId("mem", clock)
+        assertEquals(2, store.rows.size)
+        assertEquals("second note", store.rows[secondId]?.note)
+        compose.onNodeWithTag("memory-tag-editor").assertDoesNotExist()
+        compose.onNodeWithText("MEMORIES \u00B7 2").assertExists()
+        compose.onNodeWithText("MOMENT TAGGED \u00B7 LIVES ON THIS DEVICE ONLY").assertExists()
+        compose.onNodeWithTag("memory-row-$secondId").performScrollTo().assertExists()
+        compose.onNodeWithText("second note").assertExists()
+
+        compose.onNodeWithTag("memory-del-${first.id}").performScrollTo().performClick()
+        settle()
+        settle()
+        assertEquals(1, store.rows.size)
+        compose.onNodeWithTag("memory-row-${first.id}").assertDoesNotExist()
+        compose.onNodeWithText("first note").assertDoesNotExist()
+        compose.onNodeWithText("MEMORIES \u00B7 1").assertExists()
+
+        compose.onNodeWithTag("memory-tag-btn").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("memory-tag-input").performTextInput("discarded note")
+        compose.onNodeWithTag("memory-tag-cancel").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("memory-tag-editor").assertDoesNotExist()
+        assertEquals(1, store.rows.size)
+    }
+
+    private fun allEqualFeatures(tracks: List<com.tsf.music.core.model.Track>): Map<String, Double> =
+        tracks.associate { it.id to 0.5 }
+
+    @Test
+    fun F24_player_queueSheetVibeSurpriseConcertSpeedCrossfadeAndRemove() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val upNext = (1..5).map { fixtureTrack("u$it", title = "Up Next $it") }
+        val queue = listOf(active) + upNext
+        val env = playerEnv(
+            track = active,
+            queue = queue,
+            features = allEqualFeatures(queue),
+        )
+        val clock = 1_700_000_000_000L
+        val shares = mutableListOf<String>()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+                onShare = { shares += it },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("queue-sheet").assertExists()
+        compose.onNodeWithTag("queue-close").assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").assertExists()
+        compose.onNodeWithTag("queue-pill-autoplay").assertExists()
+        compose.onNodeWithTag("sleep-pill-btn").assertExists()
+        compose.onNodeWithTag("vibe-sort-btn").assertExists()
+        compose.onNodeWithTag("surprise-me-btn").assertExists()
+        compose.onNodeWithTag("concert-share-btn").assertExists()
+        listOf(
+            "speed-chip-0.75", "speed-chip-1", "speed-chip-1.25", "speed-chip-1.5", "speed-chip-2",
+            "crossfade-chip-0", "crossfade-chip-2", "crossfade-chip-4",
+            "crossfade-chip-6", "crossfade-chip-8", "crossfade-chip-12",
+        ).forEach { tag -> compose.onNodeWithTag(tag).assertExists() }
+        compose.onNodeWithTag("queue-row-u1").assertExists()
+        compose.onNodeWithTag("queue-remove-u1").assertExists()
+        compose.onNodeWithText("6 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        compose.onNodeWithText("6 TRACKS \u00B7 SMART SHUFFLE ON").assertExists()
+        compose.onNodeWithTag("queue-pill-smart-shuffle").performClick()
+        settle()
+        compose.onNodeWithText("6 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+        compose.onNodeWithTag("queue-pill-autoplay").performClick()
+        settle()
+
+        val surprisePick = fixtureTrack("surprise", title = "Surprise Song")
+        env.surprise = surprisePick
+        compose.onNodeWithTag("surprise-me-btn").performClick()
+        settle()
+        settle()
+        assertEquals(
+            listOf(listOf(active, surprisePick, upNext[0], upNext[1], upNext[2], upNext[3], upNext[4])),
+            env.replacedQueues,
+        )
+        compose.onNodeWithText("PLAYING A SURPRISE PICK \u2014 SEE IF IT STICKS").assertExists()
+        compose.onNodeWithText("7 TRACKS \u00B7 SMART SHUFFLE OFF").assertExists()
+        compose.onNodeWithTag("queue-row-surprise").assertExists()
+
+        val beforeVibe = env.replacedQueues.size
+        compose.onNodeWithTag("vibe-sort-btn").performClick()
+        settle()
+        settle()
+        assertEquals(beforeVibe + 1, env.replacedQueues.size)
+        val sorted = env.replacedQueues.last()
+        assertEquals(7, sorted.size)
+        assertEquals(env.queue.value.map { it.id }.sorted(), sorted.map { it.id }.sorted())
+        compose.onNodeWithText("SHUFFLED BY VIBE \u00B7 7 TRACKS").assertExists()
+
+        val queueForShare = env.queue.value
+        compose.onNodeWithTag("concert-share-btn").performClick()
+        settle()
+        val expectedCode = ConcertSpec.encode(
+            queueForShare,
+            clock + ConcertSpec.SHARE_LEAD_IN_MS,
+        )!!
+        assertEquals(
+            listOf(
+                "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$expectedCode",
+            ),
+            shares,
+        )
+
+        compose.onNodeWithTag("speed-chip-1.5").performClick()
+        settle()
+        compose.onNodeWithTag("speed-chip-2").performClick()
+        settle()
+        assertEquals(listOf(1.5, 2.0), env.rates)
+        compose.onNodeWithTag("crossfade-chip-4").performClick()
+        settle()
+        compose.onNodeWithTag("crossfade-chip-12").performClick()
+        settle()
+        assertEquals(listOf(4, 12), env.crossfades)
+
+        compose.onNodeWithTag("queue-remove-u2").performScrollTo().performClick()
+        settle()
+        assertEquals(listOf("u2"), env.removed)
+        compose.onNodeWithTag("queue-row-u2").assertDoesNotExist()
+
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+        compose.onNodeWithTag("queue-sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun F24_player_queueBelowFourHidesVibeSortAndExplainsWhy() {
+        val active = fixtureTrack("t0", title = "Active")
+        val queue = listOf(active) + (1..3).map { fixtureTrack("u$it") }
+        val env = playerEnv(track = active, queue = queue)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("vibe-sort-btn").assertDoesNotExist()
+        compose.onNodeWithText(
+            "QUEUE 3/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
+        ).assertExists()
+        compose.onNodeWithTag("surprise-me-btn").assertExists()
+        compose.onNodeWithTag("concert-share-btn").assertExists()
+    }
+
+    @Test
+    fun F24_player_emptyQueueExplainsNoSurprisesOrShares() {
+        val active = fixtureTrack("t0", title = "Active")
+        val env = playerEnv(track = active, queue = emptyList())
+        val shares = mutableListOf<String>()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                onShare = { shares += it },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("vibe-sort-btn").assertDoesNotExist()
+        compose.onNodeWithText(
+            "QUEUE 0/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
+        ).assertExists()
+        compose.onNodeWithText("NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE").assertExists()
+        compose.onAllNodesWithTag("queue-row-t0").assertCountEquals(0)
+
+        compose.onNodeWithTag("concert-share-btn").performClick()
+        settle()
+        compose.onNodeWithText("NOTHING TO SHARE YET \u2014 QUEUE SOME SONGS").assertExists()
+        assertTrue(shares.isEmpty())
+    }
+
+    @Test
+    fun F24_player_concertShareRejectsQueueOver50Songs() {
+        val tracks = (0..50).map { fixtureTrack("q$it", title = "Queue $it") }
+        val env = playerEnv(track = tracks.first(), queue = tracks)
+        val shares = mutableListOf<String>()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                onShare = { shares += it },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("concert-share-btn").performClick()
+        settle()
+        compose.onNodeWithText(
+            "THE ROOM IS FULL \u2014 CONCERT CODES CARRY 50 SONGS",
+        ).assertExists()
+        assertTrue(shares.isEmpty())
+    }
+
+    @Test
+    fun F24_player_sleepSheetArmsTicksPauseAndCanTurnOff() {
+        val active = fixtureTrack("sleep", title = "Sleep Song")
+        val env = playerEnv(track = active, isPlaying = true)
+        var clock = 1_000_000L
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-pill-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-sheet").assertExists()
+        listOf("sleep-option-15", "sleep-option-30", "sleep-option-45", "sleep-option-60", "sleep-off")
+            .forEach { tag -> compose.onNodeWithTag(tag).assertExists() }
+        compose.onNodeWithText("THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE").assertExists()
+
+        compose.onNodeWithTag("sleep-option-30").performClick()
+        settle()
+        settle()
+        compose.onNodeWithTag("sleep-sheet").assertDoesNotExist()
+        compose.onNodeWithText("SLEEP \u00B7 30M").assertExists()
+
+        val start = clock
+        clock = start + 30 * 60_000L - 1_000L
+        advance(300)
+        assertTrue(env.controller.commands.isEmpty())
+
+        clock = start + 30 * 60_000L
+        advance(300)
+        settle()
+        assertEquals(listOf<AudioCommand>(AudioCommand.Pause), env.controller.commands)
+        compose.onNodeWithText("SLEEP").assertExists()
+        compose.onNodeWithText("SLEEP \u00B7 30M").assertDoesNotExist()
+
+        compose.onNodeWithTag("sleep-pill-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-sheet").assertExists()
+        compose.onNodeWithTag("sleep-off").performClick()
+        settle()
+        compose.onNodeWithText("THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE").assertExists()
+        clock = start + 31 * 60_000L
+        advance(300)
+        assertEquals(listOf<AudioCommand>(AudioCommand.Pause), env.controller.commands)
+    }
+
+    @Test
+    fun F24_player_focusArmsPicksQueueFadesBreaksSkipsAndCancels() {
+        val active = fixtureTrack("f0", title = "Focus Song")
+        val pick = fixtureTrack("pick", title = "Calm Pick")
+        val env = playerEnv(track = active, queue = emptyList())
+        env.surprise = pick
+        var clock = 10_000_000L
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-sheet").assertExists()
+        listOf("focus-option-15", "focus-option-45").forEach { tag ->
+            compose.onNodeWithTag(tag).assertExists()
+        }
+        compose.onNodeWithTag("focus-option-25").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.surpriseCalls)
+        assertEquals(listOf(listOf(pick)), env.replacedQueues)
+        compose.onNodeWithTag("focus-mode").assertExists()
+        compose.onNodeWithTag("focus-toggle").assertExists()
+        compose.onNodeWithTag("focus-cancel").assertExists()
+        compose.onNodeWithTag("focus-skip-break").assertDoesNotExist()
+        compose.onNodeWithText("FOCUS \u2014 FIND YOUR RHYTHM").assertExists()
+        compose.onNodeWithText("FOCUS \u00B7 25 MIN \u2014 FIND YOUR RHYTHM").assertExists()
+        compose.onNodeWithTag("player-queue-btn").assertDoesNotExist()
+
+        compose.onNodeWithTag("focus-toggle").performClick()
+        settle()
+        assertEquals(AudioCommand.Resume, env.controller.commands.last())
+
+        val endAt = clock + 25 * 60_000L
+        clock = endAt - 4_000L
+        advance(600)
+        compose.onNodeWithText("WINDING THE VOLUME DOWN\u2026").assertExists()
+        assertTrue(env.controller.commands.none { it == AudioCommand.Pause })
+
+        clock = endAt
+        advance(600)
+        settle()
+        assertEquals(1, env.controller.commands.count { it == AudioCommand.Pause })
+        compose.onNodeWithTag("focus-skip-break").assertExists()
+        compose.onNodeWithText("BREAK \u2014 BREATHE").assertExists()
+        compose.onNodeWithText("WINDING THE VOLUME DOWN\u2026").assertDoesNotExist()
+
+        compose.onNodeWithTag("focus-skip-break").performClick()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertDoesNotExist()
+        compose.onNodeWithTag("player-queue-btn").assertExists()
+        assertEquals(1, env.controller.commands.count { it == AudioCommand.Pause })
+
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-option-15").performClick()
+        settle()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertExists()
+        compose.onNodeWithTag("focus-cancel").performClick()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertDoesNotExist()
+        compose.onNodeWithTag("player-queue-btn").assertExists()
+        compose.onNodeWithText("FOCUS CANCELLED \u2014 VOLUME AND UI RESTORED").assertExists()
+    }
+
+    @Test
+    fun F24_player_focusArmsEvenWhenSurpriseCatalogFails() {
+        val active = fixtureTrack("f1", title = "Focus Song")
+        val env = playerEnv(track = active, queue = emptyList())
+        env.failSurprise = true
+        val clock = 20_000_000L
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-option-25").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.surpriseCalls)
+        assertTrue(env.replacedQueues.isEmpty())
+        compose.onNodeWithTag("focus-mode").assertExists()
+        compose.onNodeWithText("FOCUS \u00B7 25 MIN \u2014 FIND YOUR RHYTHM").assertExists()
+        compose.onNodeWithTag("focus-cancel").performClick()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertDoesNotExist()
+        compose.onNodeWithText("FOCUS CANCELLED \u2014 VOLUME AND UI RESTORED").assertExists()
+    }
+}

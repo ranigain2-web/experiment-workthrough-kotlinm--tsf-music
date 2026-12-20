@@ -1,0 +1,501 @@
+package com.tsf.music.feature.core.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tsf.music.core.designsystem.Brutal
+import com.tsf.music.core.designsystem.CssColor
+import com.tsf.music.core.designsystem.MonoText
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
+import com.tsf.music.core.designsystem.hardShadow
+import com.tsf.music.core.model.Collection
+import com.tsf.music.core.model.CollectionKind
+import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.ToastController
+import com.tsf.music.feature.core.components.ToastHost
+import com.tsf.music.feature.core.contracts.CrateCollection
+import com.tsf.music.feature.core.contracts.PulseCrateSource
+import com.tsf.music.feature.core.contracts.PulsePaletteSource
+import com.tsf.music.feature.core.library.ArtistTimelineSpec
+import com.tsf.music.feature.core.library.groupTracksByDecade
+import com.tsf.music.feature.core.player.pickUnfavorited
+import com.tsf.music.feature.core.theme.DynamicPalette
+import com.tsf.music.feature.core.theme.PaletteMath
+import com.tsf.music.feature.core.ui.SectionLabel
+import com.tsf.music.feature.core.ui.SongRow
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Honest crate actions (F20): like-all only touches rows not already in
+ * crates; download-crate counts real per-row successes and reports the
+ * partial truth when the provider refuses any row.
+ */
+@Composable
+fun CollectionScreen(
+    source: PulseCrateSource,
+    kind: CollectionKind,
+    id: String,
+    title: String,
+    onBack: () -> Unit,
+    onPlay: (List<Track>, Int) -> Unit,
+    modifier: Modifier = Modifier,
+    initialCollection: Collection? = null,
+    initialTracks: List<Track> = emptyList(),
+    subtitle: String? = null,
+    promo: Boolean = false,
+    paletteSource: PulsePaletteSource? = null,
+    onOpenCollection: (Collection) -> Unit = {},
+    toast: ToastController? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val toastController = toast ?: remember { ToastController() }
+    val collection = remember(initialCollection, kind, id, title) {
+        initialCollection ?: Collection(
+            id = id,
+            title = title,
+            artwork = "",
+            subtitle = subtitle,
+            kind = kind,
+        )
+    }
+    val carried = if (initialTracks.isNotEmpty()) initialTracks else null
+    var tracks by remember(carried, id) { mutableStateOf<List<Track>?>(carried) }
+    var extraAlbums by remember(collection) { mutableStateOf<List<Collection>>(emptyList()) }
+    var loading by remember(carried, id) { mutableStateOf(carried == null) }
+    var failed by remember(carried, id) { mutableStateOf(false) }
+    var favorites by remember(collection) { mutableStateOf<Set<String>>(emptySet()) }
+    var palette by remember(collection.id, promo) {
+        mutableStateOf(PaletteMath.fallbackPalette("collection-${collection.id}"))
+    }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(collection.id, kind, reloadKey) {
+        if (carried != null) return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            val crate: CrateCollection = source.loadCollection(kind, collection.id, collection.title)
+            tracks = crate.tracks
+            extraAlbums = crate.albums
+            failed = crate.tracks.isEmpty()
+        } catch (e: Exception) {
+            tracks = emptyList()
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(collection.id) {
+        try {
+            favorites = source.favoriteIds()
+        } catch (e: Exception) {
+            favorites = emptySet()
+        }
+    }
+
+    val isArtist = kind == CollectionKind.ARTIST ||
+        collection.subtitle?.lowercase(Locale.ROOT)?.startsWith("artist") == true
+    val isLiked = collection.title == "Liked Songs"
+    val heroArt = tracks?.firstOrNull()?.artwork?.takeIf { it.isNotBlank() } ?: collection.artwork
+
+    LaunchedEffect(heroArt, isLiked, promo, paletteSource, tracks?.firstOrNull()?.id) {
+        val first = tracks?.firstOrNull()
+        if (!isLiked && !promo && paletteSource != null && first != null) {
+            try {
+                palette = paletteSource.paletteFor(first)
+            } catch (e: Exception) {
+                palette = PaletteMath.fallbackPalette(first.artwork.ifBlank { first.id })
+            }
+        } else {
+            palette = PaletteMath.fallbackPalette("collection-${collection.id}")
+        }
+    }
+
+    fun likeAll() {
+        val list = tracks ?: return
+        if (list.isEmpty()) return
+        val fresh = pickUnfavorited(list, favorites)
+        if (fresh.isEmpty()) {
+            toastController.show("ALREADY IN YOUR CRATES", "heart-outline")
+            return
+        }
+        scope.launch {
+            val added = HashSet(favorites)
+            var wrote = 0
+            for (t in fresh) {
+                try {
+                    if (source.toggleLike(t)) {
+                        added += t.id
+                        wrote += 1
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    // counted honestly in the summary below
+                }
+            }
+            favorites = added
+            if (wrote > 0) {
+                toastController.show("ADDED $wrote TO YOUR CRATES", "heart")
+            } else {
+                toastController.show("COULD NOT ADD THIS CRATE", "alert-outline")
+            }
+        }
+    }
+
+    fun downloadCrate() {
+        val list = tracks ?: return
+        if (list.isEmpty()) return
+        scope.launch {
+            var ok = 0
+            for (t in list) {
+                try {
+                    if (source.isDownloaded(t.id) || source.downloadTrack(t)) ok += 1
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    // failed row is counted below — the summary tells the truth
+                }
+            }
+            if (ok == list.size) {
+                toastController.show("CRATE DOWNLOADED \u00B7 $ok SONGS", "checkmark-circle-outline")
+            } else {
+                toastController.show("CRATE PARTIAL \u00B7 $ok/${list.size} SAVED", "alert-outline")
+            }
+        }
+    }
+
+    val washStart: Color = when {
+        isLiked -> CssColor.parse(PaletteMath.withAlpha(PulseColors.ORANGE, 0.22))
+        promo -> CssColor.parse(PaletteMath.withAlpha(PulseColors.ACID, 0.35))
+        else -> CssColor.parse(PaletteMath.withAlpha(palette.wash, 0.5))
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(PulseColors.paper).testTag("collection-screen")) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to washStart,
+                        0.8f to PulseColors.paper,
+                    ),
+                )
+                .testTag(if (isLiked) "collection-wash-liked" else if (promo) "collection-wash-ai" else "collection-wash-palette"),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 170.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(PulseColors.paper)
+                        .border(2.dp, PulseColors.ink)
+                        .clickable(onClick = onBack)
+                        .testTag("collection-back")
+                        .semantics { contentDescription = "Back" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
+                }
+                MonoText(
+                    (collection.subtitle ?: "COLLECTION").uppercase(Locale.ROOT),
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    size = 9.5.sp,
+                    color = PulseColors.ink60,
+                    bold = true,
+                    letterSpacing = 2.sp,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.size(38.dp))
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(180.dp)
+                        .hardShadow(6.dp, PulseColors.ink)
+                        .testTag("collection-hero-art"),
+                ) {
+                    if (isLiked) {
+                        Artwork(
+                            uri = "",
+                            seed = "liked",
+                            size = 180.dp,
+                            bordered = false,
+                            backgroundColor = PulseColors.orange,
+                        )
+                    } else {
+                        Artwork(
+                            uri = heroArt,
+                            seed = collection.id,
+                            size = 180.dp,
+                            bordered = false,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = collection.title.uppercase(Locale.ROOT),
+                    color = PulseColors.ink,
+                    fontFamily = PulseFonts.display,
+                    fontSize = 25.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MonoText(
+                    if (tracks != null) "${tracks!!.size} SONGS \u00B7 320 KBPS" else "LOADING\u2026",
+                    size = 10.sp,
+                    color = PulseColors.ink60,
+                    letterSpacing = 1.sp,
+                )
+
+                val list = tracks
+                if (list != null && list.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .background(PulseColors.paper2)
+                                    .border(2.dp, PulseColors.ink)
+                                    .clickable { likeAll() }
+                                    .testTag("collection-like-all")
+                                    .semantics { contentDescription = "Like all songs" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("\u2661", color = PulseColors.ink, fontSize = 18.sp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .background(PulseColors.paper2)
+                                    .border(2.dp, PulseColors.ink)
+                                    .clickable { downloadCrate() }
+                                    .testTag("collection-download-crate")
+                                    .semantics { contentDescription = "Download crate" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("\u2193", color = PulseColors.ink, fontSize = 18.sp)
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .background(PulseColors.acid)
+                                    .border(2.dp, PulseColors.ink)
+                                    .clickable { onPlay(list.reversed(), 0) }
+                                    .testTag("collection-shuffle")
+                                    .semantics { contentDescription = "Shuffle" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("\u21C4", color = PulseColors.ink, fontSize = 18.sp)
+                            }
+                            Brutal(
+                                onClick = { onPlay(list, 0) },
+                                shadow = 4.dp,
+                                onInk = true,
+                                modifier = Modifier.testTag("collection-play"),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .background(PulseColors.ink),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\u25B6", color = PulseColors.acid, fontSize = 21.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (loading) {
+                    MonoText(
+                        "PULLING THE RECORDS\u2026",
+                        modifier = Modifier.padding(top = 18.dp),
+                        size = 9.5.sp,
+                        color = PulseColors.ink60,
+                        bold = true,
+                        letterSpacing = 2.sp,
+                    )
+                }
+                if (failed && !loading) {
+                    Column(
+                        modifier = Modifier.padding(top = 18.dp).testTag("collection-failed"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        MonoText(
+                            "COULDNT LOAD THIS \u2014 CHECK YOUR CONNECTION",
+                            size = 10.sp,
+                            color = PulseColors.ink60,
+                            letterSpacing = 1.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clickable { reloadKey += 1 }
+                                .border(1.5.dp, PulseColors.ink)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("collection-retry"),
+                        ) {
+                            MonoText("RETRY", size = 9.5.sp, color = PulseColors.ink, bold = true)
+                        }
+                    }
+                }
+            }
+
+            if (extraAlbums.isNotEmpty() && !loading) {
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    SectionLabel("TOP ALBUMS")
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        extraAlbums.forEach { c ->
+                            Brutal(
+                                onClick = { onOpenCollection(c) },
+                                shadow = 3.dp,
+                                modifier = Modifier.width(132.dp).testTag("shelf-card"),
+                            ) {
+                                Column(modifier = Modifier.background(PulseColors.paper2).padding(8.dp)) {
+                                    Artwork(uri = c.artwork, seed = c.id, size = 116.dp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        c.title.uppercase(Locale.ROOT),
+                                        color = PulseColors.ink,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val listForTimeline = tracks.orEmpty()
+            if (isArtist && !loading) {
+                val decades = groupTracksByDecade(listForTimeline.take(ArtistTimelineSpec.MAX_TRACKS))
+                val undated = listForTimeline.count { t -> val y = t.year; y == null || y <= 1900 }
+                if (decades.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .testTag("artist-timeline"),
+                    ) {
+                        MonoText("TIMELINE", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            decades.forEach { (decade, rows) ->
+                                Column(
+                                    modifier = Modifier
+                                        .background(PulseColors.paper2)
+                                        .border(1.5.dp, PulseColors.ink)
+                                        .clickable { onPlay(rows, 0) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .testTag("timeline-$decade")
+                                        .semantics { contentDescription = "Play the ${decade}s tracks" },
+                                ) {
+                                    MonoText("${decade}s", size = 10.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.4.sp)
+                                    MonoText(
+                                        if (rows.size >= ArtistTimelineSpec.THIN_DECADE) "${rows.size} SONGS"
+                                        else "${rows.size} \u2014 THIN ERA",
+                                        size = 8.sp,
+                                        color = PulseColors.ink40,
+                                        letterSpacing = 0.8.sp,
+                                    )
+                                }
+                            }
+                        }
+                        if (undated > 0) {
+                            MonoText(
+                                "$undated TRACKS CARRY NO YEAR \u2014 THEY SIT OFF THE AXIS (HONESTLY)",
+                                modifier = Modifier.padding(top = 6.dp),
+                                size = 8.sp,
+                                color = PulseColors.ink40,
+                                letterSpacing = 0.6.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val trackList = tracks.orEmpty()
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                trackList.forEachIndexed { i, track ->
+                    SongRow(
+                        index = i,
+                        title = track.title,
+                        artist = track.artist,
+                        onPress = { onPlay(trackList, i) },
+                    )
+                }
+            }
+        }
+        ToastHost(controller = toastController)
+    }
+}

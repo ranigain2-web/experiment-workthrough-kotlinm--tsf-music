@@ -1,0 +1,1352 @@
+package com.tsf.music.feature.core.screens
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tsf.music.core.designsystem.Brutal
+import com.tsf.music.core.designsystem.CssColor
+import com.tsf.music.core.designsystem.MonoText
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
+import com.tsf.music.core.designsystem.Windowing
+import com.tsf.music.core.designsystem.hardShadow
+import com.tsf.music.core.model.AudioCommand
+import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.ToastController
+import com.tsf.music.feature.core.components.ToastHost
+import com.tsf.music.feature.core.contracts.LyricsPayload
+import com.tsf.music.feature.core.contracts.PulsePaletteSource
+import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.skipNext
+import com.tsf.music.feature.core.contracts.skipPrevious
+import com.tsf.music.feature.core.contracts.togglePlayback
+import com.tsf.music.feature.core.library.MEMORY_TAGS_MAX_NOTE_CHARS
+import com.tsf.music.feature.core.library.MemoryTagsService
+import com.tsf.music.feature.core.library.attachmentPreviewCount
+import com.tsf.music.feature.core.library.memoryDateLabel
+import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.CrossfadeSpec
+import com.tsf.music.feature.core.player.FocusEngine
+import com.tsf.music.feature.core.player.FocusModeSpec
+import com.tsf.music.feature.core.player.FocusPhase
+import com.tsf.music.feature.core.player.FocusState
+import com.tsf.music.feature.core.player.LrcLine
+import com.tsf.music.feature.core.player.PlaybackRateSpec
+import com.tsf.music.feature.core.player.QueueVibe
+import com.tsf.music.feature.core.player.SingAlong
+import com.tsf.music.feature.core.player.SleepTimerEngine
+import com.tsf.music.feature.core.player.SleepTimerSpec
+import com.tsf.music.feature.core.player.SleepTimerState
+import com.tsf.music.feature.core.player.activeLrcIndex
+import com.tsf.music.feature.core.player.bookmarkTimeLabel
+import com.tsf.music.feature.core.player.isDoubleTap
+import com.tsf.music.feature.core.player.optimizeQueueByVibe
+import com.tsf.music.feature.core.player.parseLrc
+import com.tsf.music.feature.core.player.stepWithinBound
+import com.tsf.music.feature.core.theme.AuraVisualizer
+import com.tsf.music.feature.core.theme.DynamicPalette
+import com.tsf.music.feature.core.theme.PaletteMath
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.round
+import kotlin.math.roundToLong
+import java.util.Base64
+import java.util.Date
+import java.util.Locale
+
+object ConcertSpec {
+    const val MAX_TRACKS = 50
+    const val CLOCK_DRIFT_MS = 500
+    const val SHARE_LEAD_IN_MS = 30_000
+
+    /** Deterministic base64url transport of the queue (version 1). */
+    fun encode(tracks: List<Track>, startAt: Long): String? {
+        if (tracks.isEmpty() || tracks.size > MAX_TRACKS) return null
+        val raw = "v1|$startAt|" + tracks.joinToString(",") { it.id }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray(Charsets.UTF_8))
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val sec = (ms.coerceAtLeast(0L)) / 1000L
+    return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+}
+
+/**
+ * PULSE Now Playing: artwork + aura + double-tap like, striped progress
+ * with long-press bookmark dots, 66dp ink play control, SingAlong lyrics
+ * (synced / 3-line excerpt / honest miss+retry), song story, memory tag
+ * editor/list, queue sheet (vibe sort / surprise / concert share / speed /
+ * crossfade / sleep / NOW-NEXT), focus mode, and CAST/SHARE/SAVE/FOCUS foot.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PlayerScreen(
+    env: PulsePlaybackEnv,
+    memoryService: MemoryTagsService,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    paletteSource: PulsePaletteSource? = null,
+    bookmarks: BookmarkService? = null,
+    now: () -> Long = { System.currentTimeMillis() },
+    reduceMotion: Boolean = false,
+    dataSaver: Boolean = false,
+    story: String? = null,
+    toast: ToastController? = null,
+    onShare: (String) -> Unit = {},
+) {
+    val scope = rememberCoroutineScope()
+    val toastController = toast ?: remember { ToastController() }
+    val state by env.controller.state.collectAsState()
+    val favorites by env.favorites.collectAsState()
+    val loading by env.loading.collectAsState()
+    val queue by env.queue.collectAsState()
+    val active = state.currentTrack
+
+    var palette by remember { mutableStateOf(PaletteMath.fallbackPalette("player-none")) }
+    var showQueue by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    var showFocus by remember { mutableStateOf(false) }
+    var smartShuffle by remember { mutableStateOf(false) }
+    var playwrightAutoplay by remember { mutableStateOf(true) }
+    var rate by remember { mutableStateOf(PlaybackRateSpec.DEFAULT_RATE) }
+    var xfade by remember { mutableStateOf(CrossfadeSpec.DEFAULT_SECONDS) }
+    var lyricPayload by remember { mutableStateOf<LyricsPayload?>(null) }
+    var lyricAttempt by remember { mutableIntStateOf(0) }
+    var songBookmarks by remember { mutableStateOf<List<com.tsf.music.feature.core.player.Bookmark>>(emptyList()) }
+    var memories by remember { mutableStateOf<List<com.tsf.music.feature.core.library.MemoryTag>>(emptyList()) }
+    var memoryOpen by remember { mutableStateOf(false) }
+    var tagEditorOpen by remember { mutableStateOf(false) }
+    var tagNote by remember { mutableStateOf("") }
+    var memoryReload by remember { mutableIntStateOf(0) }
+    var lastArtTap by remember { mutableLongStateOf(0L) }
+    var surpriseBusy by remember { mutableStateOf(false) }
+
+    val currentNow by rememberUpdatedState(now)
+    val sleepEngine = remember {
+        SleepTimerEngine(
+            now = { currentNow() },
+            onFire = { env.controller.dispatch(AudioCommand.Pause) },
+        )
+    }
+    var sleepState by remember { mutableStateOf(SleepTimerState()) }
+    val focusEngine = remember {
+        FocusEngine(
+            now = { currentNow() },
+            onPause = { env.controller.dispatch(AudioCommand.Pause) },
+        )
+    }
+    var focusState by remember { mutableStateOf(FocusState()) }
+
+    LaunchedEffect(active?.id, paletteSource) {
+        val track = active
+        palette = if (track != null && paletteSource != null) {
+            try {
+                paletteSource.paletteFor(track)
+            } catch (e: Exception) {
+                PaletteMath.fallbackPalette(track.artwork.ifBlank { track.id })
+            }
+        } else {
+            PaletteMath.fallbackPalette(track?.artwork?.ifBlank { track.id } ?: "player-none")
+        }
+    }
+
+    LaunchedEffect(active?.id, lyricAttempt) {
+        val track = active
+        if (track == null) {
+            lyricPayload = null
+            return@LaunchedEffect
+        }
+        lyricPayload = try {
+            env.lyrics.fetch(track)
+        } catch (e: Exception) {
+            LyricsPayload(miss = true)
+        }
+    }
+
+    LaunchedEffect(active?.id) {
+        val track = active
+        if (track != null && bookmarks != null) {
+            songBookmarks = bookmarks.list(track.id)
+        } else {
+            songBookmarks = emptyList()
+        }
+    }
+
+    LaunchedEffect(active?.id, memoryReload) {
+        val track = active
+        if (track != null) {
+            memories = memoryService.list(track.id)
+        } else {
+            memories = emptyList()
+        }
+    }
+
+    LaunchedEffect(sleepState.endAt) {
+        if (sleepState.endAt == null) return@LaunchedEffect
+        while (sleepState.endAt != null) {
+            delay(250)
+            val fired = sleepEngine.tick()
+            sleepState = sleepEngine.state
+            if (fired) break
+        }
+    }
+
+    LaunchedEffect(focusState.phase, focusState.endAt) {
+        if (focusState.phase == null) return@LaunchedEffect
+        while (focusState.phase != null) {
+            delay(500)
+            focusEngine.tick()
+            focusState = focusEngine.state
+        }
+    }
+
+    val syncedLines: List<LrcLine> = remember(lyricPayload?.synced) {
+        parseLrc(lyricPayload?.synced)
+    }
+    val singalongOn = syncedLines.size >= 4
+    val excerpt: String? = remember(lyricPayload?.plain, syncedLines) {
+        if (singalongOn) null else {
+            val raw = lyricPayload?.plain?.trim().orEmpty()
+            if (raw.isEmpty()) null else raw.split("\n")
+                .map { line -> line.replace(Regex("^(?:\\s*\\[[^\\]]*\\])+\\s*"), "").trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("[") }
+                .take(3)
+                .joinToString("\n")
+                .ifEmpty { null }
+        }
+    }
+    val lyricMiss = lyricPayload?.miss == true && !singalongOn && excerpt == null
+
+    fun saveBookmark() {
+        val track = active ?: return
+        val service = bookmarks ?: return
+        val pos = state.positionMs.toDouble()
+        scope.launch {
+            val saved = try {
+                service.add(track.id, pos, "", now())
+            } catch (e: Exception) {
+                null
+            }
+            if (saved != null) {
+                songBookmarks = service.list(track.id)
+                toastController.show("BOOKMARK \u00B7 ${bookmarkTimeLabel(pos)}", "bookmarks-outline")
+            } else {
+                toastController.show("COULD NOT SAVE THE BOOKMARK", "alert-outline")
+            }
+        }
+    }
+
+    fun saveMemoryTag() {
+        val track = active ?: return
+        val note = tagNote
+        scope.launch {
+            val saved = try {
+                memoryService.attach(track.id, now(), note)
+            } catch (e: Exception) {
+                null
+            }
+            if (saved == null) {
+                if (note.isNotBlank()) {
+                    toastController.show("COULD NOT TAG THE MOMENT \u2014 TRY AGAIN", "alert-outline")
+                }
+                return@launch
+            }
+            memories = memoryService.list(track.id)
+            tagNote = ""
+            tagEditorOpen = false
+            memoryOpen = true
+            toastController.show("MOMENT TAGGED \u00B7 LIVES ON THIS DEVICE ONLY", "time-outline")
+        }
+    }
+
+    fun removeMemoryTag(id: String) {
+        val track = active ?: return
+        scope.launch {
+            try {
+                memoryService.remove(id)
+                val rest = memoryService.list(track.id)
+                memories = rest
+                if (rest.isEmpty()) memoryOpen = false
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // the row stays — a failed delete never lies about success
+            }
+        }
+    }
+
+    fun toggleLikeOnArt() {
+        val track = active ?: return
+        val t = now()
+        if (isDoubleTap(t, lastArtTap)) {
+            lastArtTap = 0L
+            scope.launch { env.toggleFavorite(track) }
+        } else {
+            lastArtTap = t
+        }
+    }
+
+    fun armFocus(mins: Int) {
+        scope.launch {
+            try {
+                val picks = env.surprisePick()
+                if (picks != null && queue.isEmpty()) {
+                    env.replaceQueue(listOf(picks))
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // timer still arms even when catalog unavailable — honest
+            }
+            focusEngine.arm(mins)
+            focusState = focusEngine.state
+            showFocus = false
+            toastController.show("FOCUS \u00B7 $mins MIN \u2014 FIND YOUR RHYTHM", "timer-outline")
+        }
+    }
+
+    val upNext = queue.filter { it.id != active?.id }
+    val sleepArmed = sleepState.endAt != null && sleepState.endAt!! > now()
+    val focusArmed = focusState.phase != null && focusState.endAt != null
+    val focusClock = run {
+        val remaining = if (focusArmed) ((focusState.endAt!! - now()) / 1000.0) else 0.0
+        val sec = maxOf(0L, ceil(remaining).toLong())
+        "${(sec / 60).toString().padStart(2, '0')}:${(sec % 60).toString().padStart(2, '0')}"
+    }
+    val sleepLabel = if (sleepArmed) {
+        "SLEEP \u00B7 ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())}M"
+    } else "SLEEP"
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(PulseColors.paper)
+            .testTag("player-screen"),
+    ) {
+        val artSize = Windowing.playerArtSize(maxWidth.value, maxHeight.value).dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to CssColor.parse(PaletteMath.withAlpha(palette.wash, 0.5)),
+                        0.8f to PulseColors.paper,
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+                .background(Color(0x24161513))
+                .testTag("player-wash"),
+        )
+
+        if (focusArmed) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 42.dp)
+                    .testTag("focus-mode"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                MonoText(
+                    if (focusState.phase == FocusPhase.BREAK) "BREAK \u2014 BREATHE" else "FOCUS \u2014 FIND YOUR RHYTHM",
+                    size = 9.5.sp,
+                    color = PulseColors.ink60,
+                    bold = true,
+                    letterSpacing = 2.sp,
+                )
+                Spacer(Modifier.height(20.dp))
+                Box(modifier = Modifier.size(artSize * 0.7f).hardShadow(5.dp, PulseColors.ink)) {
+                    AuraVisualizer(
+                        palette = palette,
+                        energy = active?.let { env.features[it.id] } ?: 0.5,
+                        reduceMotion = reduceMotion,
+                        dataSaver = dataSaver,
+                    )
+                    Artwork(
+                        uri = active?.artwork.orEmpty(),
+                        seed = active?.id ?: "none",
+                        size = artSize * 0.7f,
+                        bordered = false,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = focusClock,
+                    color = PulseColors.ink,
+                    fontFamily = PulseFonts.display,
+                    fontSize = 46.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Brutal(
+                        onClick = { scope.launch { env.controller.togglePlayback(state.isPlaying) } },
+                        onInk = true,
+                        shadow = 4.dp,
+                        modifier = Modifier.testTag("focus-toggle"),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(70.dp).background(PulseColors.ink),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (loading) {
+                                Text("\u25CC", color = PulseColors.acid, fontSize = 22.sp)
+                            } else {
+                                Text(if (state.isPlaying) "\u275A\u275A" else "\u25B6", color = PulseColors.acid, fontSize = 26.sp)
+                            }
+                        }
+                    }
+                    if (focusState.phase == FocusPhase.BREAK) {
+                        PulseActionButton(
+                            label = "SKIP BREAK",
+                            testId = "focus-skip-break",
+                            onClick = { scope.launch { focusEngine.skipPhase(); focusState = focusEngine.state } },
+                        )
+                    }
+                    PulseActionButton(
+                        label = "CANCEL",
+                        testId = "focus-cancel",
+                        onClick = {
+                            focusEngine.cancel()
+                            focusState = focusEngine.state
+                            toastController.show("FOCUS CANCELLED \u2014 VOLUME AND UI RESTORED", "refresh-outline")
+                        },
+                    )
+                }
+                if (focusState.phase == FocusPhase.FOCUS && focusState.fading) {
+                    Spacer(Modifier.height(12.dp))
+                    MonoText("WINDING THE VOLUME DOWN\u2026", size = 8.5.sp, color = PulseColors.ink40, bold = true, letterSpacing = 2.sp)
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 150.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(PulseColors.paper2)
+                            .border(2.dp, PulseColors.ink)
+                            .clickable(onClick = onDismiss)
+                            .testTag("player-dismiss")
+                            .semantics { contentDescription = "Dismiss player" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2304", color = PulseColors.ink, fontSize = 20.sp)
+                    }
+                    MonoText(
+                        "NOW PLAYING \u00B7 TSF MUSIC",
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        size = 9.sp,
+                        color = PulseColors.ink60,
+                        bold = true,
+                        letterSpacing = 2.2.sp,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(PulseColors.paper2)
+                            .border(2.dp, PulseColors.ink)
+                            .clickable { showQueue = true }
+                            .testTag("player-queue-btn")
+                            .semantics { contentDescription = "Queue" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2261", color = PulseColors.ink, fontSize = 18.sp)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(artSize)
+                            .hardShadow(6.dp, PulseColors.ink)
+                            .clickable { toggleLikeOnArt() }
+                            .testTag("player-artwork")
+                            .semantics { contentDescription = "Now playing artwork. Double-tap to like or unlike this song." },
+                    ) {
+                        if (active != null) {
+                            AuraVisualizer(
+                                palette = palette,
+                                energy = env.features[active.id] ?: 0.5,
+                                reduceMotion = reduceMotion,
+                                dataSaver = dataSaver,
+                                modifier = Modifier.size(artSize),
+                            )
+                            Artwork(
+                                uri = active.artwork,
+                                seed = active.id,
+                                size = artSize,
+                                bordered = false,
+                            )
+                        } else {
+                            Artwork(uri = "", seed = "none", size = artSize, bordered = false)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = (active?.title ?: "NOTHING PLAYING").uppercase(Locale.ROOT),
+                            color = PulseColors.ink,
+                            fontFamily = PulseFonts.archivo,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        MonoText(
+                            text = active?.let { "${it.artist.uppercase(Locale.ROOT)} \u00B7 ${it.album.orEmpty().uppercase(Locale.ROOT)}" } ?: "\u2014",
+                            modifier = Modifier.padding(top = 5.dp),
+                            size = 11.sp,
+                            color = PulseColors.ink60,
+                            maxLines = 1,
+                        )
+                    }
+                    val isFav = active != null && favorites.contains(active.id)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(if (isFav) PulseColors.orange else PulseColors.paper2)
+                            .border(2.dp, PulseColors.ink)
+                            .clickable(enabled = active != null) {
+                                active?.let { t -> scope.launch { env.toggleFavorite(t) } }
+                            }
+                            .testTag("player-like-btn")
+                            .semantics { contentDescription = "Like" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (isFav) "\u2665" else "\u2661", color = PulseColors.ink, fontSize = 17.sp)
+                    }
+                }
+
+                // striped progress + bookmark dots
+                val duration = maxOf(1L, state.durationMs)
+                val progress = (state.positionMs.toDouble() / duration.toDouble()).coerceIn(0.0, 1.0)
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .pointerInput(duration, active?.id) {
+                                detectTapGestures(
+                                    onTap = { offset ->
+                                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        scope.launch { env.seekTo((duration * frac).toLong()) }
+                                    },
+                                    onLongPress = { saveBookmark() },
+                                )
+                            }
+                            .testTag("progress-bar"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .align(Alignment.CenterStart)
+                                .background(PulseColors.ink16),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.toFloat())
+                                    .height(6.dp)
+                                    .background(PulseColors.orange)
+                                    .testTag("progress-fill"),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MonoText(formatTime(state.positionMs), size = 10.sp, color = PulseColors.ink60)
+                        MonoText("-${formatTime(duration - state.positionMs)}", size = 10.sp, color = PulseColors.ink60)
+                    }
+                    if (songBookmarks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            songBookmarks.forEach { bm ->
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { scope.launch { env.seekTo(bm.positionMs.toLong()) } }
+                                        .background(PulseColors.ink)
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        .testTag("bookmark-dot-${bm.id}")
+                                        .semantics { contentDescription = "Jump to bookmark ${bookmarkTimeLabel(bm.positionMs)}" },
+                                ) {
+                                    MonoText(bookmarkTimeLabel(bm.positionMs), size = 8.sp, color = PulseColors.acid, bold = true)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    PulseActionButton(label = "\u21C4", testId = "player-shuffle", onClick = {})
+                    PulseActionButton(
+                        label = "\u23EE",
+                        testId = "player-prev",
+                        onClick = { scope.launch { env.controller.skipPrevious() } },
+                    )
+                    Brutal(
+                        onClick = { scope.launch { env.controller.togglePlayback(state.isPlaying) } },
+                        onInk = true,
+                        shadow = 4.dp,
+                        modifier = Modifier.testTag("player-toggle"),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(66.dp).background(PulseColors.ink),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (loading) {
+                                Text("\u25CC", color = PulseColors.acid, fontSize = 22.sp)
+                            } else {
+                                Text(if (state.isPlaying) "\u275A\u275A" else "\u25B6", color = PulseColors.acid, fontSize = 26.sp)
+                            }
+                        }
+                    }
+                    PulseActionButton(
+                        label = "\u23ED",
+                        testId = "player-next",
+                        onClick = { scope.launch { env.controller.skipNext() } },
+                    )
+                    PulseActionButton(label = "\u21BB", testId = "player-repeat", onClick = {})
+                }
+
+                // lyrics card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                        .background(PulseColors.paper2)
+                        .border(1.5.dp, PulseColors.ink)
+                        .padding(12.dp)
+                        .testTag("lyrics-card"),
+                ) {
+                    MonoText(
+                        if (singalongOn) "SING ALONG" else "LYRICS \u00B7 VIA LRCLIB",
+                        size = 8.5.sp,
+                        color = PulseColors.orange,
+                        bold = true,
+                        letterSpacing = 2.sp,
+                    )
+                    if (singalongOn) {
+                        SingAlong(
+                            lines = syncedLines,
+                            positionMs = state.positionMs,
+                            onSeek = { sec -> scope.launch { env.seekTo((sec * 1000.0).roundToLong()) } },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            tint = palette.glow,
+                        )
+                        val idx = activeLrcIndex(syncedLines, state.positionMs)
+                        if (idx >= 0) {
+                            MonoText(
+                                "SYNCED \u00B7 TAP ANY LINE TO JUMP THERE",
+                                modifier = Modifier.padding(top = 4.dp),
+                                size = 9.5.sp,
+                                color = PulseColors.ink40,
+                                letterSpacing = 0.8.sp,
+                            )
+                        }
+                    } else if (excerpt != null) {
+                        Text(
+                            text = excerpt,
+                            modifier = Modifier.padding(top = 8.dp).testTag("lyrics-excerpt"),
+                            color = PulseColors.ink,
+                            fontFamily = PulseFonts.archivo,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = if (lyricMiss) {
+                                "The desk checked the catalog \u2014 nothing filed for this one (instrumental, obscure, or not yet indexed). Tap to retry."
+                            } else if (active != null) {
+                                "${active.title} \u2014 ${active.artist}"
+                            } else {
+                                "The words land here once the catalog resolves this track"
+                            },
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clickable(enabled = lyricMiss) { lyricAttempt += 1 }
+                                .testTag(if (lyricMiss) "lyrics-miss-retry" else "lyrics-placeholder"),
+                            color = PulseColors.ink40,
+                            fontFamily = PulseFonts.archivo,
+                            fontSize = 13.5.sp,
+                            maxLines = 2,
+                        )
+                    }
+                    if (lyricMiss) {
+                        MonoText(
+                            "NO LYRICS FILED \u00B7 INSTRUMENTAL OR OFF-DESK \u2014 TAP TO RETRY",
+                            modifier = Modifier.padding(top = 5.dp),
+                            size = 9.5.sp,
+                            color = PulseColors.ink40,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
+
+                    if (!story.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .fillMaxWidth()
+                                .background(PulseColors.paper)
+                                .border(1.dp, PulseColors.ink16)
+                                .padding(8.dp)
+                                .testTag("song-story-line"),
+                        ) {
+                            Text(
+                                text = "\u201C$story\u201D",
+                                color = PulseColors.ink,
+                                fontFamily = PulseFonts.archivo,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (memories.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .background(PulseColors.paper)
+                                .border(1.dp, PulseColors.ink)
+                                .clickable { memoryOpen = !memoryOpen }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("memory-chip")
+                                .semantics { contentDescription = "${memories.size} tagged memories for this song" },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            MonoText("\u25F7", size = 9.sp, color = PulseColors.ink)
+                            MonoText("MEMORIES \u00B7 ${memories.size}", size = 8.5.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.2.sp)
+                        }
+                    }
+                    if (memoryOpen && memories.isNotEmpty()) {
+                        Column(modifier = Modifier.padding(top = 6.dp).testTag("memory-list")) {
+                            memories.take(attachmentPreviewCount()).forEach { m ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .testTag("memory-row-${m.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    MonoText(memoryDateLabel(m.at), size = 8.sp, color = PulseColors.ink40)
+                                    Text(
+                                        text = m.note,
+                                        modifier = Modifier.weight(1f),
+                                        color = PulseColors.ink,
+                                        fontFamily = PulseFonts.archivo,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { removeMemoryTag(m.id) }
+                                            .padding(4.dp)
+                                            .testTag("memory-del-${m.id}")
+                                            .semantics { contentDescription = "Remove this memory" },
+                                    ) {
+                                        Text("\u2296", color = PulseColors.ink40, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                            if (memories.size > attachmentPreviewCount()) {
+                                MonoText(
+                                    "+${memories.size - attachmentPreviewCount()} MORE ON THIS DEVICE",
+                                    size = 8.sp,
+                                    color = PulseColors.ink40,
+                                    letterSpacing = 0.8.sp,
+                                )
+                            }
+                        }
+                    }
+                    if (tagEditorOpen) {
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .fillMaxWidth()
+                                .background(PulseColors.paper)
+                                .border(1.5.dp, PulseColors.ink)
+                                .padding(8.dp)
+                                .testTag("memory-tag-editor"),
+                        ) {
+                            BasicTextField(
+                                value = tagNote,
+                                onValueChange = { if (it.length <= MEMORY_TAGS_MAX_NOTE_CHARS) tagNote = it },
+                                modifier = Modifier.fillMaxWidth().testTag("memory-tag-input"),
+                                textStyle = TextStyle(
+                                    color = PulseColors.ink,
+                                    fontFamily = PulseFonts.archivo,
+                                    fontSize = 11.5.sp,
+                                ),
+                                cursorBrush = SolidColor(PulseColors.orange),
+                                decorationBox = { inner ->
+                                    if (tagNote.isEmpty()) {
+                                        MonoText("This moment, in a few words\u2026", size = 9.sp, color = PulseColors.ink40)
+                                    }
+                                    inner()
+                                },
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable {
+                                            tagEditorOpen = false
+                                            tagNote = ""
+                                        }
+                                        .testTag("memory-tag-cancel"),
+                                ) {
+                                    MonoText("CANCEL", size = 8.5.sp, color = PulseColors.ink40, bold = true, letterSpacing = 1.2.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clickable(enabled = tagNote.isNotBlank()) { saveMemoryTag() }
+                                        .testTag("memory-tag-save"),
+                                ) {
+                                    MonoText("TAG IT", size = 8.5.sp, color = PulseColors.orange, bold = true, letterSpacing = 1.2.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clickable(enabled = active != null) { tagEditorOpen = true }
+                                .testTag("memory-tag-btn")
+                                .semantics { contentDescription = "Tag this moment" },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            MonoText("\u25F7", size = 8.sp, color = PulseColors.ink40)
+                            MonoText("TAG THIS MOMENT", size = 8.sp, color = PulseColors.ink40, letterSpacing = 1.4.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // CAST / SHARE / SAVE / FOCUS foot
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(PulseColors.paper)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            FootButton("CAST", "player-cast-btn") {
+                toastController.show("NO CAST DEVICES NEARBY", "desktop-outline")
+            }
+            FootButton("SHARE", "player-share-btn") {
+                val track = active
+                if (track != null) {
+                    onShare("NOW PLAYING \u00B7 ${track.title} \u2014 ${track.artist}")
+                } else {
+                    toastController.show("NOTHING PLAYING TO SHARE", "information-circle-outline")
+                }
+            }
+            FootButton("SAVE", "player-save-btn") {
+                val track = active
+                if (track != null) {
+                    scope.launch { env.toggleFavorite(track) }
+                }
+            }
+            FootButton(if (focusArmed) focusClock else "FOCUS", "player-focus-btn") {
+                if (!focusArmed) showFocus = true
+            }
+        }
+
+        if (showQueue) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x80161513))
+                    .clickable { showQueue = false },
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.78f)
+                    .background(PulseColors.paper)
+                    .testTag("queue-sheet"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(PulseColors.ink),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "The Queue",
+                            color = PulseColors.ink,
+                            fontFamily = PulseFonts.display,
+                            fontSize = 22.sp,
+                        )
+                        MonoText(
+                            "${upNext.size + 1} TRACKS \u00B7 SMART SHUFFLE ${if (smartShuffle) "ON" else "OFF"}",
+                            size = 9.5.sp,
+                            color = PulseColors.ink60,
+                            letterSpacing = 0.8.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .border(2.dp, PulseColors.ink)
+                            .clickable { showQueue = false }
+                            .testTag("queue-close"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2715", color = PulseColors.ink, fontSize = 14.sp)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QueuePill("SMART SHUFFLE", smartShuffle, "queue-pill-smart-shuffle") { smartShuffle = !smartShuffle }
+                    QueuePill("AUTOPLAY", playwrightAutoplay, "queue-pill-autoplay") { playwrightAutoplay = !playwrightAutoplay }
+                    QueuePill(sleepLabel, sleepArmed, "sleep-pill-btn") { showSleep = true }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (upNext.size >= QueueVibe.MIN_TRACKS) {
+                    QueueAction("SHUFFLE BY VIBE", "vibe-sort-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        val features = env.features
+                        val pinned = env.pinnedQueueIds.toList()
+                        val current = active
+                        val res = optimizeQueueByVibe(
+                            tracks = queue,
+                            features = features,
+                            pinned = pinned,
+                            seedEnergy = current?.let { features[it.id] },
+                        )
+                        if (res.order.isEmpty()) {
+                            toastController.show("NOTHING TO REORDER YET", "information-circle-outline")
+                        } else {
+                            scope.launch {
+                                env.replaceQueue(res.order)
+                                if (stepWithinBound(res.largestStep)) {
+                                    toastController.show("SHUFFLED BY VIBE \u00B7 ${res.order.size} TRACKS", "pulse")
+                                } else {
+                                    val pct = round(res.largestStep * 100).toInt()
+                                    toastController.show(
+                                        "SHUFFLED BY VIBE \u00B7 CLOSEST MIX \u00B7 MAX JUMP $pct%",
+                                        "pulse",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    MonoText(
+                        "QUEUE ${upNext.size}/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                        size = 8.sp,
+                        color = PulseColors.ink40,
+                    )
+                }
+                QueueAction("SURPRISE ME", "surprise-me-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    if (surpriseBusy) return@QueueAction
+                    surpriseBusy = true
+                    scope.launch {
+                        try {
+                            val pick = env.surprisePick()
+                            if (pick == null) {
+                                toastController.show("NO SURPRISE FOUND \u2014 PLAY MORE MUSIC FIRST", "information-circle-outline")
+                            } else {
+                                val rest = queue.filter { it.id != pick.id && it.id != active?.id }
+                                val nextQueue = listOfNotNull(active) + pick + rest
+                                env.replaceQueue(nextQueue)
+                                toastController.show("Playing a surprise pick \u2014 see if it sticks", "sparkles-outline")
+                            }
+                        } catch (e: Exception) {
+                            toastController.show("THE SURPRISE GOT AWAY \u2014 TRY AGAIN", "alert-outline")
+                        } finally {
+                            surpriseBusy = false
+                        }
+                    }
+                }
+                QueueAction("SHARE AS CONCERT", "concert-share-btn", Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    if (queue.isEmpty()) {
+                        toastController.show("NOTHING TO SHARE YET \u2014 QUEUE SOME SONGS", "information-circle-outline")
+                    } else if (queue.size > ConcertSpec.MAX_TRACKS) {
+                        toastController.show("THE ROOM IS FULL \u2014 CONCERT CODES CARRY 50 SONGS", "information-circle-outline")
+                    } else {
+                        val code = ConcertSpec.encode(queue, now() + ConcertSpec.SHARE_LEAD_IN_MS)
+                        if (code == null) {
+                            toastController.show("THE CODE WOULD BE TOO BIG \u2014 SHARE A SMALLER QUEUE", "information-circle-outline")
+                        } else {
+                            onShare(
+                                "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$code",
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                MonoText("SPEED", modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), size = 8.5.sp, color = PulseColors.ink60, bold = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PlaybackRateSpec.ALLOWED.forEach { r ->
+                        PulseActionButton(
+                            label = "${r}\u00D7",
+                            testId = "speed-chip-${r.toString().removeSuffix(".0")}",
+                            active = rate == r,
+                            onClick = {
+                                rate = r
+                                scope.launch { env.setPlaybackRate(r) }
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                MonoText("TRANSITION", modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp), size = 8.5.sp, color = PulseColors.ink60, bold = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CrossfadeSpec.CHOICES_SECONDS.forEach { s ->
+                        PulseActionButton(
+                            label = if (s == 0) "OFF" else "${s}S",
+                            testId = "crossfade-chip-$s",
+                            active = xfade == s,
+                            onClick = {
+                                xfade = s
+                                scope.launch { env.setCrossfadeSeconds(s) }
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp),
+                ) {
+                    MonoText("NEXT UP", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.2.sp)
+                    if (upNext.isEmpty()) {
+                        MonoText(
+                            "NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE",
+                            modifier = Modifier.padding(vertical = 18.dp),
+                            size = 10.sp,
+                            color = PulseColors.ink60,
+                        )
+                    } else {
+                        upNext.forEachIndexed { i, track ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("queue-row-${track.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MonoText((i + 1).toString().padStart(2, '0'), size = 10.sp, color = PulseColors.ink40, bold = true)
+                                Artwork(uri = track.artwork, seed = track.id, size = 38.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        track.title.uppercase(Locale.ROOT),
+                                        color = PulseColors.ink,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    MonoText(track.artist.uppercase(Locale.ROOT), size = 9.5.sp, color = PulseColors.ink60, maxLines = 1)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { scope.launch { env.removeFromQueue(track.id) } }
+                                        .padding(6.dp)
+                                        .testTag("queue-remove-${track.id}"),
+                                ) {
+                                    Text("\u2715", color = PulseColors.ink40, fontSize = 15.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showSleep) {
+            SheetCard(testId = "sleep-sheet", title = "Sleep Timer", onClose = { showSleep = false }) {
+                MonoText(
+                    if (sleepArmed) {
+                        "MUSIC STOPS IN ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())} MIN \u00B7 FADES THE LAST 8S"
+                    } else {
+                        "THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE"
+                    },
+                    size = 9.5.sp,
+                    color = PulseColors.ink60,
+                    letterSpacing = 0.8.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SleepTimerSpec.CHOICES_MINUTES.forEach { m ->
+                        PulseActionButton(
+                            label = "$m MIN",
+                            testId = "sleep-option-$m",
+                            active = sleepArmed && sleepState.minutes == m,
+                            onClick = {
+                                sleepEngine.arm(m)
+                                sleepState = sleepEngine.state
+                                showSleep = false
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                PulseActionButton(
+                    label = "TURN OFF",
+                    testId = "sleep-off",
+                    onClick = {
+                        sleepEngine.cancel()
+                        sleepState = sleepEngine.state
+                    },
+                )
+            }
+        }
+
+        if (showFocus) {
+            SheetCard(testId = "focus-sheet", title = "Focus", onClose = { showFocus = false }) {
+                MonoText(
+                    "QUEUES CALM MUSIC (WHEN THE CATALOG HAS SOME) AND STRIPS THE SCREEN \u2014 AT ZERO THE VOLUME FADES TO SILENCE",
+                    size = 9.5.sp,
+                    color = PulseColors.ink60,
+                    letterSpacing = 0.8.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FocusModeSpec.CHOICES_MINUTES.forEach { m ->
+                        PulseActionButton(
+                            label = "$m MIN",
+                            testId = "focus-option-$m",
+                            active = m == FocusModeSpec.DEFAULT_MINUTES,
+                            onClick = { armFocus(m) },
+                        )
+                    }
+                }
+            }
+        }
+
+        ToastHost(controller = toastController)
+    }
+}
+
+@Composable
+private fun PulseActionButton(
+    label: String,
+    testId: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .background(if (active) PulseColors.acid else PulseColors.paper2)
+            .border(1.5.dp, PulseColors.ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag(testId)
+            .semantics { contentDescription = label },
+    ) {
+        MonoText(label, size = 9.5.sp, color = PulseColors.ink, bold = true)
+    }
+}
+
+@Composable
+private fun FootButton(label: String, testId: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .testTag(testId),
+    ) {
+        MonoText(label, size = 10.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.5.sp)
+    }
+}
+
+@Composable
+private fun QueuePill(label: String, active: Boolean, testId: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .background(if (active) PulseColors.acid else PulseColors.paper)
+            .border(2.dp, PulseColors.ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .testTag(testId),
+    ) {
+        MonoText(label, size = 8.5.sp, color = PulseColors.ink, bold = true, letterSpacing = 0.8.sp)
+    }
+}
+
+@Composable
+private fun QueueAction(
+    label: String,
+    testId: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(PulseColors.paper2)
+            .border(1.5.dp, PulseColors.ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag(testId),
+    ) {
+        MonoText(label, size = 9.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.6.sp)
+    }
+}
+
+@Composable
+private fun BoxScope.SheetCard(
+    testId: String,
+    title: String,
+    onClose: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x80161513))
+            .clickable(onClick = onClose),
+    )
+    Box(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .padding(horizontal = 24.dp)
+            .fillMaxWidth()
+            .hardShadow(4.dp, PulseColors.ink)
+            .background(PulseColors.paper)
+            .border(2.dp, PulseColors.ink)
+            .padding(16.dp)
+            .testTag(testId),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(title, color = PulseColors.ink, fontFamily = PulseFonts.display, fontSize = 20.sp)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .border(1.5.dp, PulseColors.ink)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("\u2715", color = PulseColors.ink, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}

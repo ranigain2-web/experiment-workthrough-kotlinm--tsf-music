@@ -1,0 +1,436 @@
+package com.tsf.music.feature.core.screens
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.tsf.music.core.model.Collection
+import com.tsf.music.core.model.CollectionKind
+import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.FakeCrateSource
+import com.tsf.music.feature.core.FakePaletteSource
+import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.contracts.CrateCollection
+import com.tsf.music.feature.core.fixtureCollection
+import com.tsf.music.feature.core.fixtureTrack
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33], qualifiers = "w411dp-h1600dp")
+class CollectionScreenTest : PulseComposeBase() {
+
+    private fun waitLoaded(times: Int = 2) {
+        repeat(times) { settle() }
+    }
+
+    @Test
+    fun F20_collection_loadsRendersPlaysShufflesAlbumsAndBack() {
+        val t1 = fixtureTrack("t1", title = "Track One")
+        val t2 = fixtureTrack("t2", title = "Track Two")
+        val t3 = fixtureTrack("t3", title = "Track Three")
+        val extra = fixtureCollection("extra", title = "Extra Album")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, kind = kind),
+                    tracks = listOf(t1, t2, t3),
+                    albums = listOf(extra),
+                )
+            }
+        }
+        val backs = mutableListOf<Unit>()
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        val opened = mutableListOf<Collection>()
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "alb1",
+                title = "Night Drive",
+                onBack = { backs += Unit },
+                onPlay = { list, i -> plays += list to i },
+                onOpenCollection = { opened += it },
+            )
+        }
+        waitLoaded()
+        assertEquals(
+            listOf(Triple(CollectionKind.ALBUM, "alb1", "Night Drive")),
+            source.collectionCalls,
+        )
+        compose.onNodeWithTag("collection-screen").assertExists()
+        compose.onNodeWithTag("collection-wash-palette").assertExists()
+        compose.onNodeWithTag("collection-hero-art").assertExists()
+        compose.onNodeWithText("NIGHT DRIVE").assertExists()
+        compose.onNodeWithText("3 SONGS \u00B7 320 KBPS").assertExists()
+        compose.onAllNodesWithTag("track-row").assertCountEquals(3)
+        compose.onNodeWithTag("shelf-card").performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(extra), opened)
+
+        compose.onAllNodesWithTag("track-row")[1].performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("collection-play").performClick()
+        settle()
+        compose.onNodeWithTag("collection-shuffle").performClick()
+        settle()
+        assertEquals(
+            listOf(
+                listOf(t1, t2, t3) to 1,
+                listOf(t1, t2, t3) to 0,
+                listOf(t3, t2, t1) to 0,
+            ),
+            plays,
+        )
+
+        compose.onNodeWithTag("collection-back").performClick()
+        settle()
+        assertEquals(1, backs.size)
+    }
+
+    @Test
+    fun F20_collection_likeAllOnlyUnfavoritedAndTruthfulToasts() {
+        val t1 = fixtureTrack("t1", title = "Track One")
+        val t2 = fixtureTrack("t2", title = "Track Two")
+        val t3 = fixtureTrack("t3", title = "Track Three")
+        val source = FakeCrateSource().apply {
+            favoriteIdsResult = setOf("t1")
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, kind = kind),
+                    tracks = listOf(t1, t2, t3),
+                )
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "liked-crate",
+                title = "Liked Songs",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-wash-liked").assertExists()
+        compose.onNodeWithTag("collection-wash-palette").assertDoesNotExist()
+        compose.onNodeWithTag("collection-like-all").performClick()
+        waitLoaded()
+        assertEquals(listOf("t2", "t3"), source.toggleLikeCalls)
+        compose.onNodeWithText("ADDED 2 TO YOUR CRATES").assertExists()
+
+        compose.onNodeWithTag("collection-like-all").performClick()
+        waitLoaded()
+        assertEquals(listOf("t2", "t3"), source.toggleLikeCalls)
+        compose.onNodeWithText("ALREADY IN YOUR CRATES").assertExists()
+    }
+
+    @Test
+    fun F20_collection_likeAllFailureAndPartialRowErrorsTellTheTruth() {
+        val tracks = listOf(
+            fixtureTrack("t1", title = "Track One"),
+            fixtureTrack("t2", title = "Track Two"),
+            fixtureTrack("t3", title = "Track Three"),
+        )
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+            toggleLikeHook = { t ->
+                if (t.id == "t2") throw IllegalStateException("provider refused")
+                true
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "partial-like",
+                title = "Partial Like",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-like-all").performClick()
+        waitLoaded()
+        assertEquals(listOf("t1", "t2", "t3"), source.toggleLikeCalls)
+        compose.onNodeWithText("ADDED 2 TO YOUR CRATES").assertExists()
+    }
+
+    @Test
+    fun F20_collection_likeAllAllRefusedReportsCouldNotAdd() {
+        val tracks = listOf(fixtureTrack("t1"), fixtureTrack("t2"))
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+            toggleLikeHook = { false }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "refused-like",
+                title = "Refused",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-like-all").performClick()
+        waitLoaded()
+        assertEquals(listOf("t1", "t2"), source.toggleLikeCalls)
+        compose.onNodeWithText("COULD NOT ADD THIS CRATE").assertExists()
+    }
+
+    @Test
+    fun F20_collection_downloadCrateCountsAlreadyDownloadedAndPartialTruth() {
+        val tracks = listOf(
+            fixtureTrack("t1", title = "Track One"),
+            fixtureTrack("t2", title = "Track Two"),
+            fixtureTrack("t3", title = "Track Three"),
+        )
+        val source = FakeCrateSource().apply {
+            downloadedIds = mutableSetOf("t1")
+            downloadHook = { it.id != "t3" }
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "download-crate",
+                title = "Download Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-download-crate").performClick()
+        waitLoaded()
+        assertEquals(listOf("t2", "t3"), source.downloadCalls)
+        compose.onNodeWithText("CRATE PARTIAL \u00B7 2/3 SAVED").assertExists()
+
+        source.downloadHook = { true }
+        compose.onNodeWithTag("collection-download-crate").performClick()
+        waitLoaded()
+        assertEquals(listOf("t2", "t3", "t3"), source.downloadCalls)
+        compose.onNodeWithText("CRATE DOWNLOADED \u00B7 3 SONGS").assertExists()
+
+        source.downloadedIds = mutableSetOf("t1", "t2", "t3")
+        compose.onNodeWithTag("collection-download-crate").performClick()
+        waitLoaded()
+        assertEquals(listOf("t2", "t3", "t3"), source.downloadCalls)
+        compose.onNodeWithText("CRATE DOWNLOADED \u00B7 3 SONGS").assertExists()
+    }
+
+    @Test
+    fun F20_collection_loadFailureRetriesAndRecovers() {
+        val recovered = fixtureTrack("rec", title = "Recovered Track")
+        val source = FakeCrateSource().apply {
+            collectionError = IllegalStateException("offline")
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "retry-crate",
+                title = "Retry Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        assertEquals(1, source.collectionCalls.size)
+        compose.onNodeWithTag("collection-failed").assertExists()
+        compose.onNodeWithTag("collection-retry").assertExists()
+        compose.onNodeWithText("COULDNT LOAD THIS \u2014 CHECK YOUR CONNECTION").assertExists()
+        compose.onNodeWithTag("collection-like-all").assertDoesNotExist()
+        compose.onNodeWithTag("collection-download-crate").assertDoesNotExist()
+
+        compose.runOnIdle {
+            source.collectionError = null
+            source.collectionHook = { kind, id, title ->
+                CrateCollection(
+                    fixtureCollection(id, title = title, kind = kind),
+                    listOf(recovered),
+                )
+            }
+        }
+        compose.onNodeWithTag("collection-retry").performClick()
+        waitLoaded()
+        assertEquals(2, source.collectionCalls.size)
+        compose.onNodeWithTag("collection-failed").assertDoesNotExist()
+        compose.onNodeWithTag("collection-like-all").assertExists()
+        compose.onNodeWithText("Recovered Track").assertExists()
+    }
+
+    @Test
+    fun F20_collection_emptyCrateIsHonestFailure() {
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), emptyList())
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "empty-crate",
+                title = "Empty Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-failed").assertExists()
+        compose.onNodeWithTag("collection-retry").assertExists()
+        compose.onNodeWithTag("collection-like-all").assertDoesNotExist()
+        compose.onAllNodesWithTag("track-row").assertCountEquals(0)
+    }
+
+    @Test
+    fun F20_collection_initialTracksBypassLoadAndRenderImmediately() {
+        val tracks = listOf(fixtureTrack("i1", title = "Instant One"), fixtureTrack("i2"))
+        val source = FakeCrateSource().apply {
+            collectionError = IllegalStateException("must not be called")
+        }
+        val initial = Collection(
+            id = "instant",
+            title = "Instant Crate",
+            artwork = "",
+            subtitle = "Album",
+            kind = CollectionKind.ALBUM,
+        )
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "instant",
+                title = "Instant Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+                initialCollection = initial,
+                initialTracks = tracks,
+            )
+        }
+        waitLoaded()
+        assertEquals(0, source.collectionCalls.size)
+        compose.onNodeWithText("INSTANT CRATE").assertExists()
+        compose.onNodeWithText("2 SONGS \u00B7 320 KBPS").assertExists()
+        compose.onAllNodesWithTag("track-row").assertCountEquals(2)
+        compose.onNodeWithTag("collection-like-all").assertExists()
+        compose.onNodeWithTag("collection-download-crate").assertExists()
+    }
+
+    @Test
+    fun F20_collection_artistTimelineDecadesThinEraAndPlaysRows() {
+        val n1 = fixtureTrack("n1", title = "Ninety Five", year = 1995)
+        val n2 = fixtureTrack("n2", title = "Ninety Eight", year = 1998)
+        val y1 = fixtureTrack("y1", title = "Oh One", year = 2001)
+        val y2 = fixtureTrack("y2", title = "Oh Three", year = 2003)
+        val y3 = fixtureTrack("y3", title = "Oh Five", year = 2005)
+        val undated = fixtureTrack("u1", title = "No Year", year = null)
+        val tracks = listOf(n1, n2, y1, y2, y3, undated)
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(
+                        id,
+                        title = title,
+                        subtitle = "Artist",
+                        kind = kind,
+                    ),
+                    tracks = tracks,
+                )
+            }
+        }
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ARTIST,
+                id = "artist-1",
+                title = "Asha",
+                onBack = {},
+                onPlay = { list, i -> plays += list to i },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("artist-timeline").performScrollTo().assertExists()
+        compose.onNodeWithTag("timeline-1990").assertExists()
+        compose.onNodeWithTag("timeline-2000").assertExists()
+        compose.onNodeWithText("2 \u2014 THIN ERA").assertExists()
+        compose.onNodeWithText("3 SONGS").assertExists()
+        compose.onNodeWithText(
+            "1 TRACKS CARRY NO YEAR \u2014 THEY SIT OFF THE AXIS (HONESTLY)",
+        ).assertExists()
+        compose.onNodeWithTag("timeline-2000").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("timeline-1990").performScrollTo().performClick()
+        settle()
+        assertEquals(
+            listOf(
+                listOf(y1, y2, y3) to 0,
+                listOf(n1, n2) to 0,
+            ),
+            plays,
+        )
+        compose.onAllNodesWithText("TIMELINE").assertCountEquals(1)
+    }
+
+    @Test
+    fun F20_collection_promoWashOnlyForPromoAndPaletteSourceUsed() {
+        val track = fixtureTrack("p1", title = "Palette Track")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), listOf(track))
+            }
+        }
+        val paletteSource = FakePaletteSource()
+        val promo = mutableStateOf(false)
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "washed",
+                title = "Washed",
+                onBack = {},
+                onPlay = { _, _ -> },
+                promo = promo.value,
+                paletteSource = paletteSource,
+            )
+        }
+        waitLoaded(3)
+        compose.onNodeWithTag("collection-wash-palette").assertExists()
+        compose.onNodeWithTag("collection-wash-ai").assertDoesNotExist()
+        val callsBeforePromo = paletteSource.calls.size
+        assert(callsBeforePromo >= 1) { "expected palette source fetch, got $callsBeforePromo" }
+        assert(paletteSource.calls.all { it == track })
+
+        compose.runOnIdle { promo.value = true }
+        settle()
+        settle()
+        compose.onNodeWithTag("collection-wash-ai").assertExists()
+        compose.onNodeWithTag("collection-wash-palette").assertDoesNotExist()
+        assertEquals(callsBeforePromo, paletteSource.calls.size)
+
+        compose.runOnIdle { promo.value = false }
+        settle()
+        compose.onNodeWithTag("collection-wash-palette").assertExists()
+        compose.onNodeWithTag("collection-wash-ai").assertDoesNotExist()
+        assert(paletteSource.calls.size > callsBeforePromo)
+        assert(paletteSource.calls.all { it == track })
+    }
+}
