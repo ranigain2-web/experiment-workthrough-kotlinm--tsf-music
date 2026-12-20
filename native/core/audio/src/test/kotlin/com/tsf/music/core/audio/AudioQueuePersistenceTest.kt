@@ -364,6 +364,93 @@ class AudioQueuePersistenceTest {
         }
     }
 
+
+    @Test
+    fun D30_concurrent_flush_waits_for_pending_snapshot_claimed_by_another_flush() = runBlocking {
+        repeat(25) { round ->
+            val gateA = CompletableDeferred<Unit>()
+            val aStarted = CompletableDeferred<Unit>()
+            val bStarted = CompletableDeferred<Unit>()
+            val gateB = CompletableDeferred<Unit>()
+            var writes = 0
+            val d = object : QueuePersistenceDeps {
+                override suspend fun getRaw(key: String): String? = null
+                override suspend fun setRaw(key: String, value: String) {
+                    val n = ++writes
+                    if (n == 1) {
+                        aStarted.complete(Unit)
+                        gateA.await()
+                    } else {
+                        bStarted.complete(Unit)
+                        gateB.await()
+                    }
+                }
+                override fun now(): Long = 1_700_000_000_000L
+            }
+            val timers = ArrayList<() -> Unit>()
+            val clears = java.util.concurrent.CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val saver = DebouncedQueueSaver(
+                    deps = d,
+                    debounceMs = 500L,
+                    setTimer = { fn, _ -> timers.add(fn); Any() },
+                    clearTimer = { clears.countDown() },
+                    scope = scope,
+                )
+                saver.save(listOf(audioTrack("snapshot-a")), "snapshot-a")
+                timers[0]()
+                withTimeout(5_000) { aStarted.await() }
+
+                // A newer snapshot B waits on an armed fuse while write A is in flight.
+                saver.save(listOf(audioTrack("snapshot-b")), "snapshot-b")
+                val firstReturned = CompletableDeferred<Unit>()
+                val first = launch(Dispatchers.Default) {
+                    saver.flush()
+                    firstReturned.complete(Unit)
+                }
+                withTimeout(5_000) {
+                    while (!clears.await(10, java.util.concurrent.TimeUnit.MILLISECONDS)) { /* spin */ }
+                }
+                val concurrentReturned = (0 until 12).map { i ->
+                    val done = CompletableDeferred<Unit>()
+                    val job = launch(Dispatchers.Default) {
+                        saver.flush()
+                        done.complete(Unit)
+                    }
+                    done to job
+                }
+                // Let concurrent flushers enter and block on the in-flight write A.
+                delay(40)
+                assertFalse(
+                    concurrentReturned.any { it.first.isCompleted },
+                    "round $round: concurrent flush returned while write A was still in flight",
+                )
+                gateA.complete(Unit)
+                withTimeout(5_000) { bStarted.await() }
+                // Give flushers waking from A a scheduling window to (incorrectly) return.
+                delay(60)
+                val early = concurrentReturned.count { it.first.isCompleted }
+                assertEquals(
+                    0, early,
+                    "round $round: concurrent flush returned before pending snapshot B was persisted",
+                )
+                gateB.complete(Unit)
+                withTimeout(5_000) {
+                    firstReturned.await()
+                    concurrentReturned.forEach { it.first.await() }
+                }
+                first.join()
+                concurrentReturned.forEach { it.second.join() }
+                assertEquals(2, writes, "round $round: snapshot B must be written exactly once")
+            } finally {
+                gateA.complete(Unit)
+                gateB.complete(Unit)
+                scope.cancel()
+            }
+        }
+    }
+
     @Test
     fun D30_flush_awaits_a_write_whose_timer_already_fired() = runBlocking {
         val kv = MemoryKv()

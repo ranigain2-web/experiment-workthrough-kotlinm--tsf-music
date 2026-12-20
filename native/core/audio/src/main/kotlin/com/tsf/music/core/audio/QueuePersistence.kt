@@ -201,6 +201,9 @@ class DebouncedQueueSaver(
 
     private val lock = Any()
     private val writeMutex = Mutex()
+    // Serializes flush() callers so no caller can observe an empty in-flight
+    // set while another flusher still owns a claimed pending snapshot (#45).
+    private val flushMutex = Mutex()
     private var handle: ArmedTimer? = null
     private var pending: Snapshot? = null
     private val inFlight = LinkedHashSet<Job>()
@@ -288,46 +291,48 @@ class DebouncedQueueSaver(
     }
 
     suspend fun flush() {
-        var timer: Any? = null
-        var snap: Snapshot? = null
-        synchronized(lock) {
-            val armed = handle
-            if (armed != null) {
-                handle = null
-                timer = armed.handle
+        flushMutex.withLock {
+            var timer: Any? = null
+            var snap: Snapshot? = null
+            synchronized(lock) {
+                val armed = handle
+                if (armed != null) {
+                    handle = null
+                    timer = armed.handle
+                }
+                snap = pending
+                pending = null
             }
-            snap = pending
-            pending = null
-        }
-        val s = snap
-        var completedAttempt = false
-        var ownJob: Job? = null
-        try {
-            timer?.let { clearTimer(it) }
-            awaitInFlight()
-            if (s != null) {
-                val stillCurrent = synchronized(lock) { s.generation == generation }
-                if (stillCurrent) {
-                    coroutineScope {
-                        val job = async(start = CoroutineStart.LAZY) { writeSnapshot(s) }
-                        ownJob = job
-                        synchronized(lock) { registerWriteLocked(s, job) }
-                        job.start()
-                        job.await()
-                        completedAttempt = true
+            val s = snap
+            var completedAttempt = false
+            var ownJob: Job? = null
+            try {
+                timer?.let { clearTimer(it) }
+                awaitInFlight()
+                if (s != null) {
+                    val stillCurrent = synchronized(lock) { s.generation == generation }
+                    if (stillCurrent) {
+                        coroutineScope {
+                            val job = async(start = CoroutineStart.LAZY) { writeSnapshot(s) }
+                            ownJob = job
+                            synchronized(lock) { registerWriteLocked(s, job) }
+                            job.start()
+                            job.await()
+                            completedAttempt = true
+                        }
                     }
                 }
-            }
-            awaitInFlight(except = ownJob)
-        } catch (t: CancellationException) {
-            if (s != null && !completedAttempt) {
-                synchronized(lock) {
-                    if (s.generation == generation && pending == null) pending = s
+                awaitInFlight(except = ownJob)
+            } catch (t: CancellationException) {
+                if (s != null && !completedAttempt) {
+                    synchronized(lock) {
+                        if (s.generation == generation && pending == null) pending = s
+                    }
                 }
+                throw t
+            } catch (t: Throwable) {
+                AudioLog.warn("queue.persist.flush", t)
             }
-            throw t
-        } catch (t: Throwable) {
-            AudioLog.warn("queue.persist.flush", t)
         }
     }
 
