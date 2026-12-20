@@ -66,14 +66,18 @@ fun statsAudit(
     val counted = window.filter { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 }
     val streams = counted.size
     val minutes = counted.sumOf { it.listenedMs } / 60_000.0
+    // TS displays `ledger.topTracks.length` (slice(0, 10)).
     val songs = counted
         .filter { !it.title.isNullOrEmpty() }
         .map { it.trackId }
-        .toSet().size
+        .toSet().size.coerceAtMost(10)
     val skipped = window.count { it.grade == ListenGrade.INSTANT_REJECT || it.grade == ListenGrade.EARLY_SKIP }
     val dayKeys = counted.map { localDayKeyOf(it.startedTs) }.toSet()
     var streak = 0
-    var cursor = localDayKeyOf(now)
+    // TS stats(): a miss at today (i == 0) does NOT break the loop; it counts
+    // consecutive days ending yesterday until the day ends without a stream.
+    val today = localDayKeyOf(now)
+    var cursor = if (today in dayKeys) today else previousDayKey(today)
     while (cursor in dayKeys && streak < 365) {
         streak += 1
         cursor = previousDayKey(cursor)

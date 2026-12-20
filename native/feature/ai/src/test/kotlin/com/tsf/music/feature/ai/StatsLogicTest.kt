@@ -122,6 +122,41 @@ class StatsLogicTest {
     }
 
     @Test
+    @DisplayName("F21/P2 #33 · streak survives a today-without-listens morning (TS i=0 no-break)")
+    fun auditStreakEndsYesterdayWhenTodayMissing() {
+        val now = statsNow()
+        val yesterdayAndBefore = listOf(
+            statsListen("y1", 1),
+            statsListen("y2", 2),
+            statsListen("y3", 3),
+        )
+        val audit = statsAudit(yesterdayAndBefore, emptyList(), now)
+        assertEquals(
+            3,
+            audit.streakDays,
+            "consecutive counted days ending yesterday keep the streak while today is still empty",
+        )
+
+        // A gap before yesterday still breaks the streak (yesterday alone = 1).
+        val onlyYesterday = statsAudit(listOf(statsListen("y1", 1)), emptyList(), now)
+        assertEquals(1, onlyYesterday.streakDays)
+
+        // No counted stream today or yesterday => 0 (a miss at yesterday breaks).
+        val twoDaysAgoOnly = statsAudit(listOf(statsListen("d2", 2)), emptyList(), now)
+        assertEquals(0, twoDaysAgoOnly.streakDays)
+    }
+
+    @Test
+    @DisplayName("F21/P2 #33 · songs is the top-10 capped distinct counted tracks shown by StatsScreen")
+    fun auditSongsCappedAtTen() {
+        val now = statsNow()
+        val twelve = (0 until 12).map { statsListen("t$it", 0) }
+        val audit = statsAudit(twelve, emptyList(), now)
+        assertEquals(12, audit.streams)
+        assertEquals(10, audit.songs, "TS screen shows ledger.topTracks.length, capped at 10")
+    }
+
+    @Test
     @DisplayName("F21 · radar cold caption and deterministic share text")
     fun radarColdAndShare() {
         val empty = computeRadarAxes(emptyProfile(statsNow()), emptyList(), statsNow())
