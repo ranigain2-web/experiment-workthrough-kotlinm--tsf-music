@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -31,6 +32,7 @@ import com.tsf.music.feature.core.player.BookmarksStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -149,7 +151,13 @@ class PlayerScreenTest : PulseComposeBase() {
         assertEquals(1, env.seeks.size)
         assertEquals(100_000L, env.seeks.last())
 
-        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput { longClick() }
+        // F7: a still press-and-hold SAVES a bookmark at the press location
+        // (30s of a 200s track = 15% across the bar).
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput {
+            down(Offset(width * 0.15f, centerY))
+            advanceEventTime(600L)
+            up()
+        }
         settle()
         settle()
         val bookmarkId = bookmarkIdOf("t1", 30_000.0)
@@ -188,6 +196,151 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("player-dismiss").performScrollTo().performClick()
         settle()
         assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun F24_progressBarStripedTrackAndBookmarkDotsOnBar() {
+        val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val env = playerEnv(track = track, positionMs = 30_000L, durationMs = 200_000L)
+        val store = FakeBookmarkStore()
+        runBlocking { BookmarkService(store).add("t1", 100_000.0, "", 123L) }
+        val bookmarks = BookmarkService(store)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                bookmarks = bookmarks,
+            )
+        }
+        settle()
+
+        // Track: 2dp ink border on paper2, 90 hard ink stripes over the orange fill.
+        compose.onNodeWithTag("progress-bar").assertExists()
+        compose.onNodeWithTag("progress-fill").assertExists()
+        compose.onAllNodesWithTag("progress-stripe", useUnmergedTree = true).assertCountEquals(90)
+
+        // F7 — bookmark dot lives on the bar itself, not in a label chip row.
+        val dotId = bookmarkIdOf("t1", 100_000.0)
+        compose.onNodeWithTag("bookmark-dot-$dotId", useUnmergedTree = true).assertExists()
+
+        // A quick tap within dotHitPx (14px) of the dot jumps to the bookmark
+        // position rather than seeking the raw touch fraction.
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput {
+            val dotX = width * 0.5f
+            down(Offset(dotX + 6f, centerY))
+            up()
+        }
+        settle()
+        assertEquals(listOf(100_000L), env.seeks)
+    }
+
+    @Test
+    fun F24_progressBarScrubDragShowsScrubLabelsAndSeeksOnRelease() {
+        val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val env = playerEnv(track = track, positionMs = 30_000L, durationMs = 200_000L)
+        val bookmarks = BookmarkService(FakeBookmarkStore())
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                bookmarks = bookmarks,
+            )
+        }
+        settle()
+        compose.onNodeWithText("0:30").assertExists()
+        compose.onNodeWithText("-2:50").assertExists()
+
+        // Drag scrub updates the labels live to the scrub position.
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            moveTo(Offset(width * 0.75f, centerY))
+        }
+        settle()
+        compose.onNodeWithText("2:30").assertExists()
+        compose.onNodeWithText("-0:50").assertExists()
+        compose.onNodeWithTag("progress-bar").performTouchInput { up() }
+        settle()
+        assertEquals(listOf(150_000L), env.seeks)
+
+        // A long-held drag is still a scrub — travel gate wins over the hold.
+        compose.onNodeWithTag("progress-bar").performTouchInput {
+            down(Offset(width * 0.10f, centerY))
+            moveTo(Offset(width * 0.60f, centerY), delayMillis = 50L)
+            advanceEventTime(600L)
+            up()
+        }
+        settle()
+        assertEquals(listOf(150_000L, 120_000L), env.seeks)
+    }
+
+    @Test
+    fun F24_progressBarLongPressSavesAtPressLocationAndHoldOnDotDeletes() {
+        val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val env = playerEnv(track = track, positionMs = 30_000L, durationMs = 200_000L)
+        val store = FakeBookmarkStore()
+        val bookmarks = BookmarkService(store)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                bookmarks = bookmarks,
+                now = { 500_000L },
+            )
+        }
+        settle()
+
+        // Press-and-hold at 25% = 50s: saves there (never at the playback
+        // position or as a seek).
+        compose.onNodeWithTag("progress-bar").performScrollTo().performTouchInput {
+            down(Offset(width * 0.25f, centerY))
+            advanceEventTime(600L)
+            up()
+        }
+        settle()
+        settle()
+        val savedId = bookmarkIdOf("t1", 50_000.0)
+        val saved = store.rows[savedId]
+        assertNotNull(saved)
+        assertEquals(50_000.0, saved!!.positionMs, 0.0)
+        assertEquals(500_000L, saved.createdAt)
+        assertEquals(emptyList<Long>(), env.seeks)
+        compose.onNodeWithText("BOOKMARK \u00B7 0:50").assertExists()
+        compose.onNodeWithTag("bookmark-dot-$savedId", useUnmergedTree = true).assertExists()
+
+        // Hold NEAR the dot but outside the narrow 4px delete radius (10px
+        // away): saves a new bookmark there instead of silently destroying it.
+        compose.onNodeWithTag("progress-bar").performTouchInput {
+            val dotX = width * 0.25f
+            down(Offset(dotX + 10f, centerY))
+            advanceEventTime(600L)
+            up()
+        }
+        settle()
+        settle()
+        assertNotNull(store.rows[savedId])
+        val ids = store.rows.keys.toList()
+        assertEquals(2, ids.size)
+        val nearId = ids.first { it != savedId }
+        assertTrue(nearId.startsWith("t1:"))
+
+        // Hold ON the dot itself: removes it, reloads dots, toast says so,
+        // and the gesture never seeks.
+        compose.onNodeWithTag("progress-bar").performTouchInput {
+            val dotX = width * 0.25f
+            down(Offset(dotX + 2f, centerY))
+            advanceEventTime(600L)
+            up()
+        }
+        settle()
+        settle()
+        assertNull(store.rows[savedId])
+        assertEquals(1, store.rows.size)
+        assertEquals(emptyList<Long>(), env.seeks)
+        compose.onNodeWithTag("bookmark-dot-$savedId", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("BOOKMARK REMOVED").assertExists()
     }
 
     @Test

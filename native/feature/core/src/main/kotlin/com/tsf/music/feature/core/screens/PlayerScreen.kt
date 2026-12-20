@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +20,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,9 +48,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -78,7 +84,9 @@ import com.tsf.music.feature.core.library.MEMORY_TAGS_MAX_NOTE_CHARS
 import com.tsf.music.feature.core.library.MemoryTagsService
 import com.tsf.music.feature.core.library.attachmentPreviewCount
 import com.tsf.music.feature.core.library.memoryDateLabel
+import com.tsf.music.feature.core.player.Bookmark
 import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.BookmarkSpec
 import com.tsf.music.feature.core.player.CrossfadeSpec
 import com.tsf.music.feature.core.player.FocusEngine
 import com.tsf.music.feature.core.player.FocusModeSpec
@@ -86,6 +94,7 @@ import com.tsf.music.feature.core.player.FocusPhase
 import com.tsf.music.feature.core.player.FocusState
 import com.tsf.music.feature.core.player.LrcLine
 import com.tsf.music.feature.core.player.PlaybackRateSpec
+import com.tsf.music.feature.core.player.PressVerdict
 import com.tsf.music.feature.core.player.QueueVibe
 import com.tsf.music.feature.core.player.SingAlong
 import com.tsf.music.feature.core.player.SleepTimerEngine
@@ -93,6 +102,7 @@ import com.tsf.music.feature.core.player.SleepTimerSpec
 import com.tsf.music.feature.core.player.SleepTimerState
 import com.tsf.music.feature.core.player.activeLrcIndex
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
+import com.tsf.music.feature.core.player.classifyPress
 import com.tsf.music.feature.core.player.isDoubleTap
 import com.tsf.music.feature.core.player.optimizeQueueByVibe
 import com.tsf.music.feature.core.player.parseLrc
@@ -103,6 +113,7 @@ import com.tsf.music.feature.core.theme.PaletteMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.round
 import kotlin.math.roundToLong
@@ -126,6 +137,31 @@ object ConcertSpec {
 private fun formatTime(ms: Long): String {
     val sec = (ms.coerceAtLeast(0L)) / 1000L
     return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+}
+
+/** F7 — nearest bookmark dot to a touch x (px) within [hitPx], mirroring
+ *  `nearestBookmark` in `src/screens/PlayerScreen.tsx`. Ties pick the last
+ *  matching row, matching the TS `d <= bestDist` walk. */
+private fun nearestBookmarkAt(
+    bookmarks: List<Bookmark>,
+    xPx: Float,
+    hitPx: Float,
+    widthPx: Float,
+    durationMs: Long,
+): Bookmark? {
+    val w = widthPx.coerceAtLeast(1f)
+    val dur = durationMs.coerceAtLeast(1L).toDouble()
+    var best: Bookmark? = null
+    var bestDist = hitPx.toDouble()
+    for (bm in bookmarks) {
+        val dotX = (bm.positionMs / dur).coerceIn(0.0, 1.0).toFloat() * w
+        val d = abs(dotX - xPx).toDouble()
+        if (d <= bestDist) {
+            bestDist = d
+            best = bm
+        }
+    }
+    return best
 }
 
 /**
@@ -171,7 +207,10 @@ fun PlayerScreen(
     var xfade by remember { mutableStateOf(CrossfadeSpec.DEFAULT_SECONDS) }
     var lyricPayload by remember { mutableStateOf<LyricsPayload?>(null) }
     var lyricAttempt by remember { mutableIntStateOf(0) }
-    var songBookmarks by remember { mutableStateOf<List<com.tsf.music.feature.core.player.Bookmark>>(emptyList()) }
+    var songBookmarks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableLongStateOf(0L) }
+    val latestBookmarks by rememberUpdatedState(songBookmarks)
     var memories by remember { mutableStateOf<List<com.tsf.music.feature.core.library.MemoryTag>>(emptyList()) }
     var memoryOpen by remember { mutableStateOf(false) }
     var tagEditorOpen by remember { mutableStateOf(false) }
@@ -228,6 +267,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(active?.id) {
+        scrubbing = false
         val track = active
         if (track != null && bookmarks != null) {
             songBookmarks = bookmarks.list(track.id)
@@ -294,13 +334,12 @@ fun PlayerScreen(
     }
     val lyricMiss = lyricPayload?.miss == true && !singalongOn && excerpt == null
 
-    fun saveBookmark() {
+    fun saveBookmarkAt(positionMs: Double) {
         val track = active ?: return
         val service = bookmarks ?: return
-        val pos = state.positionMs.toDouble()
         scope.launch {
             val saved = try {
-                service.add(track.id, pos, "", now())
+                service.add(track.id, positionMs, "", now())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -308,9 +347,24 @@ fun PlayerScreen(
             }
             if (saved != null) {
                 songBookmarks = service.list(track.id)
-                toastController.show("BOOKMARK \u00B7 ${bookmarkTimeLabel(pos)}", "bookmarks-outline")
+                toastController.show("BOOKMARK \u00B7 ${bookmarkTimeLabel(positionMs)}", "bookmarks-outline")
             } else {
                 toastController.show("COULD NOT SAVE THE BOOKMARK", "alert-outline")
+            }
+        }
+    }
+
+    fun deleteBookmark(bookmark: Bookmark) {
+        val service = bookmarks ?: return
+        scope.launch {
+            try {
+                service.remove(bookmark.id)
+                songBookmarks = service.list(bookmark.recordingKey)
+                toastController.show("BOOKMARK REMOVED", "remove-outline")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                toastController.show("COULD NOT REMOVE THE BOOKMARK", "alert-outline")
             }
         }
     }
@@ -627,66 +681,170 @@ fun PlayerScreen(
                     }
                 }
 
-                // striped progress + bookmark dots
+                // F7/F24 — striped progress track (14dp, 2dp ink border, 90
+                // 6dp ink stripes over orange) with bookmark dots ON the bar.
+                // One gesture surface: quick tap = seek (or jump near a dot),
+                // drag = scrub, still hold >= 550ms = save (or delete on dot).
                 val duration = maxOf(1L, state.durationMs)
-                val progress = (state.positionMs.toDouble() / duration.toDouble()).coerceIn(0.0, 1.0)
+                val shownMs = if (scrubbing) scrubMs else state.positionMs
+                val progress = (shownMs.toDouble() / duration.toDouble()).coerceIn(0.0, 1.0)
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(22.dp)
+                            .padding(vertical = 8.dp)
                             .pointerInput(duration, active?.id) {
-                                detectTapGestures(
-                                    onTap = { offset ->
-                                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        scope.launch { env.seekTo((duration * frac).toLong()) }
-                                    },
-                                    onLongPress = { saveBookmark() },
-                                )
-                            }
-                            .testTag("progress-bar"),
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val width = size.width.toFloat().coerceAtLeast(1f)
+                                    val startX = down.position.x
+                                    val startTime = down.uptimeMillis
+                                    var lastUptime = startTime
+                                    var travel = 0f
+                                    fun msAt(x: Float): Long =
+                                        ((x.coerceIn(0f, width) / width) * duration.toDouble()).roundToLong()
+                                    scrubbing = true
+                                    scrubMs = msAt(startX)
+                                    var released: PointerInputChange? = null
+                                    var cancelled = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change == null) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        lastUptime = change.uptimeMillis
+                                        if (!change.pressed) {
+                                            released = change
+                                            break
+                                        }
+                                        if (change.isConsumed) {
+                                            cancelled = true
+                                            break
+                                        }
+                                        val dx = abs(change.position.x - startX)
+                                        if (dx > travel) travel = dx
+                                        scrubMs = msAt(change.position.x)
+                                        change.consume()
+                                    }
+                                    if (cancelled) {
+                                        val heldMs = (lastUptime - startTime).toDouble()
+                                        if (classifyPress(heldMs, travel.toDouble()) == PressVerdict.BOOKMARK) {
+                                            scrubbing = false
+                                        } else {
+                                            val target = msAt(scrubMs.toFloat())
+                                            scrubbing = false
+                                            scope.launch { env.seekTo(target) }
+                                        }
+                                    } else if (released != null) {
+                                        val xPx = released.position.x.coerceIn(0f, width)
+                                        val heldMs = (released.uptimeMillis - startTime).toDouble()
+                                        val verdict = classifyPress(heldMs, travel.toDouble())
+                                        if (verdict == PressVerdict.BOOKMARK) {
+                                            val hit = nearestBookmarkAt(
+                                                latestBookmarks,
+                                                xPx,
+                                                BookmarkSpec.DOT_HOLD_PX.toFloat(),
+                                                width,
+                                                duration,
+                                            )
+                                            if (hit != null) {
+                                                deleteBookmark(hit)
+                                            } else {
+                                                saveBookmarkAt(msAt(xPx).toDouble())
+                                            }
+                                            scrubbing = false
+                                        } else {
+                                            val tapHit = if (travel <= BookmarkSpec.MOVE_TOLERANCE_PX) {
+                                                nearestBookmarkAt(
+                                                    latestBookmarks,
+                                                    xPx,
+                                                    BookmarkSpec.DOT_HIT_PX.toFloat(),
+                                                    width,
+                                                    duration,
+                                                )
+                                            } else {
+                                                null
+                                            }
+                                            val target = tapHit?.positionMs?.toLong() ?: msAt(xPx)
+                                            scrubMs = target
+                                            scrubbing = false
+                                            scope.launch { env.seekTo(target) }
+                                        }
+                                    } else {
+                                        scrubbing = false
+                                    }
+                                }
+                            },
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
-                                .align(Alignment.CenterStart)
-                                .background(PulseColors.ink16),
+                                .height(14.dp)
+                                .background(PulseColors.paper2)
+                                .border(2.dp, PulseColors.ink, RoundedCornerShape(0.dp))
+                                .clip(RoundedCornerShape(0.dp))
+                                .testTag("progress-bar")
+                                .padding(2.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress.toFloat())
-                                    .height(6.dp)
-                                    .background(PulseColors.orange)
-                                    .testTag("progress-fill"),
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        MonoText(formatTime(state.positionMs), size = 10.sp, color = PulseColors.ink60)
-                        MonoText("-${formatTime(duration - state.positionMs)}", size = 10.sp, color = PulseColors.ink60)
-                    }
-                    if (songBookmarks.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            songBookmarks.forEach { bm ->
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val trackWidth = maxWidth
+                                val trackHeight = maxHeight
                                 Box(
                                     modifier = Modifier
-                                        .clickable { scope.launch { env.seekTo(bm.positionMs.toLong()) } }
-                                        .background(PulseColors.ink)
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                        .testTag("bookmark-dot-${bm.id}")
-                                        .semantics { contentDescription = "Jump to bookmark ${bookmarkTimeLabel(bm.positionMs)}" },
+                                        .fillMaxWidth(progress.toFloat())
+                                        .fillMaxHeight()
+                                        .background(PulseColors.orange)
+                                        .clip(RoundedCornerShape(0.dp))
+                                        .testTag("progress-fill"),
                                 ) {
-                                    MonoText(bookmarkTimeLabel(bm.positionMs), size = 8.sp, color = PulseColors.acid, bold = true)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .wrapContentWidth(unbounded = true),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        repeat(90) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(6.dp)
+                                                    .fillMaxHeight()
+                                                    .background(PulseColors.ink)
+                                                    .testTag("progress-stripe"),
+                                            )
+                                        }
+                                    }
+                                }
+                                latestBookmarks.forEach { bm ->
+                                    val dotRatio = (bm.positionMs / duration.toDouble()).coerceIn(0.0, 1.0)
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = trackWidth * dotRatio.toFloat() - 3.dp, y = 1.dp)
+                                            .width(6.dp)
+                                            .height((trackHeight - 2.dp).coerceAtLeast(0.dp))
+                                            .background(PulseColors.orange)
+                                            .border(1.dp, PulseColors.ink)
+                                            .testTag("bookmark-dot-${bm.id}")
+                                            .semantics {
+                                                contentDescription =
+                                                    "Jump to bookmark ${bookmarkTimeLabel(bm.positionMs)}"
+                                                onClick(label = "Jump to bookmark") {
+                                                    scope.launch { env.seekTo(bm.positionMs.toLong()) }
+                                                    true
+                                                }
+                                            },
+                                    )
                                 }
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MonoText(formatTime(shownMs), size = 10.sp, color = PulseColors.ink60)
+                        MonoText("-${formatTime(duration - shownMs)}", size = 10.sp, color = PulseColors.ink60)
                     }
                 }
 

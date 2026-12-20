@@ -227,3 +227,54 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     and `AuraVisualizer` is scoped inside the artwork square instead of the
     screen backdrop. Integration provider still must back
     `intelligenceEnabled()` with the real mindbeat kill switch.
+
+- 2026-12-20T12:59Z — **Fourth adversarial audit — F24 striped progress bar +
+  F7 bookmark gestures parity (Red→Green proven; committed).**
+  - **Defects found vs `src/screens/PlayerScreen.tsx` (`ProgressBar` lines
+    102–253, styles 1787–1825, F7 handlers 420–455, scrub labels 1045–1075) and
+    `src/player/bookmarks.ts`:**
+    (a) progress track was a plain 6dp ink16 bar — now 14dp paper2 track with
+    2dp ink border and 90 hard 6dp+2dp ink stripes over the orange fill;
+    (b) bookmark dots were rendered as a separate horizontal-scroll chip row —
+    now dots sit ON the bar (6dp wide, orange fill, 1dp ink border) and keep
+    `bookmark-dot-{id}` tags with semantics onClick jump action (existing
+    click tests still pass);
+    (c) gestures were tap-seek + generic long-press-save-at-playback-position —
+    now one parent gesture surface: tap seeks by touch fraction (or snaps to
+    nearest dot within 14px `dotHitPx` when travel ≤ 10px), drag scrubs with
+    live `0:30 / -2:50` labels and seeks on release, still hold ≥ 550ms with
+    travel ≤ 10px classifies as `BOOKMARK` via `classifyPress` and saves at the
+    press location (never playback position, never seeks) or deletes only when
+    released within the narrow 4px `dotHoldPx` of an existing dot, with
+    `BOOKMARK REMOVED` / failure toasts; a long-held drag still scrubs because
+    travel wins in `classifyPress`;
+    (d) `saveBookmarkAt(positionMs)` replaces playback-position save; new
+    `deleteBookmark(bookmark)` calls `BookmarkService.remove` + reloads dots,
+    propagating `CancellationException` and avoiding silent catches.
+  - **Red→Green proof:** three new tests in `PlayerScreenTest.kt`
+    (`F24_progressBarStripedTrackAndBookmarkDotsOnBar`,
+    `F24_progressBarScrubDragShowsScrubLabelsAndSeeksOnRelease`,
+    `F24_progressBarLongPressSavesAtPressLocationAndHoldOnDotDeletes`) failed
+    before implementation (missing stripes/dots, missing live scrub label,
+    long-press save absent) and the existing
+    `F24_player_controlsProgressBookmarkDoubleTapShareAndDismiss` was updated to
+    press at `width * 0.15f` (30s on a 200s track) because TS saves at the
+    release location; all pass after implementation.
+  - **Verification (real output):** lane
+    `./gradlew :feature:core:testDebugUnitTest --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL (13 XML / **123 tests**, 0 failed, 0 skipped); full
+    `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL; `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, JUnit **454 passed / 454 total**
+    (0 failed, 0 skipped, 73 XML reports), F `21/32`, total `146/220`.
+  - **Residual / next bounded task:** F24 Player background/focus/Aura parity
+    gaps remain: (1) focus layout clock is 46sp vs 64sp/lineHeight 72,
+    letterSpacing 1, marginTop 8; art is 0.7× vs 0.72×; title/artist line
+    `TITLE · ARTIST` is missing; (2) player background lacks the 14% artwork
+    wash (`bgArt`, opacity 0.14, full-fill) and the exact full-height
+    `[paper, withAlpha(palette.wash, 0.55), paper]` gradient at locations
+    `[0, 0.45, 1]` (current is 300dp tall with 0.5 alpha at 0.8); (3)
+    `AuraVisualizer` is scoped inside the artwork square (and focus art box)
+    instead of one screen-backdrop layer behind all content per TS lines
+    892–893. Integration provider still must back `intelligenceEnabled()` with
+    the real mindbeat kill switch and the four shuffle/repeat env members.
