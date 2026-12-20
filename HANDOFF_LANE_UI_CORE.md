@@ -425,3 +425,150 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     seam; (4) `PseudoVisualizer` behind art belongs to the D28 real-FFT
     visualizer wave (other lane). Integration provider still must back
     `intelligenceEnabled()` and the four shuffle/repeat env members.
+
+- 2026-12-20T13:25Z — **Eighth adversarial audit — F24 Player lyrics card state
+  typography, story/memory/tag styling and foot bar chrome parity
+  (Red→Green proven; checkpointed at `a76d127`).**
+  - **Defects fixed vs `src/screens/PlayerScreen.tsx` lines 1122–1278 and
+    styles 1867–2081 (`lyricsCard`, `lyricsLine`, `storyWrap/storyText`,
+    `memoryChip/List/Row/Date/Note`, `tagEditor/tagInput/tagBtnRow/tagBtn`,
+    `foot/footBtn`, `FootBtn`, `Chip`):**
+    (a) lyrics excerpt/placeholder was 14/20 regular with 13.5 regular
+    placeholder and no metadata row for excerpt; now 14.5sp/21 semibold with
+    `PLAIN LYRICS · ON DEVICE LOOKUP`, placeholder 14.5/21 semibold ink40 with
+    `FETCHING FROM THE LYRICS DESK…`, and synced/miss metadata lines match;
+    (b) Song Story is italic 12.5/18 ink78 regular behind a 3dp orange left
+    rule (paddingLeft 10, marginTop 10); memory list has 3dp ink left rule,
+    note 11.5/16 ink78, date width min 62dp marginTop 2; tag editor 2dp ink
+    border + 10dp padding + 44dp min input + CANCEL/TAG IT flush to the padded
+    ends; (c) foot bar labels 8.5sp bold ink60 letterSpacing 1.4 with marginTop
+    3 and 17sp icons (was 10sp ink); (d) added
+    `F24_player_lyricsStoryMemoryAndTagStyling` and
+    `F24_player_footChromeAndFetchingLyricsState` locking actual
+    `GetTextLayoutResult` styles and bounds.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **130 tests**, 0 failed,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL.
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, F `21/32`, total `199/220`.
+  - **Residual / next bounded task:** F24 Player queue-sheet chrome parity:
+    sheet 3dp top border + 16/20/12 padding, header row 2dp ink bottom rule +
+    18sp display uppercase title, wrapping 1.5dp pills with 13×7 padding and
+    10sp labels, engine rows (16dp inset, 8.5 ink60 ls2 labels, 7.5 ink40 ls0.6
+    notes, wrapping 1.5dp chips), 40dp ink EQ block on the NOW row, NEXT UP
+    section label 2dp ink rule, queue row 1dp ink16 bottom rule + 12.5 bold
+    uppercase title + 22dp index column, centered empty-queue copy. Then
+    SMART VOL / HAPTICS / GENRE pills + smartShuffle/autoplay persistence need a
+    provider contract extension; VIBE strip needs `sessionReadout`/`vibeShift`;
+    `PseudoVisualizer` behind art belongs to the D28 real-FFT wave. Integration
+    provider still must back `intelligenceEnabled()` and the four shuffle/repeat
+    env members.
+
+- 2026-12-20T13:44Z — **Ninth adversarial audit — F24 Player queue-sheet chrome
+  parity (Red→Green proven; committed).**
+  - **Defects fixed vs `src/screens/PlayerScreen.tsx` lines 1302–1525 and
+    styles 1965–2153 (`queueSheet`, `queueHeaderRow`, `queueHeader`,
+    `queueToggles`, `qPill`, `qSw`, `vibeSortBtn`, `surpriseBtn`, `engineRow`,
+    `chip`, `queueCurrentRow`, `eqBlock`, `queueRow`, `queueTitle`, `secLabel`,
+    `secRule`):**
+    (a) sheet was an 18dp-padded column with a 22sp title and no header rule;
+    now full-bleed 3dp ink top rule tagged `queue-top-rule`, 16/20/12 sheet
+    padding, `THE QUEUE` 18sp Archivo Black, 9.5 ink60 ls0.8 kicker marginTop 3,
+    38dp paper/2dp-ink close button, and a 2dp ink header bottom rule;
+    (b) pills scrolled horizontally with 2dp borders/8.5sp labels and no wrap;
+    now a wrapping `queue-pills` row (12dp vertical padding, 8dp gaps, 2dp ink
+    bottom rule) with 1.5dp-bordered pills, 13×7 padding, 8dp switches,
+    10sp bold ls0.8 labels;
+    (c) action buttons were full-width 1.5dp-bordered 10×8 boxes with no icons;
+    now content-width 2dp ink (orange/paper for SURPRISE ME) 12×7 buttons with
+    14sp icons, 9sp bold ls1.6 labels, 12dp top margin, and TS label
+    `✨ SURPRISE ME`;
+    (d) engine rows were 18dp-inset scroll rows with 1.5dp/10×7 chips and a
+    `1.0×` label; now 20+16=36dp inset, 8.5 ink60 ls2 labels, 7.5 ink40 ls0.6
+    notes, wrapping 6dp-gap rows, 1.5dp ink 10×6 `EngineChip`s with 9.5 bold
+    labels and TS `${r}×` formatting (`1×`);
+    (e) NOW row lacked the 40dp ink EQ block; now a 40×40 ink block with
+    bottom-end 16dp equalizer, 12dp gap, 10dp vertical padding, 10 bold ls0.8
+    title + 9.5 ink40 artist;
+    (f) NEXT UP had no rule and queue rows were 8dp-gap/6dp-padded 11.5sp
+    titles with no divider; now 9.5 bold ink60 ls2.2 section label + 2dp ink
+    `queue-next-rule`, 9dp row padding with 1dp ink16 bottom divider, 12dp gaps,
+    22dp index column (10 bold ink40), 40dp art, 12.5 bold ls0.2 uppercase
+    title, 9.5 ink40 artist, 17sp remove glyph, 20dp scroll bottom padding, and
+    a centered 10sp ink60 ls0.6 empty-queue line.
+  - **Red→Green proof:** added
+    `F24_player_queueSheetChromePillsEngineRowsAndRowTypography` and tightened
+    `F24_player_emptyQueueExplainsNoSurprisesOrShares` first; both failed
+    pre-implementation (missing `queue-top-rule`/`queue-pills`/`queue-eq-block`/
+    `queue-next-rule`, wrong empty-copy style), then passed post-implementation.
+  - **Verification (real output):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **131 tests**, 0 failed,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL.
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, JUnit **570 passed / 570 total**
+      (0 failed, 0 skipped, 97 XML reports), F `21/32`, total `199/220`.
+  - **Residual / next bounded task:** (1) F24 Player sleep/focus sheet chrome
+    (`sleepSheet` 3dp ink top border + 16/20/24 padding, 18sp display uppercase
+    headers, 3dp sub line, 14×10 2dp ink option buttons 11sp bold, acid
+    selected; currently generic `SheetCard` + 1.5dp `PulseActionButton` 10×7);
+    (2) queue-sheet SMART VOL / HAPTICS / GENRE pills + smartShuffle/autoplay
+    persistence still need provider contract extension; VIBE strip needs
+    `sessionReadout`/`vibeShift`; SAVE foot currently toggles favorite instead
+    of opening the TS `TrackMenu`, and SHARE uses a one-line text fallback
+    instead of capture-after-2s; `PseudoVisualizer` behind art belongs to the
+    D28 real-FFT wave. Integration provider still must back
+    `intelligenceEnabled()` and the four shuffle/repeat env members.
+
+- 2026-12-20T13:48Z — **Tenth adversarial audit — F24 Player sleep/focus
+  bottom-sheet chrome parity (Red→Green proven; committed).**
+  - **Defects fixed vs `src/screens/PlayerScreen.tsx` lines 1528–1609 and
+    styles 1718–1729, 1987–2002, 2059–2084 (`sleepSheet`, `sleepOpts`,
+    `sleepOpt`, `sleepOptOn`, `queueHeaderRow`, `queueHeader`, `chevBtn`):**
+    (a) both sheets used the generic centered, shadowed `SheetCard` dialog
+    with a 2dp border, 20sp title, 30dp close button, no subtitle, and no top
+    rule; now they are bottom-anchored full-width paper sheets with a
+    full-bleed 3dp ink top rule (`sleep-sheet-top-rule` /
+    `focus-sheet-top-rule`), 16/20/24 padding, 18sp Archivo Black uppercase
+    title (`SLEEP TIMER` / `FOCUS`), a 9.5 ink60 ls0.8 subtitle 3dp below
+    (`QUEUE WAVES GOODNIGHT…` / live `MUSIC STOPS IN N MIN · FADES THE LAST
+    8S` / focus explanation), a 2dp ink header bottom rule with 10dp
+    paddingBottom, and a 38dp paper/2dp-ink close button with 16sp glyph;
+    (b) options were fixed-row `PulseActionButton`s (1.5dp border, 10×7
+    padding, 9.5sp labels); now a wrapping `FlowRow` with 14dp top padding
+    and 8dp gaps containing 2dp ink bordered options with 14×10 padding,
+    11sp bold labels, acid-selected state, and ink40 `TURN OFF` for sleep;
+    focus keeps its default 25 MIN acid-selected and closes optimistically
+    on arming like TS `setShowFocus(false)`;
+    (c) arming or cancelling the sleep timer no longer dismisses the sheet —
+    TS keeps it open with the live countdown subtitle and selected option;
+    close is via the sheet close button;
+    (d) removed the now-unused `SheetCard`/`PulseActionButton` helpers.
+  - **Red→Green proof:** added
+    `F24_player_sleepAndFocusSheetChromeParity` and tightened
+    `F24_player_sleepSheetArmsTicksPauseAndCanTurnOff` to expect the sheet to
+    stay open after arming; both failed pre-implementation (missing top
+    rule/header/title/subtitle/close tags and sheet auto-dismiss), then
+    passed post-implementation.
+  - **Verification (real output):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **132 tests**, 0 failed,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL.
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, JUnit **571 passed / 571 total**
+      (0 failed, 0 skipped, 97 XML reports), F `21/32`, total `199/220`.
+  - **Residual / next bounded task:** queue-sheet SMART VOL / HAPTICS / GENRE
+    pills + smartShuffle/autoplay persistence still need provider contract
+    extension; VIBE strip needs `sessionReadout`/`vibeShift`; SAVE foot
+    currently toggles favorite instead of opening the TS `TrackMenu`, and
+    SHARE uses a one-line text fallback instead of capture-after-2s;
+    `PseudoVisualizer` behind art belongs to the D28 real-FFT wave.
+    Integration provider still must back `intelligenceEnabled()` and the four
+    shuffle/repeat env members.

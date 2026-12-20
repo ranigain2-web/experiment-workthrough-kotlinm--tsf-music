@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import com.tsf.music.core.designsystem.CssColor
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseFonts
@@ -816,6 +817,14 @@ class PlayerScreenTest : PulseComposeBase() {
             "QUEUE 0/4 \u2014 SHUFFLE BY VIBE NEEDS 4 UPCOMING TRACKS",
         ).assertExists()
         compose.onNodeWithText("NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE").assertExists()
+        val emptyLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("NOTHING QUEUED \u2014 SONGS YOU ADD WILL APPEAR HERE")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(emptyLayouts) }
+        val emptyStyle = emptyLayouts.single().layoutInput.style
+        assertEquals(10f, emptyStyle.fontSize.value, 0.01f)
+        assertEquals(0.6f, emptyStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, emptyStyle.color)
+        assertEquals(TextAlign.Center, emptyLayouts.single().layoutInput.style.textAlign)
         compose.onAllNodesWithTag("queue-row-t0").assertCountEquals(0)
 
         compose.onNodeWithTag("concert-share-btn").performClick()
@@ -874,6 +883,13 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("sleep-option-30").performClick()
         settle()
         settle()
+        // TS keeps the sheet open after arming: live countdown subtitle and
+        // the selected option stays highlighted until the user closes it.
+        compose.onNodeWithTag("sleep-sheet").assertExists()
+        compose.onNodeWithText("MUSIC STOPS IN 30 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithTag("sleep-option-30").assertIsSelected()
+        compose.onNodeWithTag("sleep-sheet-close").performClick()
+        settle()
         compose.onNodeWithTag("sleep-sheet").assertDoesNotExist()
         compose.onNodeWithText("SLEEP \u00B7 30M").assertExists()
 
@@ -895,6 +911,7 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("sleep-off").performClick()
         settle()
         compose.onNodeWithText("THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE").assertExists()
+        compose.onNodeWithTag("sleep-off").assertIsNotSelected()
         clock = start + 31 * 60_000L
         advance(300)
         assertEquals(listOf<AudioCommand>(AudioCommand.Pause), env.controller.commands)
@@ -1385,5 +1402,304 @@ class PlayerScreenTest : PulseComposeBase() {
         assertEquals(1.4f, castStyle.letterSpacing.value, 0.01f)
         assertEquals(PulseColors.ink60, castStyle.color)
         assertEquals(FontWeight.Bold, castStyle.fontWeight)
+    }
+
+    @Test
+    fun F24_player_queueSheetChromePillsEngineRowsAndRowTypography() {
+        val active = fixtureTrack("t0", title = "Active Song", artist = "Artist Zero")
+        val upNext = (1..4).map { fixtureTrack("u$it", title = "Queue Song $it", artist = "Artist $it") }
+        val all = listOf(active) + upNext
+        val env = playerEnv(track = active, isPlaying = true, queue = all, features = allEqualFeatures(all))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val sheet = compose.onNodeWithTag("queue-sheet").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, sheet.left.value, 0.5f)
+        assertEquals(root.right.value, sheet.right.value, 0.5f)
+        assertEquals(root.bottom.value, sheet.bottom.value, 0.5f)
+        assertEquals((root.bottom - root.top).value * 0.78f, (sheet.bottom - sheet.top).value, 2f)
+
+        // 3dp ink top rule then 16dp sheet padding-top before the header row.
+        val topRule = compose.onNodeWithTag("queue-top-rule").getUnclippedBoundsInRoot()
+        assertEquals(sheet.top.value, topRule.top.value, 0.5f)
+        assertEquals(3f, (topRule.bottom - topRule.top).value, 0.5f)
+        val header = compose.onNodeWithTag("queue-header").getUnclippedBoundsInRoot()
+        assertEquals(sheet.top.value + 3f + 16f, header.top.value, 1.5f)
+
+        // 38dp square close button hugging the 20dp sheet gutter.
+        val close = compose.onNodeWithTag("queue-close").getUnclippedBoundsInRoot()
+        assertEquals(38f, (close.right - close.left).value, 0.5f)
+        assertEquals(38f, (close.bottom - close.top).value, 0.5f)
+        assertEquals(sheet.right.value - 20f, close.right.value, 1.5f)
+
+        // Header title 18sp Archivo Black uppercase, kicker 9.5 ink60 ls 0.8.
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("THE QUEUE").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(titleLayouts)
+        }
+        val titleStyle = titleLayouts.single().layoutInput.style
+        assertEquals(18f, titleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, titleStyle.fontFamily)
+        val kickerLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("5 TRACKS \u00B7 SMART SHUFFLE OFF")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(kickerLayouts) }
+        val kickerStyle = kickerLayouts.single().layoutInput.style
+        assertEquals(9.5f, kickerStyle.fontSize.value, 0.01f)
+        assertEquals(0.8f, kickerStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, kickerStyle.color)
+
+        // Pills wrap row: paddingVertical 12, 8dp gaps, 13dp pill gutter,
+        // 8dp switches and 10sp bold labels ls 0.8.
+        val pills = compose.onNodeWithTag("queue-pills").getUnclippedBoundsInRoot()
+        assertEquals(header.bottom.value, pills.top.value, 1.5f)
+        val pill = compose.onNodeWithTag("queue-pill-smart-shuffle").getUnclippedBoundsInRoot()
+        assertEquals(pills.top.value + 12f, pill.top.value, 1.5f)
+        assertEquals(sheet.left.value + 20f, pill.left.value, 1.5f)
+        val pillNext = compose.onNodeWithTag("queue-pill-autoplay").getUnclippedBoundsInRoot()
+        assertEquals(pill.right.value + 8f, pillNext.left.value, 1.5f)
+        val switchBounds = compose.onNodeWithTag("queue-pill-smart-shuffle-switch", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertEquals(8f, (switchBounds.right - switchBounds.left).value, 0.5f)
+        assertEquals(8f, (switchBounds.bottom - switchBounds.top).value, 0.5f)
+        assertEquals(pill.left.value + 13f, switchBounds.left.value, 1.5f)
+        val pillLabelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("SMART SHUFFLE", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(pillLabelLayouts) }
+        val pillLabelStyle = pillLabelLayouts.single().layoutInput.style
+        assertEquals(10f, pillLabelStyle.fontSize.value, 0.01f)
+        assertEquals(0.8f, pillLabelStyle.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, pillLabelStyle.fontWeight)
+        assertEquals(PulseColors.ink, pillLabelStyle.color)
+
+        // Action buttons hug the 20dp gutter, wrap content width, marginTop 12.
+        val vibeSort = compose.onNodeWithTag("vibe-sort-btn").getUnclippedBoundsInRoot()
+        assertEquals(sheet.left.value + 20f, vibeSort.left.value, 1.5f)
+        assertEquals(pills.bottom.value + 12f, vibeSort.top.value, 1.5f)
+        assertTrue("vibe-sort width ${(vibeSort.right - vibeSort.left)}", (vibeSort.right - vibeSort.left).value < 220f)
+        val vibeLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("SHUFFLE BY VIBE", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(vibeLayouts) }
+        val vibeStyle = vibeLayouts.single().layoutInput.style
+        assertEquals(9f, vibeStyle.fontSize.value, 0.01f)
+        assertEquals(1.6f, vibeStyle.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, vibeStyle.fontWeight)
+        val surprise = compose.onNodeWithTag("surprise-me-btn").getUnclippedBoundsInRoot()
+        assertEquals(sheet.left.value + 20f, surprise.left.value, 1.5f)
+        assertTrue("surprise width ${(surprise.right - surprise.left)}", (surprise.right - surprise.left).value < 240f)
+        val concert = compose.onNodeWithTag("concert-share-btn").getUnclippedBoundsInRoot()
+        assertEquals(sheet.left.value + 20f, concert.left.value, 1.5f)
+        assertTrue("concert width ${(concert.right - concert.left)}", (concert.right - concert.left).value < 260f)
+
+        // Engine rows: 20 sheet + 16 row gutter = 36dp; labels 8.5 ink60 ls 2,
+        // chips 9.5 bold, limitation notes 7.5 ink40 ls 0.6.
+        val speedChip = compose.onNodeWithTag("speed-chip-0.75").getUnclippedBoundsInRoot()
+        assertEquals(sheet.left.value + 36f, speedChip.left.value, 1.5f)
+        val speedLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("SPEED", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(speedLayouts) }
+        val speedStyle = speedLayouts.single().layoutInput.style
+        assertEquals(8.5f, speedStyle.fontSize.value, 0.01f)
+        assertEquals(2f, speedStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, speedStyle.color)
+        assertEquals(FontWeight.Bold, speedStyle.fontWeight)
+        val chipLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("0.75\u00D7", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(chipLayouts) }
+        val chipStyle = chipLayouts.single().layoutInput.style
+        assertEquals(9.5f, chipStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, chipStyle.fontWeight)
+        // TS `${r}×`: whole-number rates drop the `.0` ("1×", not "1.0×").
+        compose.onNodeWithText("1\u00D7", useUnmergedTree = true).assertExists()
+        val noteLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("PITCH STAYS NATURAL \u00B7 ENGINE TIME-STRETCH")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(noteLayouts) }
+        val noteStyle = noteLayouts.single().layoutInput.style
+        assertEquals(7.5f, noteStyle.fontSize.value, 0.01f)
+        assertEquals(0.6f, noteStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink40, noteStyle.color)
+        compose.onNodeWithText("TRANSITION", useUnmergedTree = true).assertExists()
+
+        // NOW row: 40dp ink EQ block on the 20dp gutter.
+        val eqBlock = compose.onNodeWithTag("queue-eq-block").getUnclippedBoundsInRoot()
+        assertEquals(40f, (eqBlock.right - eqBlock.left).value, 0.5f)
+        assertEquals(40f, (eqBlock.bottom - eqBlock.top).value, 0.5f)
+        assertEquals(sheet.left.value + 20f, eqBlock.left.value, 1.5f)
+
+        // NEXT UP section label 9.5 bold ink60 ls 2.2 beside a 2dp ink rule.
+        val nextLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("NEXT UP").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(nextLayouts)
+        }
+        val nextStyle = nextLayouts.single().layoutInput.style
+        assertEquals(9.5f, nextStyle.fontSize.value, 0.01f)
+        assertEquals(2.2f, nextStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, nextStyle.color)
+        val rule = compose.onNodeWithTag("queue-next-rule").getUnclippedBoundsInRoot()
+        assertEquals(2f, (rule.bottom - rule.top).value, 0.5f)
+        assertTrue("next rule width ${(rule.right - rule.left)}", (rule.right - rule.left).value > 120f)
+
+        // Queue row: 9dp vertical padding, 12dp gaps, 22dp index column,
+        // 40dp artwork, 12.5 bold uppercase title ls 0.2, 9.5 ink40 artist.
+        val row = compose.onNodeWithTag("queue-row-u1").getUnclippedBoundsInRoot()
+        assertEquals(sheet.left.value + 20f, row.left.value, 1.5f)
+        val indexBounds = compose.onNodeWithText("01").getUnclippedBoundsInRoot()
+        assertEquals(22f, (indexBounds.right - indexBounds.left).value, 0.5f)
+        assertEquals(row.left.value, indexBounds.left.value, 0.5f)
+        val qTitleBounds = compose.onNodeWithText("QUEUE SONG 1").getUnclippedBoundsInRoot()
+        val qArtistBounds = compose.onNodeWithText("ARTIST 1").getUnclippedBoundsInRoot()
+        assertEquals(row.top.value + 9f, qTitleBounds.top.value, 1f)
+        assertEquals(row.bottom.value - 9f, qArtistBounds.bottom.value, 1f)
+        assertEquals(row.left.value + 86f, qTitleBounds.left.value, 1f)
+        assertEquals(qTitleBounds.bottom.value + 2f, qArtistBounds.top.value, 1f)
+        val qTitleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("QUEUE SONG 1").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(qTitleLayouts)
+        }
+        val qTitleStyle = qTitleLayouts.single().layoutInput.style
+        assertEquals(12.5f, qTitleStyle.fontSize.value, 0.01f)
+        assertEquals(0.2f, qTitleStyle.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, qTitleStyle.fontWeight)
+        assertEquals(PulseColors.ink, qTitleStyle.color)
+        val qArtistLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("ARTIST 1").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(qArtistLayouts)
+        }
+        val qArtistStyle = qArtistLayouts.single().layoutInput.style
+        assertEquals(9.5f, qArtistStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.ink40, qArtistStyle.color)
+        val indexLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("01").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(indexLayouts)
+        }
+        val indexStyle = indexLayouts.single().layoutInput.style
+        assertEquals(10f, indexStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, indexStyle.fontWeight)
+        assertEquals(PulseColors.ink40, indexStyle.color)
+    }
+
+    @Test
+    fun F24_player_sleepAndFocusSheetChromeParity() {
+        val active = fixtureTrack("sf", title = "Sheet Song")
+        val env = playerEnv(track = active, isPlaying = true)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+
+        // Open queue → sleep timer from the pill.
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-pill-btn").performClick()
+        settle()
+
+        // sleepSheet: bottom-anchored paper sheet, 3dp ink top rule,
+        // 16/20/24 padding (not a centered shadowed dialog).
+        val sleepSheet = compose.onNodeWithTag("sleep-sheet").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, sleepSheet.left.value, 0.5f)
+        assertEquals(root.right.value, sleepSheet.right.value, 0.5f)
+        assertEquals(root.bottom.value, sleepSheet.bottom.value, 0.5f)
+        val sleepTopRule = compose.onNodeWithTag("sleep-sheet-top-rule").getUnclippedBoundsInRoot()
+        assertEquals(sleepSheet.top.value, sleepTopRule.top.value, 0.5f)
+        assertEquals(3f, (sleepTopRule.bottom - sleepTopRule.top).value, 0.5f)
+        val sleepHeader = compose.onNodeWithTag("sleep-sheet-header").getUnclippedBoundsInRoot()
+        assertEquals(sleepSheet.top.value + 3f + 16f, sleepHeader.top.value, 1.5f)
+        val sleepClose = compose.onNodeWithTag("sleep-sheet-close").getUnclippedBoundsInRoot()
+        assertEquals(38f, (sleepClose.right - sleepClose.left).value, 0.5f)
+        assertEquals(38f, (sleepClose.bottom - sleepClose.top).value, 0.5f)
+        assertEquals(root.right.value - 20f, sleepClose.right.value, 1.5f)
+
+        // Header title 18sp Archivo Black uppercase, subtitle 9.5 ink60
+        // ls 0.8 sitting 3dp under the title.
+        val sleepTitle = compose.onNodeWithTag("sleep-sheet-title").getUnclippedBoundsInRoot()
+        val sleepTitleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("sleep-sheet-title")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(sleepTitleLayouts) }
+        val sleepTitleStyle = sleepTitleLayouts.single().layoutInput.style
+        assertEquals(18f, sleepTitleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, sleepTitleStyle.fontFamily)
+        val sleepSubBounds = compose.onNodeWithTag("sleep-sheet-subtitle").getUnclippedBoundsInRoot()
+        assertEquals(sleepTitle.bottom.value + 3f, sleepSubBounds.top.value, 1.5f)
+        val sleepSubLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("sleep-sheet-subtitle")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(sleepSubLayouts) }
+        val sleepSubStyle = sleepSubLayouts.single().layoutInput.style
+        assertEquals(9.5f, sleepSubStyle.fontSize.value, 0.01f)
+        assertEquals(0.8f, sleepSubStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, sleepSubStyle.color)
+
+        // sleepOpts: paddingTop 14, wrap gap 8, options 2dp ink borders with
+        // 14×10 padding and 11sp bold labels (TURN OFF in ink40).
+        val opt15 = compose.onNodeWithTag("sleep-option-15").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 20f, opt15.left.value, 1.5f)
+        assertEquals(sleepHeader.bottom.value + 14f, opt15.top.value, 1.5f)
+        val opt30 = compose.onNodeWithTag("sleep-option-30").getUnclippedBoundsInRoot()
+        assertEquals(opt15.right.value + 8f, opt30.left.value, 1.5f)
+        compose.onNodeWithTag("sleep-option-15").assertIsNotSelected()
+        compose.onNodeWithTag("sleep-off").assertIsNotSelected()
+        val optLabelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("15 MIN", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(optLabelLayouts) }
+        val optLabelStyle = optLabelLayouts.single().layoutInput.style
+        assertEquals(11f, optLabelStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, optLabelStyle.fontWeight)
+        assertEquals(PulseColors.ink, optLabelStyle.color)
+        val offLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("TURN OFF", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(offLayouts) }
+        val offStyle = offLayouts.single().layoutInput.style
+        assertEquals(11f, offStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.ink40, offStyle.color)
+
+        // Arming keeps the sheet open and lights the selected option.
+        compose.onNodeWithTag("sleep-option-30").performClick()
+        settle()
+        compose.onNodeWithText("MUSIC STOPS IN 30 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithTag("sleep-option-30").assertIsSelected()
+        compose.onNodeWithTag("sleep-sheet-close").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-sheet").assertDoesNotExist()
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+
+        // Focus sheet shares the same bottom-sheet chrome; default 25 MIN
+        // is the acid-selected option.
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        val focusSheet = compose.onNodeWithTag("focus-sheet").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, focusSheet.left.value, 0.5f)
+        assertEquals(root.right.value, focusSheet.right.value, 0.5f)
+        assertEquals(root.bottom.value, focusSheet.bottom.value, 0.5f)
+        val focusTopRule = compose.onNodeWithTag("focus-sheet-top-rule").getUnclippedBoundsInRoot()
+        assertEquals(3f, (focusTopRule.bottom - focusTopRule.top).value, 0.5f)
+        val focusHeader = compose.onNodeWithTag("focus-sheet-header").getUnclippedBoundsInRoot()
+        assertEquals(focusSheet.top.value + 3f + 16f, focusHeader.top.value, 1.5f)
+        val focusClose = compose.onNodeWithTag("focus-sheet-close").getUnclippedBoundsInRoot()
+        assertEquals(38f, (focusClose.right - focusClose.left).value, 0.5f)
+        assertEquals(root.right.value - 20f, focusClose.right.value, 1.5f)
+        val focusTitleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("focus-sheet-title")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(focusTitleLayouts) }
+        val focusTitleStyle = focusTitleLayouts.single().layoutInput.style
+        assertEquals(18f, focusTitleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, focusTitleStyle.fontFamily)
+        compose.onNodeWithText(
+            "QUEUES CALM MUSIC (WHEN THE CATALOG HAS SOME) AND STRIPS THE SCREEN \u2014 AT ZERO THE VOLUME FADES TO SILENCE",
+        ).assertExists()
+        val focusOpt15 = compose.onNodeWithTag("focus-option-15").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 20f, focusOpt15.left.value, 1.5f)
+        assertEquals(focusHeader.bottom.value + 14f, focusOpt15.top.value, 1.5f)
+        val focusOpt25 = compose.onNodeWithTag("focus-option-25").getUnclippedBoundsInRoot()
+        assertEquals(focusOpt15.right.value + 8f, focusOpt25.left.value, 1.5f)
+        compose.onNodeWithTag("focus-option-15").assertIsNotSelected()
+        compose.onNodeWithTag("focus-option-25").assertIsSelected()
+        compose.onNodeWithTag("focus-sheet-close").performClick()
+        settle()
+        compose.onNodeWithTag("focus-sheet").assertDoesNotExist()
     }
 }
