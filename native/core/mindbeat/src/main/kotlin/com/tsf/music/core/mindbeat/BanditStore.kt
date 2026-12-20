@@ -48,10 +48,19 @@ class BanditStore(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val flushDebounceMs: Int = Bandit.FLUSH_DEBOUNCE_MS,
 ) {
+    // P1 #53: every field below is guarded by `stateLock`. Synchronous
+    // mutators (observe/seed/bump) and the suspend flush path share this one
+    // lock, so snapshots, eviction and decay always see a consistent map.
+    // The lock is NEVER held across a suspending KV call.
+    private val stateLock = Any()
     private val arms = LinkedHashMap<String, Arm>()
     private val pending = mutableListOf<ListenRecord>()
     private val seedQueue = mutableListOf<String>()
     private var dirty = false
+    // True only after hydration has finished (or fallen back). `hydrated`
+    // is taken up-front as the single-flight latch (cancellation resets it)
+    // while observations keep queuing in `pending` until `ready`.
+    private var ready = false
 
     private val hydrateMutex = Mutex()
     private val flushMutex = Mutex()
@@ -59,10 +68,12 @@ class BanditStore(
     private val flushLock = Any()
     private var flushJob: Job? = null
 
+    @Volatile
     var hydrated: Boolean = false
         private set
 
     /** True when hydrate() could not read the store and started fresh. */
+    @Volatile
     var hydrationFellBack: Boolean = false
         private set
 
@@ -74,10 +85,25 @@ class BanditStore(
     }
 
     private suspend fun hydrateLocked() {
-        hydrated = true
         val now = clock()
+        synchronized(stateLock) { hydrated = true }
+        var stored: Map<String, Arm>? = null
+        var fellBack = false
         try {
-            val stored = kv.get(BANDIT_KV_KEY)
+            stored = kv.get(BANDIT_KV_KEY)
+        } catch (e: CancellationException) {
+            // Structured cancellation must propagate, but the latch resets and
+            // pre-hydration queues stay intact so a later hydrate() retries
+            // and drains the stranded observations/seeds (P1 #51).
+            synchronized(stateLock) {
+                hydrated = false
+                ready = false
+            }
+            throw e
+        } catch (_: Exception) {
+            fellBack = true
+        }
+        synchronized(stateLock) {
             if (stored != null) {
                 for ((key, arm) in stored) {
                     if (arm.alpha.isFinite() && arm.beta.isFinite()) {
@@ -87,28 +113,29 @@ class BanditStore(
                     }
                 }
             }
-            decayArms(now)
-            // Onboarding seeds queued before hydration land now.
-            for (artist in seedQueue) seedArtistNow(artist)
-            seedQueue.clear()
-        } catch (e: CancellationException) {
-            // Structured cancellation must propagate, but the vault latch and
-            // pre-hydration queues stay intact so a later hydrate() retries
-            // and drains the stranded observations/seeds (P1 #51).
-            hydrated = false
-            throw e
-        } catch (_: Exception) {
-            // Cold/corrupt kv — keep fresh arms (drain queues below).
-            hydrationFellBack = true
-            seedQueue.clear()
+            decayArmsLocked(now)
+            if (fellBack) {
+                // Cold/corrupt kv — keep fresh arms, drop stranded seeds.
+                hydrationFellBack = true
+                seedQueue.clear()
+            } else {
+                // Onboarding seeds queued before hydration land now.
+                for (artist in seedQueue) seedArtistLocked(artist)
+                seedQueue.clear()
+            }
+            // Drain updates that arrived pre-hydration (bounded queue).
+            val queued = pending.toList()
+            pending.clear()
+            for (record in queued) observeNowLocked(record)
+            ready = true
+            hydrated = true
         }
-        // Drain updates that arrived pre-hydration (bounded queue).
-        for (record in pending) observeNow(record)
-        pending.clear()
         // Parity with src/ai/core/bandit.ts:202 — pre-hydration seeds or
         // observations leave the store dirty, so start the debounced flush.
-        if (dirty) scheduleFlushAsync()
+        if (isDirty()) scheduleFlushAsync()
     }
+
+    private fun isDirty(): Boolean = synchronized(stateLock) { dirty }
 
     /**
      * Decay EVERY arm toward the prior by elapsed time (the stale-evidence
@@ -116,22 +143,30 @@ class BanditStore(
      */
     fun decayArms(nowMs: Long? = null) {
         val now = nowMs ?: clock()
-        for ((key, arm) in arms) {
-            arms[key] = decayArm(arm, now)
+        synchronized(stateLock) { decayArmsLocked(now) }
+    }
+
+    private fun decayArmsLocked(now: Long) {
+        val it = arms.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            entry.setValue(decayArm(entry.value, now))
         }
     }
 
     /** Pre-seed an onboarding artist's arm: α=3, β=1. */
     fun seedArtist(artist: String?) {
         if (artist.isNullOrBlank()) return
-        if (!hydrated) {
-            if (seedQueue.size < Bandit.SEED_QUEUE_CAP) seedQueue.add(artist)
-            return
+        synchronized(stateLock) {
+            if (!ready) {
+                if (seedQueue.size < Bandit.SEED_QUEUE_CAP) seedQueue.add(artist)
+                return
+            }
+            seedArtistLocked(artist)
         }
-        seedArtistNow(artist)
     }
 
-    private fun seedArtistNow(artist: String) {
+    private fun seedArtistLocked(artist: String) {
         val key = artistArmKey(artist)
         val cur = arms[key] ?: freshArm()
         // Seeds ADD trust; re-seeding never stacks a farm of alpha.
@@ -143,59 +178,71 @@ class BanditStore(
 
     /** Feed one finalized listen (called from ledger finalization). */
     fun observe(record: ListenRecord) {
-        if (!hydrated) {
-            if (pending.size < Bandit.PENDING_CAP) pending.add(record)
-            return
+        synchronized(stateLock) {
+            if (!ready) {
+                if (pending.size < Bandit.PENDING_CAP) pending.add(record)
+                return
+            }
+            observeNowLocked(record)
         }
-        observeNow(record)
     }
 
-    private fun observeNow(record: ListenRecord) {
+    private fun observeNowLocked(record: ListenRecord) {
         val ev = gradeEvidence(record.grade)
         if (ev.w == 0.0 || record.trackId.isEmpty() || record.artist.isEmpty()) return
         // Positive evidence feeds α; negative evidence feeds β (same weight
         // magnitude, derived from GRADE_WEIGHTS).
         val alpha = if (ev.positive) ev.w else 0.0
         val beta = if (ev.positive) 0.0 else ev.w
-        bump(trackArmKey(record.trackId), alpha, beta)
-        bump(artistArmKey(record.artist), alpha, beta)
+        bumpLocked(trackArmKey(record.trackId), alpha, beta)
+        bumpLocked(artistArmKey(record.artist), alpha, beta)
         dirty = true
     }
 
     /** Direct arm bump for non-listen signals (e.g. shelf rewards). */
     fun bumpExternal(key: String, dAlpha: Double, dBeta: Double) {
         if (dAlpha == 0.0 && dBeta == 0.0) return
-        bump(key, dAlpha, dBeta)
-        dirty = true
+        synchronized(stateLock) {
+            bumpLocked(key, dAlpha, dBeta)
+            dirty = true
+        }
     }
 
-    private fun bump(key: String, dAlpha: Double, dBeta: Double) {
+    private fun bumpLocked(key: String, dAlpha: Double, dBeta: Double) {
         val cur = arms.getOrPut(key) { freshArm() }
         cur.alpha += dAlpha
         cur.beta += dBeta
         cur.ts = clock()
     }
 
-    fun arm(key: String): Arm? = arms[key]
+    fun arm(key: String): Arm? = synchronized(stateLock) {
+        arms[key]?.let { Arm(it.alpha, it.beta, it.ts) }
+    }
 
-    fun artistArm(artist: String): Arm? = arms[artistArmKey(artist)]
+    fun artistArm(artist: String): Arm? = arm(artistArmKey(artist))
 
-    fun trackArm(trackId: String): Arm? = arms[trackArmKey(trackId)]
+    fun trackArm(trackId: String): Arm? = arm(trackArmKey(trackId))
 
     /** BAR 2.1 — veto check for a candidate track. */
     fun isTrackVetoed(trackId: String): Boolean {
-        val arm = arms[trackArmKey(trackId)] ?: return false
+        val arm = synchronized(stateLock) {
+            arms[trackArmKey(trackId)]?.let { Arm(it.alpha, it.beta, it.ts) }
+        } ?: return false
         return isArmVetoed(arm)
     }
 
-    /** The read-only arm map the decision engine scores with. */
-    fun snapshot(): Map<String, Arm> = arms
+    /** The read-only arm map the decision engine scores with (defensive copy). */
+    fun snapshot(): Map<String, Arm> = synchronized(stateLock) {
+        val out = LinkedHashMap<String, Arm>(arms.size)
+        for ((key, arm) in arms) out[key] = Arm(arm.alpha, arm.beta, arm.ts)
+        out
+    }
 
-    val size: Int get() = arms.size
+    val size: Int get() = synchronized(stateLock) { arms.size }
 
     /** Pending pre-hydration observe count / queued seed count (tests/lab). */
-    val pendingSize: Int get() = pending.size
-    val seedQueueSize: Int get() = seedQueue.size
+    val pendingSize: Int get() = synchronized(stateLock) { pending.size }
+    val seedQueueSize: Int get() = synchronized(stateLock) { seedQueue.size }
 
     /**
      * Schedule a debounced flush in the store's own scope. A newer schedule
@@ -228,7 +275,10 @@ class BanditStore(
                 throw e
             }
         }
-        job.invokeOnCompletion { done.complete(Unit) }
+        job.invokeOnCompletion { cause ->
+            // P1 #53: never report a failed flush job as success to awaiters.
+            if (cause == null) done.complete(Unit) else done.completeExceptionally(cause)
+        }
         synchronized(flushLock) {
             flushJob?.cancel()
             flushJob = job
@@ -240,14 +290,15 @@ class BanditStore(
     /** Immediate flush (idempotent when clean). */
     suspend fun flushNow() {
         flushMutex.withLock {
-            if (!dirty) return@withLock
-            dirty = false
-            evictIfNeeded()
-            // Persisted arms decay to the moment of the write.
-            val now = clock()
-            decayArms(now)
-            try {
-                val out = LinkedHashMap<String, Arm>()
+            val out: LinkedHashMap<String, Arm>
+            synchronized(stateLock) {
+                if (!dirty) return@withLock
+                dirty = false
+                evictIfNeededLocked()
+                // Persisted arms decay to the moment of the write.
+                val now = clock()
+                decayArmsLocked(now)
+                out = LinkedHashMap(arms.size)
                 for ((key, arm) in arms) {
                     out[key] = Arm(
                         alpha = Math.round(arm.alpha * 100.0) / 100.0,
@@ -255,18 +306,20 @@ class BanditStore(
                         ts = arm.ts,
                     )
                 }
+            }
+            try {
                 kv.set(BANDIT_KV_KEY, out)
             } catch (e: CancellationException) {
-                dirty = true
+                synchronized(stateLock) { dirty = true }
                 throw e
             } catch (_: Exception) {
-                dirty = true // retry on the next flush
+                synchronized(stateLock) { dirty = true } // retry on the next flush
             }
         }
     }
 
-    /** Hard cap with lowest-evidence-first eviction. */
-    private fun evictIfNeeded() {
+    /** Hard cap with lowest-evidence-first eviction. Caller holds stateLock. */
+    private fun evictIfNeededLocked() {
         if (arms.size <= Bandit.ARM_CAP) return
         val entries = arms.entries.sortedBy { it.value.alpha + it.value.beta }
         val excess = arms.size - Bandit.ARM_CAP
@@ -279,9 +332,11 @@ class BanditStore(
             flushJob?.cancel()
             flushJob = null
         }
-        pending.clear()
-        seedQueue.clear()
-        dirty = false
+        synchronized(stateLock) {
+            pending.clear()
+            seedQueue.clear()
+            dirty = false
+        }
     }
 
     /** Test/lab hook — drop all state. */
@@ -290,11 +345,14 @@ class BanditStore(
             flushJob?.cancel()
             flushJob = null
         }
-        arms.clear()
-        pending.clear()
-        seedQueue.clear()
-        hydrated = false
-        dirty = false
-        hydrationFellBack = false
+        synchronized(stateLock) {
+            arms.clear()
+            pending.clear()
+            seedQueue.clear()
+            ready = false
+            hydrated = false
+            dirty = false
+            hydrationFellBack = false
+        }
     }
 }

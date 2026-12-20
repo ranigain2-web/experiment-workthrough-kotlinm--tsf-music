@@ -18,6 +18,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
@@ -549,5 +553,124 @@ class MindbeatBanditTest {
         killed.cancelPendingWrites()
         delay(350)
         assertEquals(0, sets2.get(), "cancelPendingWrites must cancel the scheduled flush")
+    }
+
+    // ── P1 #53 concurrent observe/flush regression locks ─────────────────
+
+    @Test
+    @DisplayName("#53: concurrent observe/bumpExternal + flushNow never throws CME/AIOOBE and finally persists a consistent snapshot")
+    fun p1_53ConcurrentObserveAndFlushIsSafe() {
+        val writes = AtomicInteger(0)
+        val synchronizedStore = java.util.Collections.synchronizedMap(LinkedHashMap<String, Map<String, Arm>>())
+        val kv = object : BanditKV {
+            override suspend fun get(key: String): Map<String, Arm>? =
+                synchronized(synchronizedStore) { synchronizedStore[key] }
+            override suspend fun set(key: String, value: Map<String, Arm>) {
+                writes.incrementAndGet()
+                synchronized(synchronizedStore) { synchronizedStore[key] = value }
+            }
+        }
+        val store = BanditStore(kv, { now }, flushDebounceMs = 60_000)
+        runBlocking { store.hydrate() }
+        // Pre-populate above the 2000-arm cap so every flush runs eviction.
+        for (i in 0 until Bandit.ARM_CAP - 100) {
+            store.bumpExternal("a:seed-$i", 1.0, 0.0)
+        }
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val start = CountDownLatch(1)
+        val observers = 6
+        val pool = Executors.newFixedThreadPool(observers + 1)
+        try {
+            repeat(observers) { t ->
+                pool.submit {
+                    start.await()
+                    try {
+                        for (i in 0 until 220) {
+                            store.observe(
+                                listenOf(
+                                    ListenGrade.COMPLETED,
+                                    "t-race-$t-$i",
+                                    "race artist $t-$i",
+                                    ts = now,
+                                ),
+                            )
+                            store.bumpExternal("s:race:$t:$i", 0.5, 0.5)
+                            // Snapshot while concurrent writers mutate must be safe.
+                            val snap = store.snapshot()
+                            assertTrue(snap.isNotEmpty() || store.size == 0)
+                        }
+                    } catch (t: Throwable) {
+                        failures.add(t)
+                    }
+                }
+            }
+            pool.submit {
+                start.await()
+                try {
+                    for (i in 0 until 220) {
+                        runBlocking { store.flushNow() }
+                    }
+                } catch (t: Throwable) {
+                    failures.add(t)
+                }
+            }
+            start.countDown()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS), "race threads must finish")
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue(failures.isEmpty(), "concurrent observe/flush threw: ${failures.map { it::class.java.name + ":" + it.message }}")
+        runBlocking { store.flushNow() }
+        assertTrue(store.size <= Bandit.ARM_CAP, "eviction must keep armCap: size=${store.size}")
+        val persisted = synchronized(synchronizedStore) { synchronizedStore["banditArms"] }
+        assertNotNull(persisted)
+        assertTrue(persisted!!.isNotEmpty())
+        assertTrue(writes.get() > 0, "flush must persist writes: ${writes.get()}")
+        // A defensive snapshot cannot mutate the store.
+        val snap = store.snapshot()
+        snap.values.forEach { it.alpha = 999.0 }
+        val firstKey = store.snapshot().keys.first()
+        assertTrue(store.arm(firstKey)!!.alpha != 999.0, "snapshot must not expose live mutable arms")
+    }
+
+    @Test
+    @DisplayName("#53: failed KV write leaves dirty and a concurrent bump during the write is never lost")
+    fun p1_53FailedFlushRetainsDirtyAndConcurrentBump() {
+        val gate = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        var failNext = true
+        var writes = 0
+        var persisted: Map<String, Arm>? = null
+        val kv = object : BanditKV {
+            override suspend fun get(key: String): Map<String, Arm>? = null
+            override suspend fun set(key: String, value: Map<String, Arm>) {
+                entered.complete(Unit)
+                if (failNext) {
+                    gate.await()
+                    throw IllegalStateException("disk full")
+                }
+                writes += 1
+                persisted = value
+            }
+        }
+        val store = BanditStore(kv, { now }, flushDebounceMs = 60_000)
+        runBlocking {
+            store.hydrate()
+            store.bumpExternal("a:before", 2.0, 0.0)
+            val flushing = launch(Dispatchers.Default) { store.flushNow() }
+            entered.await()
+            // While the write is suspended, another signal arrives.
+            store.bumpExternal("a:during", 4.0, 0.0)
+            gate.complete(Unit)
+            flushing.join()
+            // The failed write restored dirty, so a retry persists BOTH bumps.
+            failNext = false
+            store.flushNow()
+        }
+        assertEquals(1, writes)
+        assertNotNull(persisted)
+        assertEquals(3.0, persisted!!["a:before"]!!.alpha, 1e-9)
+        assertEquals(5.0, persisted["a:during"]!!.alpha, 1e-9)
     }
 }
