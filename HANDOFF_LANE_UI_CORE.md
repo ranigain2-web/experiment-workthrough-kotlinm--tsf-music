@@ -329,3 +329,49 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     (3) `PseudoVisualizer` behind art belongs to the D28 real-FFT visualizer
     wave (other lane), not ui-core. Integration provider still must back
     `intelligenceEnabled()` and the four shuffle/repeat env members.
+
+- 2026-12-20T13:12Z — **Sixth adversarial audit — F24 Player artwork stamp,
+  title section and double-tap heart burst parity (Red→Green proven).**
+  - **Defects found vs `src/screens/PlayerScreen.tsx` lines 967–1043 and
+    1730–1761, 1795 (`burstHeart`, `stamp`, `titleSection`, `title`,
+    `likeBtn`):**
+    (a) artwork had no rotated acid resolution stamp — now an outer art wrapper
+    positions a 58dp square stamp -14dp top/right of the card (`player-artwork-stamp`)
+    with the 8° rotated acid box, 2dp ink border, centered 8sp/11 lineHeight
+    mono `TSF\n320\nKBPS` (switches to `TSF\n96\nSAVER` under `dataSaver`);
+    (b) title block was 17sp Archivo bold on paper2 with 36dp like button —
+    now 28sp/28 lineHeight `PulseFonts.display` title letterSpacing -0.2,
+    maxLines 2, 11sp ink60 subtitle marginTop 8 letterSpacing 0.8, section
+    `player-title-section` marginTop 22 + 2dp ink bottom divider + paddingBottom
+    14, and a 40dp paper/orange 2dp ink-bordered like button;
+    (c) double-tap unlike had no overlay feedback — now `toggleLikeOnArt`
+    snapshots pre-toggle favorite state, launches a 640ms `Animatable`
+    opacity [0,1,0] / scale [0.5,1.15,1.6] / translateY 0→-46dp orange
+    74sp heart (`player-art-burst`, broken heart `💔` when unliking, `♥` when
+    liking), while older burst coroutines are cancelled by the keyed
+    `LaunchedEffect(burstSeq)`; `internal object PlayerArtworkSpec` exposes
+    the wired dimensions/timings.
+  - **Red→Green proof:** two new tests added first in `PlayerScreenTest.kt`
+    (`F24_player_artworkStampTitleSectionAndHeartBurst` failed pre-impl at
+    missing `player-artwork-stamp`; `F24_player_artworkStampShowsSaverBadge`
+    failed pre-impl at missing stamp) — both pass post-implementation, locking
+    stamp bounds/offset/text, title `GetTextLayoutResult` style, 40dp like
+    bounds, burst lifetime (exists immediately, gone after 700ms), favorite
+    toggle counts and unliking broken-heart burst.
+  - **Verification (real output):** lane
+    `./gradlew :feature:core:testDebugUnitTest --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL (13 XML / **127 tests**, 0 failed, 0 skipped); full
+    `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL; `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, JUnit **458 passed / 458 total**
+    (0 failed, 0 skipped, 73 XML reports), F `21/32`, total `146/220`.
+  - **Residual / next bounded task:** (1) next UI-only F24 Player slice: top
+    bar parity (`topRow` marginBottom 18 + 2dp ink border + paddingBottom 10,
+    38dp paper chev/list buttons, orange nested `TSF MUSIC` kicker) and main
+    scroll content horizontal padding 24 (currently 18 on most rows),
+    progressSection marginTop 18; (2) queue-sheet SMART VOL / HAPTICS / GENRE
+    pills + smartShuffle/autoplay persistence require a provider contract
+    extension; (3) VIBE strip needs `sessionReadout`/`vibeShift` provider
+    seam; (4) `PseudoVisualizer` behind art belongs to the D28 real-FFT
+    visualizer wave (other lane). Integration provider still must back
+    `intelligenceEnabled()` and the four shuffle/repeat env members.

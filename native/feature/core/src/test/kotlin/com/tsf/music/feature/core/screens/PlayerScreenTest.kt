@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import com.tsf.music.core.designsystem.CssColor
 import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.designsystem.Windowing
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.PlaybackSnapshot
@@ -1119,5 +1120,82 @@ class PlayerScreenTest : PulseComposeBase() {
         val aura = compose.onNodeWithTag("aura-visualizer", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertEquals(rootW, (aura.right - aura.left).value, 0.5f)
         assertEquals(rootH, (aura.bottom - aura.top).value, 0.5f)
+    }
+
+    @Test
+    fun F24_player_artworkStampTitleSectionAndHeartBurst() {
+        val active = fixtureTrack("x1", title = "Big Title", artist = "Artist X", album = "Album X")
+        val env = playerEnv(track = active)
+        var clock = 1_000_000L
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {}, now = { clock })
+        }
+        settle()
+
+        // Rotated acid stamp: 58dp, 2dp ink border, top/right -14dp, TSF/320/KBPS.
+        compose.onNodeWithTag("player-artwork-stamp", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("TSF\n320\nKBPS", useUnmergedTree = true).assertExists()
+        val art = compose.onNodeWithTag("player-artwork").getUnclippedBoundsInRoot()
+        val stamp = compose.onNodeWithTag("player-artwork-stamp", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(58f, (stamp.right - stamp.left).value, 0.5f)
+        assertEquals(58f, (stamp.bottom - stamp.top).value, 0.5f)
+        assertEquals(art.top.value - 14f, stamp.top.value, 1.5f)
+        assertEquals(art.right.value + 14f, stamp.right.value, 1.5f)
+
+        // Title section: 28sp/28 lineHeight display title, 40dp like button.
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("BIG TITLE").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(titleLayouts)
+        }
+        val titleStyle = titleLayouts.single().layoutInput.style
+        assertEquals(28f, titleStyle.fontSize.value, 0.01f)
+        assertEquals(28f, titleStyle.lineHeight.value, 0.01f)
+        assertEquals(-0.2f, titleStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseFonts.display, titleStyle.fontFamily)
+        compose.onNodeWithTag("player-title-section").assertExists()
+        val like = compose.onNodeWithTag("player-like-btn").getUnclippedBoundsInRoot()
+        assertEquals(40f, (like.right - like.left).value, 0.5f)
+        assertEquals(40f, (like.bottom - like.top).value, 0.5f)
+
+        // Single tap arms the double-tap window but never bursts.
+        compose.onNodeWithTag("player-artwork").performClick()
+        settle()
+        compose.onNodeWithTag("player-art-burst", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(0, env.toggledFavorites.size)
+
+        // Second tap inside 320ms likes + shows the orange heart burst for 640ms.
+        clock += 100L
+        compose.onNodeWithTag("player-artwork").performClick()
+        settle()
+        assertEquals(1, env.toggledFavorites.size)
+        compose.onNodeWithTag("player-art-burst", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("\u2665", useUnmergedTree = true).assertCountEquals(2)
+        advance(700L)
+        compose.onNodeWithTag("player-art-burst", useUnmergedTree = true).assertDoesNotExist()
+        compose.onAllNodesWithText("\u2665", useUnmergedTree = true).assertCountEquals(1)
+
+        // Unliking double-tap snapshots the pre-toggle state: broken-heart burst.
+        clock += 1000L
+        compose.onNodeWithTag("player-artwork").performClick()
+        settle()
+        clock += 100L
+        compose.onNodeWithTag("player-artwork").performClick()
+        settle()
+        assertEquals(2, env.toggledFavorites.size)
+        compose.onNodeWithTag("player-art-burst", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("\uD83D\uDC94", useUnmergedTree = true).assertExists()
+        advance(700L)
+        compose.onNodeWithTag("player-art-burst", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun F24_player_artworkStampShowsSaverBadge() {
+        val env = playerEnv(track = fixtureTrack("s1", title = "Saver Song"))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {}, dataSaver = true)
+        }
+        settle()
+        compose.onNodeWithTag("player-artwork-stamp", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("TSF\n96\nSAVER", useUnmergedTree = true).assertExists()
     }
 }

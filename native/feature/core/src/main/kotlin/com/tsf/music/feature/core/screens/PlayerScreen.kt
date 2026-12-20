@@ -1,5 +1,8 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +63,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -227,6 +231,25 @@ private fun PlayerArtWash(uri: String) {
     }
 }
 
+/** F24 artwork contract from `src/screens/PlayerScreen.tsx` lines 967-1043:
+ *  rotated 58dp acid `TSF/320/KBPS` (or `TSF/96/SAVER`) stamp hanging -14dp
+ *  off the top-right of the art card, 28sp/28 display title over a 2dp ink
+ *  divider, 40dp like button, and the 640ms double-tap heart burst. */
+internal object PlayerArtworkSpec {
+    const val STAMP_SIZE_DP = 58
+    const val STAMP_OFFSET_DP = 14
+    const val STAMP_ROTATION_DEG = 8f
+    const val BURST_DURATION_MS = 640
+    const val BURST_HEART_SP = 74
+    const val TITLE_SIZE_SP = 28
+    const val TITLE_LINE_HEIGHT_SP = 28
+    const val TITLE_LETTER_SPACING_SP = -0.2f
+    const val TITLE_SECTION_MARGIN_TOP_DP = 22
+    const val TITLE_SECTION_PADDING_BOTTOM_DP = 14
+    const val LIKE_BUTTON_SIZE_DP = 40
+    const val BURST_RISE_DP = 46f
+}
+
 /**
  * PULSE Now Playing: artwork + aura + double-tap like, striped progress
  * with long-press bookmark dots, 66dp ink play control, SingAlong lyrics
@@ -280,6 +303,10 @@ fun PlayerScreen(
     var tagNote by remember { mutableStateOf("") }
     var memoryReload by remember { mutableIntStateOf(0) }
     var lastArtTap by remember { mutableLongStateOf(0L) }
+    var burstOn by remember { mutableStateOf(false) }
+    var burstFav by remember { mutableStateOf(false) }
+    var burstSeq by remember { mutableIntStateOf(0) }
+    val burstProgress = remember { Animatable(0f) }
     var surpriseBusy by remember { mutableStateOf(false) }
     var intelOff by remember { mutableStateOf(false) }
 
@@ -350,6 +377,19 @@ fun PlayerScreen(
         } catch (e: Exception) {
             false
         }
+    }
+
+    LaunchedEffect(burstSeq) {
+        if (burstSeq == 0) return@LaunchedEffect
+        burstProgress.snapTo(0f)
+        burstProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = PlayerArtworkSpec.BURST_DURATION_MS,
+                easing = FastOutSlowInEasing,
+            ),
+        )
+        burstOn = false
     }
 
     LaunchedEffect(active?.id, memoryReload) {
@@ -480,6 +520,9 @@ fun PlayerScreen(
         val t = now()
         if (isDoubleTap(t, lastArtTap)) {
             lastArtTap = 0L
+            burstFav = favorites.contains(track.id)
+            burstOn = true
+            burstSeq += 1
             scope.launch { env.toggleFavorite(track) }
         } else {
             lastArtTap = t
@@ -691,60 +734,137 @@ fun PlayerScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(artSize)
-                            .hardShadow(8.dp, PulseColors.ink)
-                            .border(2.5.dp, PulseColors.ink)
-                            .clickable { toggleLikeOnArt() }
-                            .testTag("player-artwork")
-                            .semantics { contentDescription = "Now playing artwork. Double-tap to like or unlike this song." },
-                    ) {
-                        if (active != null) {
-                            Artwork(
-                                uri = active.artwork,
-                                seed = active.id,
-                                size = artSize,
-                                bordered = false,
-                            )
-                        } else {
-                            Artwork(uri = "", seed = "none", size = artSize, bordered = false)
+                    Box(modifier = Modifier.size(artSize)) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .hardShadow(8.dp, PulseColors.ink)
+                                .border(2.5.dp, PulseColors.ink)
+                                .clickable { toggleLikeOnArt() }
+                                .testTag("player-artwork")
+                                .semantics { contentDescription = "Now playing artwork. Double-tap to like or unlike this song." },
+                        ) {
+                            if (active != null) {
+                                Artwork(
+                                    uri = active.artwork,
+                                    seed = active.id,
+                                    size = artSize,
+                                    bordered = false,
+                                )
+                            } else {
+                                Artwork(uri = "", seed = "none", size = artSize, bordered = false)
+                            }
+                            if (burstOn && active != null) {
+                                val p = burstProgress.value
+                                val alpha = if (p <= 0.25f) p / 0.25f else (1f - p) / 0.75f
+                                val scale = if (p <= 0.25f) {
+                                    0.5f + (1.15f - 0.5f) * (p / 0.25f)
+                                } else {
+                                    1.15f + (1.6f - 1.15f) * ((p - 0.25f) / 0.75f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .graphicsLayer {
+                                            this.alpha = alpha
+                                            scaleX = scale
+                                            scaleY = scale
+                                            translationY = -PlayerArtworkSpec.BURST_RISE_DP.dp.toPx() * p
+                                        }
+                                        .testTag("player-art-burst"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (burstFav) "\uD83D\uDC94" else "\u2665",
+                                        color = PulseColors.orange,
+                                        fontSize = PlayerArtworkSpec.BURST_HEART_SP.sp,
+                                    )
+                                }
+                            }
+                        }
+                        // Rotated acid stamp hangs 14dp off the top-right of
+                        // the card (58dp square, 2dp ink border, 8 degrees).
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(
+                                    x = PlayerArtworkSpec.STAMP_OFFSET_DP.dp,
+                                    y = (-PlayerArtworkSpec.STAMP_OFFSET_DP).dp,
+                                )
+                                .size(PlayerArtworkSpec.STAMP_SIZE_DP.dp)
+                                .testTag("player-artwork-stamp"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { rotationZ = PlayerArtworkSpec.STAMP_ROTATION_DEG }
+                                    .background(PulseColors.acid)
+                                    .border(2.dp, PulseColors.ink),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (dataSaver) "TSF\n96\nSAVER" else "TSF\n320\nKBPS",
+                                    color = PulseColors.ink,
+                                    fontFamily = PulseFonts.spaceMono,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 8.sp,
+                                    lineHeight = 11.sp,
+                                    letterSpacing = 0.8.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = PlayerArtworkSpec.TITLE_SECTION_MARGIN_TOP_DP.dp)
+                        .drawBehind {
+                            val stroke = 2.dp.toPx()
+                            val y = size.height - stroke / 2f
+                            drawLine(
+                                color = PulseColors.ink,
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = stroke,
+                            )
+                        }
+                        .padding(bottom = PlayerArtworkSpec.TITLE_SECTION_PADDING_BOTTOM_DP.dp)
+                        .testTag("player-title-section"),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = (active?.title ?: "NOTHING PLAYING").uppercase(Locale.ROOT),
                             color = PulseColors.ink,
-                            fontFamily = PulseFonts.archivo,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
+                            fontFamily = PulseFonts.display,
+                            fontSize = PlayerArtworkSpec.TITLE_SIZE_SP.sp,
+                            lineHeight = PlayerArtworkSpec.TITLE_LINE_HEIGHT_SP.sp,
+                            letterSpacing = PlayerArtworkSpec.TITLE_LETTER_SPACING_SP.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         MonoText(
                             text = active?.let { "${it.artist.uppercase(Locale.ROOT)} \u00B7 ${it.album.orEmpty().uppercase(Locale.ROOT)}" } ?: "\u2014",
-                            modifier = Modifier.padding(top = 5.dp),
+                            modifier = Modifier.padding(top = 8.dp),
                             size = 11.sp,
                             color = PulseColors.ink60,
+                            letterSpacing = 0.8.sp,
                             maxLines = 1,
                         )
                     }
                     val isFav = active != null && favorites.contains(active.id)
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .background(if (isFav) PulseColors.orange else PulseColors.paper2)
+                            .size(PlayerArtworkSpec.LIKE_BUTTON_SIZE_DP.dp)
+                            .background(if (isFav) PulseColors.orange else PulseColors.paper)
                             .border(2.dp, PulseColors.ink)
                             .clickable(enabled = active != null) {
                                 active?.let { t -> scope.launch { env.toggleFavorite(t) } }
