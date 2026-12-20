@@ -364,6 +364,10 @@ fun LibraryScreen(
             onOpenAlbum(item.title, item.tracks)
             return
         }
+        if (item.kind == "track") {
+            onOpenAlbum(item.title, item.tracks)
+            return
+        }
     }
 
     Box(modifier = modifier.fillMaxSize().background(PulseColors.paper).testTag("library-screen")) {
@@ -535,11 +539,14 @@ fun LibraryScreen(
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
+                            .padding(vertical = 8.dp)
                             .testTag("library-grid"),
                     ) {
                         val cell = LibrarySpec.gridCellWidth(maxWidth.value.toInt()).coerceAtLeast(80).dp
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                             items.chunked(2).forEach { pair ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     pair.forEach { item ->
@@ -605,7 +612,7 @@ fun LibraryScreen(
             )
         }
 
-        if (chip == LibraryChip.PLAYLISTS && (current?.playlists?.size ?: 0) <= 1) {
+        if (chip == LibraryChip.PLAYLISTS && (current?.playlists?.size ?: 0) == 0) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

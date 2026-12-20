@@ -225,11 +225,15 @@ fun HomeScreen(
             }
             if (shown.quickTracks.isNotEmpty()) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
-                        SectionLabel("THE QUICK STACK")
-                        Spacer(Modifier.height(8.dp))
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val tileWidth = homeQuickTileWidth(maxWidth.value.toInt()).coerceAtLeast(80).dp
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                    ) {
+                        val tileWidth = homeQuickTileWidth(maxWidth.value.toInt()).coerceAtLeast(80).dp
+                        Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                            SectionLabel("THE QUICK STACK")
+                            Spacer(Modifier.height(8.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 shown.quickTracks.chunked(2).forEachIndexed { rowIdx, row ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {

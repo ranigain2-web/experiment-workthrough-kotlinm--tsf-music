@@ -2,6 +2,7 @@ package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeSearchSource
@@ -111,7 +113,8 @@ class SearchScreenTest : PulseComposeBase() {
         compose.onNodeWithText("THE LINE THAT MATCHED").assertExists()
         compose.onNodeWithTag("partial-artist").assertExists()
         compose.onNodeWithText("PARTIAL PAL").assertExists()
-        compose.onAllNodesWithTag("reason-chip", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithTag("reason-chip", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("track-row").assertCountEquals(1)
         compose.onNodeWithTag("your-notes-section").assertExists()
         compose.onAllNodesWithTag("note-hit-row").assertCountEquals(2)
         compose.onNodeWithText("NOTE ALPHA").assertExists()
@@ -261,6 +264,7 @@ class SearchScreenTest : PulseComposeBase() {
         assertEquals(SearchSourceFilter.YOUTUBE, source.calls[2].source)
         assertEquals(SearchMode.KEYWORD, source.calls[2].mode)
         compose.onNodeWithTag("search-zero").assertExists()
+        compose.onNodeWithTag("zero-try-youtube").assertDoesNotExist()
 
         compose.onNodeWithTag("zero-file-vibe").performClick()
         settle()
@@ -336,5 +340,95 @@ class SearchScreenTest : PulseComposeBase() {
         assertEquals(listOf("bollywood hits", "alpha"), recentsChanges.last())
         compose.onNodeWithTag("search-top-result").assertExists()
         assertTrue(compose.onAllNodesWithText("Mode Song").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h1600dp")
+    fun F18_search_browseGridUsesWindowWidthColumnsAt720dp() {
+        val source = FakeSearchSource()
+        setPulseContent {
+            SearchScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+            )
+        }
+        settle()
+        compose.onAllNodesWithTag("stack-chip").assertCountEquals(18)
+        val first = compose.onAllNodesWithTag("stack-chip")[0].getUnclippedBoundsInRoot()
+        val third = compose.onAllNodesWithTag("stack-chip")[2].getUnclippedBoundsInRoot()
+        val fourth = compose.onAllNodesWithTag("stack-chip")[3].getUnclippedBoundsInRoot()
+        // window 720dp => browseColumnsFor=4 capped at 3 => first row has 3 tiles
+        assertEquals(first.top.value, third.top.value, 0.01f)
+        assertTrue(fourth.top.value > first.top.value)
+    }
+
+    @Test
+    fun F18_search_suggestionsRequireTwoCharsHideInVibeAndClearOnSearch() {
+        val source = FakeSearchSource(
+            suggestionsHook = { q -> listOf(SearchSuggestion("$q suggestion", topQuery = true)) },
+            searchHook = { SearchOutcome(tracks = listOf(fixtureTrack("s1", title = "One")), verifiedCount = 1, hasMore = false) },
+        )
+        setPulseContent {
+            SearchScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                initialQuery = "a",
+            )
+        }
+        advance(200)
+        assertTrue(source.suggestionQueries.isEmpty())
+        compose.onAllNodesWithTag("search-suggest-rail").assertCountEquals(0)
+
+        compose.onNodeWithTag("search-input").performTextReplacement("ab")
+        advance(130)
+        settle()
+        assertEquals(listOf("ab"), source.suggestionQueries)
+        compose.onNodeWithTag("search-suggest-rail").assertExists()
+
+        compose.onNodeWithTag("search-mode-vibe").performClick()
+        settle()
+        compose.onAllNodesWithTag("search-suggest-rail").assertCountEquals(0)
+        advance(200)
+        assertEquals(listOf("ab"), source.suggestionQueries)
+
+        compose.onNodeWithTag("search-mode-keyword").performClick()
+        settle()
+        compose.onNodeWithTag("search-input").performTextReplacement("abc")
+        advance(130)
+        settle()
+        assertEquals(listOf("ab", "abc"), source.suggestionQueries)
+        compose.onNodeWithTag("search-suggest-rail").assertExists()
+        advance(700)
+        assertTrue(source.calls.any { it.query == "abc" })
+        compose.onAllNodesWithTag("search-suggest-rail").assertCountEquals(0)
+    }
+
+    @Test
+    fun F18_search_topResultIsNotDuplicatedInRowsAndRowsKeepOriginalIndex() {
+        val top = fixtureTrack("t1", title = "Top Song", artist = "Artist One").copy(reason = "top reason")
+        val second = fixtureTrack("t2", title = "Second Song", artist = "Artist Two").copy(reason = "second reason")
+        val source = FakeSearchSource(
+            searchHook = { SearchOutcome(tracks = listOf(top, second), verifiedCount = 2, hasMore = false) },
+        )
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        setPulseContent {
+            SearchScreen(
+                source = source,
+                onPlay = { list, i -> plays += list to i },
+                onOpenCollection = {},
+                initialQuery = "q",
+            )
+        }
+        advance(750)
+        settle()
+        compose.onNodeWithTag("search-top-result").assertExists()
+        compose.onAllNodesWithText("Top Song").assertCountEquals(1)
+        compose.onAllNodesWithTag("track-row").assertCountEquals(1)
+        compose.onAllNodesWithTag("reason-chip", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("track-row")[0].performClick()
+        settle()
+        assertEquals(listOf(listOf(top, second) to 1), plays)
     }
 }
