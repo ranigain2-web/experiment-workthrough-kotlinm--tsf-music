@@ -883,6 +883,13 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("sleep-option-30").performClick()
         settle()
         settle()
+        // TS keeps the sheet open after arming: live countdown subtitle and
+        // the selected option stays highlighted until the user closes it.
+        compose.onNodeWithTag("sleep-sheet").assertExists()
+        compose.onNodeWithText("MUSIC STOPS IN 30 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithTag("sleep-option-30").assertIsSelected()
+        compose.onNodeWithTag("sleep-sheet-close").performClick()
+        settle()
         compose.onNodeWithTag("sleep-sheet").assertDoesNotExist()
         compose.onNodeWithText("SLEEP \u00B7 30M").assertExists()
 
@@ -904,6 +911,7 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("sleep-off").performClick()
         settle()
         compose.onNodeWithText("THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE").assertExists()
+        compose.onNodeWithTag("sleep-off").assertIsNotSelected()
         clock = start + 31 * 60_000L
         advance(300)
         assertEquals(listOf<AudioCommand>(AudioCommand.Pause), env.controller.commands)
@@ -1572,5 +1580,126 @@ class PlayerScreenTest : PulseComposeBase() {
         assertEquals(10f, indexStyle.fontSize.value, 0.01f)
         assertEquals(FontWeight.Bold, indexStyle.fontWeight)
         assertEquals(PulseColors.ink40, indexStyle.color)
+    }
+
+    @Test
+    fun F24_player_sleepAndFocusSheetChromeParity() {
+        val active = fixtureTrack("sf", title = "Sheet Song")
+        val env = playerEnv(track = active, isPlaying = true)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+
+        // Open queue → sleep timer from the pill.
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-pill-btn").performClick()
+        settle()
+
+        // sleepSheet: bottom-anchored paper sheet, 3dp ink top rule,
+        // 16/20/24 padding (not a centered shadowed dialog).
+        val sleepSheet = compose.onNodeWithTag("sleep-sheet").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, sleepSheet.left.value, 0.5f)
+        assertEquals(root.right.value, sleepSheet.right.value, 0.5f)
+        assertEquals(root.bottom.value, sleepSheet.bottom.value, 0.5f)
+        val sleepTopRule = compose.onNodeWithTag("sleep-sheet-top-rule").getUnclippedBoundsInRoot()
+        assertEquals(sleepSheet.top.value, sleepTopRule.top.value, 0.5f)
+        assertEquals(3f, (sleepTopRule.bottom - sleepTopRule.top).value, 0.5f)
+        val sleepHeader = compose.onNodeWithTag("sleep-sheet-header").getUnclippedBoundsInRoot()
+        assertEquals(sleepSheet.top.value + 3f + 16f, sleepHeader.top.value, 1.5f)
+        val sleepClose = compose.onNodeWithTag("sleep-sheet-close").getUnclippedBoundsInRoot()
+        assertEquals(38f, (sleepClose.right - sleepClose.left).value, 0.5f)
+        assertEquals(38f, (sleepClose.bottom - sleepClose.top).value, 0.5f)
+        assertEquals(root.right.value - 20f, sleepClose.right.value, 1.5f)
+
+        // Header title 18sp Archivo Black uppercase, subtitle 9.5 ink60
+        // ls 0.8 sitting 3dp under the title.
+        val sleepTitle = compose.onNodeWithTag("sleep-sheet-title").getUnclippedBoundsInRoot()
+        val sleepTitleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("sleep-sheet-title")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(sleepTitleLayouts) }
+        val sleepTitleStyle = sleepTitleLayouts.single().layoutInput.style
+        assertEquals(18f, sleepTitleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, sleepTitleStyle.fontFamily)
+        val sleepSubBounds = compose.onNodeWithTag("sleep-sheet-subtitle").getUnclippedBoundsInRoot()
+        assertEquals(sleepTitle.bottom.value + 3f, sleepSubBounds.top.value, 1.5f)
+        val sleepSubLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("sleep-sheet-subtitle")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(sleepSubLayouts) }
+        val sleepSubStyle = sleepSubLayouts.single().layoutInput.style
+        assertEquals(9.5f, sleepSubStyle.fontSize.value, 0.01f)
+        assertEquals(0.8f, sleepSubStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, sleepSubStyle.color)
+
+        // sleepOpts: paddingTop 14, wrap gap 8, options 2dp ink borders with
+        // 14×10 padding and 11sp bold labels (TURN OFF in ink40).
+        val opt15 = compose.onNodeWithTag("sleep-option-15").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 20f, opt15.left.value, 1.5f)
+        assertEquals(sleepHeader.bottom.value + 14f, opt15.top.value, 1.5f)
+        val opt30 = compose.onNodeWithTag("sleep-option-30").getUnclippedBoundsInRoot()
+        assertEquals(opt15.right.value + 8f, opt30.left.value, 1.5f)
+        compose.onNodeWithTag("sleep-option-15").assertIsNotSelected()
+        compose.onNodeWithTag("sleep-off").assertIsNotSelected()
+        val optLabelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("15 MIN", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(optLabelLayouts) }
+        val optLabelStyle = optLabelLayouts.single().layoutInput.style
+        assertEquals(11f, optLabelStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, optLabelStyle.fontWeight)
+        assertEquals(PulseColors.ink, optLabelStyle.color)
+        val offLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("TURN OFF", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(offLayouts) }
+        val offStyle = offLayouts.single().layoutInput.style
+        assertEquals(11f, offStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.ink40, offStyle.color)
+
+        // Arming keeps the sheet open and lights the selected option.
+        compose.onNodeWithTag("sleep-option-30").performClick()
+        settle()
+        compose.onNodeWithText("MUSIC STOPS IN 30 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithTag("sleep-option-30").assertIsSelected()
+        compose.onNodeWithTag("sleep-sheet-close").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-sheet").assertDoesNotExist()
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+
+        // Focus sheet shares the same bottom-sheet chrome; default 25 MIN
+        // is the acid-selected option.
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        val focusSheet = compose.onNodeWithTag("focus-sheet").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, focusSheet.left.value, 0.5f)
+        assertEquals(root.right.value, focusSheet.right.value, 0.5f)
+        assertEquals(root.bottom.value, focusSheet.bottom.value, 0.5f)
+        val focusTopRule = compose.onNodeWithTag("focus-sheet-top-rule").getUnclippedBoundsInRoot()
+        assertEquals(3f, (focusTopRule.bottom - focusTopRule.top).value, 0.5f)
+        val focusHeader = compose.onNodeWithTag("focus-sheet-header").getUnclippedBoundsInRoot()
+        assertEquals(focusSheet.top.value + 3f + 16f, focusHeader.top.value, 1.5f)
+        val focusClose = compose.onNodeWithTag("focus-sheet-close").getUnclippedBoundsInRoot()
+        assertEquals(38f, (focusClose.right - focusClose.left).value, 0.5f)
+        assertEquals(root.right.value - 20f, focusClose.right.value, 1.5f)
+        val focusTitleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("focus-sheet-title")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(focusTitleLayouts) }
+        val focusTitleStyle = focusTitleLayouts.single().layoutInput.style
+        assertEquals(18f, focusTitleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, focusTitleStyle.fontFamily)
+        compose.onNodeWithText(
+            "QUEUES CALM MUSIC (WHEN THE CATALOG HAS SOME) AND STRIPS THE SCREEN \u2014 AT ZERO THE VOLUME FADES TO SILENCE",
+        ).assertExists()
+        val focusOpt15 = compose.onNodeWithTag("focus-option-15").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 20f, focusOpt15.left.value, 1.5f)
+        assertEquals(focusHeader.bottom.value + 14f, focusOpt15.top.value, 1.5f)
+        val focusOpt25 = compose.onNodeWithTag("focus-option-25").getUnclippedBoundsInRoot()
+        assertEquals(focusOpt15.right.value + 8f, focusOpt25.left.value, 1.5f)
+        compose.onNodeWithTag("focus-option-15").assertIsNotSelected()
+        compose.onNodeWithTag("focus-option-25").assertIsSelected()
+        compose.onNodeWithTag("focus-sheet-close").performClick()
+        settle()
+        compose.onNodeWithTag("focus-sheet").assertDoesNotExist()
     }
 }

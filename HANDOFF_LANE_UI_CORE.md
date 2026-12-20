@@ -524,3 +524,51 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     instead of capture-after-2s; `PseudoVisualizer` behind art belongs to the
     D28 real-FFT wave. Integration provider still must back
     `intelligenceEnabled()` and the four shuffle/repeat env members.
+
+- 2026-12-20T13:48Z — **Tenth adversarial audit — F24 Player sleep/focus
+  bottom-sheet chrome parity (Red→Green proven; committed).**
+  - **Defects fixed vs `src/screens/PlayerScreen.tsx` lines 1528–1609 and
+    styles 1718–1729, 1987–2002, 2059–2084 (`sleepSheet`, `sleepOpts`,
+    `sleepOpt`, `sleepOptOn`, `queueHeaderRow`, `queueHeader`, `chevBtn`):**
+    (a) both sheets used the generic centered, shadowed `SheetCard` dialog
+    with a 2dp border, 20sp title, 30dp close button, no subtitle, and no top
+    rule; now they are bottom-anchored full-width paper sheets with a
+    full-bleed 3dp ink top rule (`sleep-sheet-top-rule` /
+    `focus-sheet-top-rule`), 16/20/24 padding, 18sp Archivo Black uppercase
+    title (`SLEEP TIMER` / `FOCUS`), a 9.5 ink60 ls0.8 subtitle 3dp below
+    (`QUEUE WAVES GOODNIGHT…` / live `MUSIC STOPS IN N MIN · FADES THE LAST
+    8S` / focus explanation), a 2dp ink header bottom rule with 10dp
+    paddingBottom, and a 38dp paper/2dp-ink close button with 16sp glyph;
+    (b) options were fixed-row `PulseActionButton`s (1.5dp border, 10×7
+    padding, 9.5sp labels); now a wrapping `FlowRow` with 14dp top padding
+    and 8dp gaps containing 2dp ink bordered options with 14×10 padding,
+    11sp bold labels, acid-selected state, and ink40 `TURN OFF` for sleep;
+    focus keeps its default 25 MIN acid-selected and closes optimistically
+    on arming like TS `setShowFocus(false)`;
+    (c) arming or cancelling the sleep timer no longer dismisses the sheet —
+    TS keeps it open with the live countdown subtitle and selected option;
+    close is via the sheet close button;
+    (d) removed the now-unused `SheetCard`/`PulseActionButton` helpers.
+  - **Red→Green proof:** added
+    `F24_player_sleepAndFocusSheetChromeParity` and tightened
+    `F24_player_sleepSheetArmsTicksPauseAndCanTurnOff` to expect the sheet to
+    stay open after arming; both failed pre-implementation (missing top
+    rule/header/title/subtitle/close tags and sheet auto-dismiss), then
+    passed post-implementation.
+  - **Verification (real output):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **132 tests**, 0 failed,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL.
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, JUnit **571 passed / 571 total**
+      (0 failed, 0 skipped, 97 XML reports), F `21/32`, total `199/220`.
+  - **Residual / next bounded task:** queue-sheet SMART VOL / HAPTICS / GENRE
+    pills + smartShuffle/autoplay persistence still need provider contract
+    extension; VIBE strip needs `sessionReadout`/`vibeShift`; SAVE foot
+    currently toggles favorite instead of opening the TS `TrackMenu`, and
+    SHARE uses a one-line text fallback instead of capture-after-2s;
+    `PseudoVisualizer` behind art belongs to the D28 real-FFT wave.
+    Integration provider still must back `intelligenceEnabled()` and the four
+    shuffle/repeat env members.

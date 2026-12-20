@@ -1828,36 +1828,32 @@ fun PlayerScreen(
         }
 
         if (showSleep) {
-            SheetCard(testId = "sleep-sheet", title = "Sleep Timer", onClose = { showSleep = false }) {
-                MonoText(
-                    if (sleepArmed) {
-                        "MUSIC STOPS IN ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())} MIN \u00B7 FADES THE LAST 8S"
-                    } else {
-                        "THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE"
-                    },
-                    size = 9.5.sp,
-                    color = PulseColors.ink60,
-                    letterSpacing = 0.8.sp,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SleepTimerSpec.CHOICES_MINUTES.forEach { m ->
-                        PulseActionButton(
-                            label = "$m MIN",
-                            testId = "sleep-option-$m",
-                            active = sleepArmed && sleepState.minutes == m,
-                            onClick = {
-                                sleepEngine.arm(m)
-                                sleepState = sleepEngine.state
-                                showSleep = false
-                            },
-                        )
-                    }
+            PlayerSheetCard(
+                testId = "sleep-sheet",
+                title = "Sleep Timer",
+                subtitle = if (sleepArmed) {
+                    "MUSIC STOPS IN ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())} MIN \u00B7 FADES THE LAST 8S"
+                } else {
+                    "THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE"
+                },
+                onClose = { showSleep = false },
+            ) {
+                SleepTimerSpec.CHOICES_MINUTES.forEach { m ->
+                    SleepOptButton(
+                        label = "$m MIN",
+                        testId = "sleep-option-$m",
+                        active = sleepArmed && sleepState.minutes == m,
+                        onClick = {
+                            sleepEngine.arm(m)
+                            sleepState = sleepEngine.state
+                        },
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                PulseActionButton(
+                SleepOptButton(
                     label = "TURN OFF",
                     testId = "sleep-off",
+                    active = false,
+                    color = PulseColors.ink40,
                     onClick = {
                         sleepEngine.cancel()
                         sleepState = sleepEngine.state
@@ -1867,23 +1863,19 @@ fun PlayerScreen(
         }
 
         if (showFocus) {
-            SheetCard(testId = "focus-sheet", title = "Focus", onClose = { showFocus = false }) {
-                MonoText(
-                    "QUEUES CALM MUSIC (WHEN THE CATALOG HAS SOME) AND STRIPS THE SCREEN \u2014 AT ZERO THE VOLUME FADES TO SILENCE",
-                    size = 9.5.sp,
-                    color = PulseColors.ink60,
-                    letterSpacing = 0.8.sp,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FocusModeSpec.CHOICES_MINUTES.forEach { m ->
-                        PulseActionButton(
-                            label = "$m MIN",
-                            testId = "focus-option-$m",
-                            active = m == FocusModeSpec.DEFAULT_MINUTES,
-                            onClick = { armFocus(m) },
-                        )
-                    }
+            PlayerSheetCard(
+                testId = "focus-sheet",
+                title = "Focus",
+                subtitle = "QUEUES CALM MUSIC (WHEN THE CATALOG HAS SOME) AND STRIPS THE SCREEN \u2014 AT ZERO THE VOLUME FADES TO SILENCE",
+                onClose = { showFocus = false },
+            ) {
+                FocusModeSpec.CHOICES_MINUTES.forEach { m ->
+                    SleepOptButton(
+                        label = "$m MIN",
+                        testId = "focus-option-$m",
+                        active = m == FocusModeSpec.DEFAULT_MINUTES,
+                        onClick = { armFocus(m) },
+                    )
                 }
             }
         }
@@ -1929,35 +1921,27 @@ private fun PlayerControlButton(
 }
 
 @Composable
-private fun PulseActionButton(
+private fun SleepOptButton(
     label: String,
     testId: String,
+    active: Boolean,
+    color: Color = PulseColors.ink,
     onClick: () -> Unit,
-    active: Boolean = false,
-    repeatOne: Boolean = false,
 ) {
+    // sleepOpt: 2dp ink border, 14x10 padding, 11sp bold label, acid if on.
     Box(
         modifier = Modifier
-            .background(if (active) PulseColors.acid else PulseColors.paper2)
-            .border(1.5.dp, PulseColors.ink)
+            .background(if (active) PulseColors.acid else PulseColors.paper)
+            .border(2.dp, PulseColors.ink)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag(testId)
             .semantics {
                 contentDescription = label
                 selected = active
             },
     ) {
-        MonoText(label, size = 9.5.sp, color = PulseColors.ink, bold = true)
-        if (repeatOne) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(7.dp)
-                    .background(PulseColors.orange)
-                    .testTag("player-repeat-one"),
-            )
-        }
+        MonoText(label, size = 11.sp, color = color, bold = true)
     }
 }
 
@@ -2065,13 +2049,18 @@ private fun EngineChip(label: String, testId: String, active: Boolean, onClick: 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BoxScope.SheetCard(
+private fun BoxScope.PlayerSheetCard(
     testId: String,
     title: String,
+    subtitle: String,
     onClose: () -> Unit,
-    content: @Composable () -> Unit,
+    options: @Composable () -> Unit,
 ) {
+    // sleepSheet: bottom sheet, 3dp ink top rule, 16/20/24 padding;
+    // queueHeaderRow: 2dp ink bottom rule + 10dp paddingBottom; chevBtn 38dp;
+    // sleepOpts: FlowRow paddingTop 14, gap 8.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2080,34 +2069,80 @@ private fun BoxScope.SheetCard(
     )
     Box(
         modifier = Modifier
-            .align(Alignment.Center)
-            .padding(horizontal = 24.dp)
+            .align(Alignment.BottomCenter)
             .fillMaxWidth()
-            .hardShadow(4.dp, PulseColors.ink)
             .background(PulseColors.paper)
-            .border(2.dp, PulseColors.ink)
-            .padding(16.dp)
             .testTag(testId),
     ) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(PulseColors.ink)
+                    .testTag("$testId-top-rule"),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
             ) {
-                Text(title, color = PulseColors.ink, fontFamily = PulseFonts.display, fontSize = 20.sp)
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(30.dp)
-                        .border(1.5.dp, PulseColors.ink)
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .drawBehind {
+                            val stroke = 2.dp.toPx()
+                            drawRect(
+                                color = PulseColors.ink,
+                                topLeft = Offset(0f, size.height - stroke),
+                                size = Size(size.width, stroke),
+                            )
+                        }
+                        .testTag("$testId-header")
+                        .padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("\u2715", color = PulseColors.ink, fontSize = 13.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            title.uppercase(Locale.ROOT),
+                            modifier = Modifier.testTag("$testId-title"),
+                            color = PulseColors.ink,
+                            fontFamily = PulseFonts.display,
+                            fontSize = 18.sp,
+                        )
+                        MonoText(
+                            subtitle,
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .testTag("$testId-subtitle"),
+                            size = 9.5.sp,
+                            color = PulseColors.ink60,
+                            letterSpacing = 0.8.sp,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(PulseColors.paper)
+                            .border(2.dp, PulseColors.ink)
+                            .clickable(onClick = onClose)
+                            .testTag("$testId-close"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2715", color = PulseColors.ink, fontSize = 16.sp)
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    options()
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            content()
         }
     }
 }
