@@ -1003,3 +1003,58 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     SHUFFLE / AUTOPLAY / SMART VOL / HAPTICS / GENRE pills to provider state +
     persistence hooks, with Red→Green PlayerScreen tests and hook fakes. No
     push performed (runner owns publication).
+
+- 2026-12-20T15:54Z — **Seventeenth slice — Queue-sheet settings seam and
+  SMART SHUFFLE / AUTOPLAY / SMART VOL / HAPTICS / GENRE pills (Red→Green
+  proven; local checkpoint).**
+  - **Behavior (`contracts/PulseContracts.kt`, `screens/PlayerScreen.kt`):**
+    added in-lane `PulseHapticGenre` (`AUTO`/`UNIFORM`/`OFF`, TS wire strings,
+    `cycled()` auto→uniform→off→auto), `PulsePlayerSettings` with TS store
+    defaults (smart shuffle OFF, autoplay ON, smart volume ON matching
+    `SMART_VOLUME.defaultOn`, full haptics, genre AUTO), and defaulted
+    `PulsePlaybackEnv` hooks `loadPlayerSettings` / `setSmartShuffle` /
+    `setAutoplay` / `setSmartVolume` / `setReducedHaptics` /
+    `setHapticGenreMode` (no `:core:model` change). PlayerScreen hydrates once
+    per env attachment (failed read falls back to defaults; cancellation
+    rethrows), renders SMART VOL / HAPTICS / GENRE `<mode>` pills in TS order
+    after AUTOPLAY/SLEEP, and toggles optimistically through the hooks. HAPTICS
+    is active while `!reducedHaptics`; GENRE is active unless OFF and cycles
+    with the TS `GENRE HAPTICS · <MODE>` toast; SMART SHUFFLE/AUTOPLAY show their
+    TS copy toasts; ordinary write failures keep the optimistic pill and show
+    an honest alert toast, while `CancellationException` propagates.
+  - **Tests:** added `ComponentsPureTest.f24_playerSettingsDefaultsAndHapticGenreCycle`
+    and four `PlayerScreenTest` cases:
+    `F24_player_queueSheetSettingsHydrateFromProvider`,
+    `F24_player_queueSheetSettingsDefaultsAndTogglesPersist`,
+    `F24_player_queueSheetSettingsLoadFailureFallsBackToDefaults`,
+    `F24_player_queueSheetSettingWriteFailureHonestAndCancellationPropagates`.
+    `TestFakes.FakePlaybackEnv` gained settings state, load/write error hooks,
+    and recorded write lists. Red proof before the PlayerScreen wiring:
+    targeted run failed 4/4 (load calls expected 1 vs 0, smart-shuffle writes
+    expected `[true]` vs `[]`, and missing `queue-pill-smart-volume`); green
+    targeted run BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **160 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**770 passed / 770 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:54 UTC`).
+  - **Residual / out-of-lane blockers:** the integration provider must implement
+    the new settings hooks against `TsfStore` / `PlayerControllerCore` (the
+    interface defaults are the documented TS fallback state, not persistence).
+    All earlier residuals remain: Collection/Home/Search/Playlist row
+    active/favorite wiring + TrackMenu long-press; provider wiring for
+    `lookupArtistPhoto` and `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()`; Player SAVE→TrackMenu / SHARE capture-after-2s;
+    VIBE `sessionReadout`/`vibeShift`; `PseudoVisualizer` D28 real-FFT wave;
+    MiniPlayer vertical hitSlop approximation; TS `applyMetaOverride`/
+    `armFlight` seams; F7/F10/F29/F30/F32 are `:app`/integration-level.
+  - **Next bounded task:** add the TS VIBE strip to PlayerScreen with in-lane
+    `PulsePlaybackEnv` session readout/vibe-shift hooks (track-change + 20s
+    refresh, SHIFT ▸ busy state, no-session/success/error toasts, TS
+    `VIBE · <LABEL> · E <pct>%` copy) and focused Red→Green Compose tests. No
+    push performed (runner owns publication).

@@ -14,12 +14,14 @@ import com.tsf.music.feature.core.contracts.FeedPage
 import com.tsf.music.feature.core.contracts.LibraryData
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseCrateSource
+import com.tsf.music.feature.core.contracts.PulseHapticGenre
 import com.tsf.music.feature.core.contracts.PulseHomeData
 import com.tsf.music.feature.core.contracts.PulseHomeSource
 import com.tsf.music.feature.core.contracts.PulseLibrarySource
 import com.tsf.music.feature.core.contracts.PulseLyricsSource
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSearchSource
 import com.tsf.music.feature.core.contracts.SearchMode
@@ -103,6 +105,7 @@ class FakePlaybackEnv(
     override val features: Map<String, Double> = emptyMap(),
     override val pinnedQueueIds: Set<String> = emptySet(),
     var lyricsPayload: LyricsPayload = LyricsPayload(miss = true),
+    initialSettings: PulsePlayerSettings = PulsePlayerSettings(),
 ) : PulsePlaybackEnv {
     override val tuning = MutableStateFlow(false)
     override val optimistic = MutableStateFlow<Track?>(null)
@@ -136,6 +139,16 @@ class FakePlaybackEnv(
     var intelDisabled: Boolean = false
     var intelligenceChecks = 0
     var failIntelligenceCheck = false
+
+    var settings: PulsePlayerSettings = initialSettings
+    var loadSettingsCalls = 0
+    var loadSettingsError: Exception? = null
+    var settingWriteError: Exception? = null
+    val smartShuffleWrites = mutableListOf<Boolean>()
+    val autoplayWrites = mutableListOf<Boolean>()
+    val smartVolumeWrites = mutableListOf<Boolean>()
+    val reducedHapticsWrites = mutableListOf<Boolean>()
+    val hapticGenreWrites = mutableListOf<PulseHapticGenre>()
 
     override suspend fun toggleFavorite(track: Track) {
         toggledFavorites += track
@@ -187,6 +200,42 @@ class FakePlaybackEnv(
         intelligenceChecks += 1
         if (failIntelligenceCheck) throw IllegalStateException("kill switch unreadable")
         return !intelDisabled
+    }
+
+    override suspend fun loadPlayerSettings(): PulsePlayerSettings {
+        loadSettingsCalls += 1
+        loadSettingsError?.let { throw it }
+        return settings
+    }
+
+    override suspend fun setSmartShuffle(on: Boolean) {
+        smartShuffleWrites += on
+        settingWriteError?.let { throw it }
+        settings = settings.copy(smartShuffle = on)
+    }
+
+    override suspend fun setAutoplay(on: Boolean) {
+        autoplayWrites += on
+        settingWriteError?.let { throw it }
+        settings = settings.copy(autoplay = on)
+    }
+
+    override suspend fun setSmartVolume(on: Boolean) {
+        smartVolumeWrites += on
+        settingWriteError?.let { throw it }
+        settings = settings.copy(smartVolume = on)
+    }
+
+    override suspend fun setReducedHaptics(on: Boolean) {
+        reducedHapticsWrites += on
+        settingWriteError?.let { throw it }
+        settings = settings.copy(reducedHaptics = on)
+    }
+
+    override suspend fun setHapticGenreMode(mode: PulseHapticGenre) {
+        hapticGenreWrites += mode
+        settingWriteError?.let { throw it }
+        settings = settings.copy(hapticGenre = mode)
     }
 
     override suspend fun removeFromQueue(trackId: String) {
