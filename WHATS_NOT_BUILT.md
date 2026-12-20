@@ -1,10 +1,10 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-20 17:05 UTC`)
+### Live CI Telemetry (`2026-12-20 17:57 UTC`)
 - **Verified Invariants (from real JUnit XML):** `208 / 220` [███████████░] 95%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:27/32` · `G:1/8`
-- **JUnit Suite:** `848 passed` / `848 total` (`0 failed`, `0 skipped` across 126 XML reports)
+- **JUnit Suite:** `852 passed` / `852 total` (`0 failed`, `0 skipped` across 126 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
