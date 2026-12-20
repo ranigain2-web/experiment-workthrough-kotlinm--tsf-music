@@ -98,6 +98,7 @@ class StatsFidelityPresentationTest {
         topTracks: List<StatsTopTrack> = emptyList(),
         onPlayTopTracks: (List<Track>, Int) -> Unit = { _, _ -> },
         onShareRewind: (String) -> Unit = {},
+        onShareRewindAsync: suspend (String) -> Unit = { onShareRewind(it) },
         timeMachine: HistoricalDay? = null,
         timeMachineLoading: Boolean = false,
     ) {
@@ -120,6 +121,7 @@ class StatsFidelityPresentationTest {
             topTracks = topTracks,
             onPlayTopTracks = onPlayTopTracks,
             onShareRewind = onShareRewind,
+            onShareRewindAsync = onShareRewindAsync,
             timeMachine = timeMachine,
             timeMachineLoading = timeMachineLoading,
         )
@@ -214,7 +216,41 @@ class StatsFidelityPresentationTest {
         compose.onNodeWithTag("rewind-kicker-4").assertTextEquals("THE LEDGER")
         compose.onNodeWithTag("rewind-title-4").assertTextEquals("1,234 STREAMS")
         compose.onNodeWithTag("rewind-share-2").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("rewind-share-4").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(wrappedShareText(summary), wrappedShareText(summary)), shares)
+    }
+
+    @Test
+    fun rewindShareGuardPreventsStackedSheetsUntilTheHandoffCompletes() {
+        val summary = fidelitySummary()
+        val gate = CompletableDeferred<Unit>()
+        val shares = mutableListOf<String>()
+        compose.setContent {
+            PulseTheme {
+                screen(
+                    rewind = RewindView(RewindState.SUMMARY, summary),
+                    onShareRewindAsync = { text ->
+                        gate.await()
+                        shares += text
+                    },
+                )
+            }
+        }
+
+        compose.onNodeWithTag("rewind-share-2").performScrollTo().performClick()
+        compose.waitForIdle()
+        // A second card's SHARE is a no-op while the first handoff is still open
+        // (TS `busy.current` ref guards all five cards, not one per card).
+        compose.onNodeWithTag("rewind-share-4").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shares)
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        assertEquals(listOf(wrappedShareText(summary)), shares)
+        compose.onNodeWithTag("rewind-share-1").performScrollTo().performClick()
+        compose.waitForIdle()
         assertEquals(listOf(wrappedShareText(summary), wrappedShareText(summary)), shares)
     }
 

@@ -48,6 +48,20 @@ suspend fun shareRadarSafely(share: suspend (String) -> Unit, text: String): Boo
 }
 
 /**
+ * One rewind-card share handoff. TS `shareWrappedNow` resolves an outcome and
+ * never rejects, so a closed/unavailable sheet is swallowed here; a
+ * cancellation is still rethrown and the caller's `finally` clears its busies.
+ */
+suspend fun shareRewindSafely(share: suspend (String) -> Unit, text: String): Boolean = try {
+    share(text)
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) {
+    false
+}
+
+/**
  * Dial a decade through the shipped ladder/facade. The kill switch is checked
  * FRESH at every press (never a mount snapshot); a thin year, a zero resolved
  * count and undated rows are all reported honestly.

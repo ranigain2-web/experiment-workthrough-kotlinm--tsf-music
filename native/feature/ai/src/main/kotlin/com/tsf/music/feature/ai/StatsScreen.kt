@@ -117,10 +117,13 @@ fun StatsScreen(
     timeMachineLoading: Boolean = false,
     /** Awaited radar share seam; sync callers keep using [onShareRadar]. */
     onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
+    /** Awaited rewind-card share seam; sync callers keep using [onShareRewind]. */
+    onShareRewindAsync: suspend (String) -> Unit = { onShareRewind(it) },
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var radarSharing by remember { mutableStateOf(false) }
+    var rewindSharing by remember { mutableStateOf(false) }
     AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
@@ -141,7 +144,20 @@ fun StatsScreen(
         MonoText("YOUR SOUND · FROM THE LEDGER", color = PulseColors.ink60, bold = true)
 
         Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
-        RewindSection(rewind, onShareRewind)
+        // TS RewindCards owns ONE `busy` ref across all five cards: no stacked
+        // share sheets. The button stays pressable, taps are simply ignored.
+        RewindSection(rewind) { text ->
+            if (!rewindSharing) {
+                rewindSharing = true
+                scope.launch {
+                    try {
+                        shareRewindSafely(onShareRewindAsync, text)
+                    } finally {
+                        rewindSharing = false
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
         AiCard(Modifier.fillMaxWidth().testTag("stats-audit-box")) {

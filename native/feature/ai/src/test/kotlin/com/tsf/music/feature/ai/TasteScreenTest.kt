@@ -99,12 +99,20 @@ class TasteScreenTest {
         compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
         compose.onNodeWithTag("taste-create-blend").performClick()
         compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("taste-mute-arijit singh").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-disable-recs").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-data-saver").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("taste-export").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("taste-reset").performScrollTo().performClick()
+        compose.waitForIdle()
 
         assertEquals(
-            listOf("back", "share", "boost:arijit singh", "mute:arijit singh:true", "export", "reset"),
+            listOf("back", "share", "boost:arijit singh", "mute:arijit singh:true", "recs", "saver", "export", "reset"),
             events.filterNot { it == "blend" },
         )
         assertTrue("create-blend callback fired", "blend" in events)
@@ -234,6 +242,80 @@ class TasteScreenTest {
         compose.onNodeWithTag("taste-mute-arijit singh").performClick()
         compose.waitForIdle()
         assertEquals(listOf("boost:arijit singh", "mute:arijit singh:true"), events)
+    }
+
+    @Test
+    fun controlActionSharesBusyWithArtistButtonsUntilDone() {
+        val gate = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = { events += "boost:$it" },
+            onMuteArtist = { name, muted -> events += "mute:$name:$muted" },
+            onReset = {},
+            onToggleRecommendationsAsync = {
+                gate.await()
+                events += "recs"
+            },
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-disable-recs").performScrollTo().performClick()
+        compose.waitForIdle()
+        // TS `busy` is shared by every artist action and `act(...)` control.
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("taste-mute-arijit singh").assertIsNotEnabled()
+        compose.onNodeWithTag("taste-boost-arijit singh").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), events)
+
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-boost-arijit singh").assertIsEnabled()
+        compose.onNodeWithTag("taste-mute-arijit singh").assertIsEnabled()
+        assertEquals(listOf("recs"), events)
+        compose.onNodeWithTag("taste-boost-arijit singh").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("recs", "boost:arijit singh"), events)
+    }
+
+    @Test
+    fun exportAwaitsItsSeamWithoutBlockingAndSurvivesFailure() {
+        val gate = CompletableDeferred<Unit>()
+        var exportCalls = 0
+        val events = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = { events += "boost:$it" },
+            onMuteArtist = { _, _ -> }, onReset = {},
+            onExportAsync = {
+                exportCalls += 1
+                if (exportCalls == 1) gate.await()
+                if (exportCalls == 2) throw IllegalStateException("disk full")
+                events += "export:$exportCalls"
+            },
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-export").performScrollTo().performClick()
+        compose.waitForIdle()
+        // TS exportProfile is not part of `act`, so it never sets `busy`.
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().assertIsEnabled()
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        assertEquals(1, exportCalls)
+        assertEquals(listOf("export:1"), events)
+
+        // A throwing seam is an honest failure, never a crashed UI.
+        compose.onNodeWithTag("taste-export").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(2, exportCalls)
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("taste-boost-arijit singh").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("export:1", "boost:arijit singh"), events)
     }
 
     @Test
