@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.Brutal
@@ -58,7 +60,6 @@ import com.tsf.music.feature.core.library.groupTracksByDecade
 import com.tsf.music.feature.core.player.pickUnfavorited
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
-import com.tsf.music.feature.core.ui.SectionLabel
 import com.tsf.music.feature.core.ui.SongRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -88,7 +89,7 @@ fun CollectionScreen(
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
-    val collection = remember(initialCollection, kind, id, title) {
+    val seedCollection = remember(initialCollection, kind, id, title) {
         initialCollection ?: Collection(
             id = id,
             title = title,
@@ -97,23 +98,25 @@ fun CollectionScreen(
             kind = kind,
         )
     }
+    var collection by remember(seedCollection) { mutableStateOf(seedCollection) }
     val carried = if (initialTracks.isNotEmpty()) initialTracks else null
     var tracks by remember(carried, id) { mutableStateOf<List<Track>?>(carried) }
-    var extraAlbums by remember(collection) { mutableStateOf<List<Collection>>(emptyList()) }
+    var extraAlbums by remember(seedCollection) { mutableStateOf<List<Collection>>(emptyList()) }
     var loading by remember(carried, id) { mutableStateOf(carried == null) }
     var failed by remember(carried, id) { mutableStateOf(false) }
-    var favorites by remember(collection) { mutableStateOf<Set<String>>(emptySet()) }
-    var palette by remember(collection.id, promo) {
-        mutableStateOf(PaletteMath.fallbackPalette("collection-${collection.id}"))
+    var favorites by remember(seedCollection) { mutableStateOf<Set<String>>(emptySet()) }
+    var palette by remember(seedCollection.id, promo) {
+        mutableStateOf(PaletteMath.fallbackPalette("collection-${seedCollection.id}"))
     }
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(collection.id, kind, reloadKey) {
+    LaunchedEffect(seedCollection.id, kind, reloadKey) {
         if (carried != null) return@LaunchedEffect
         loading = true
         failed = false
         try {
-            val crate: CrateCollection = source.loadCollection(kind, collection.id, collection.title)
+            val crate: CrateCollection = source.loadCollection(kind, seedCollection.id, seedCollection.title)
+            crate.collection?.let { collection = it }
             tracks = crate.tracks
             extraAlbums = crate.albums
             failed = crate.tracks.isEmpty()
@@ -127,7 +130,7 @@ fun CollectionScreen(
         }
     }
 
-    LaunchedEffect(collection.id) {
+    LaunchedEffect(seedCollection.id) {
         try {
             favorites = source.favoriteIds()
         } catch (cancelled: CancellationException) {
@@ -137,10 +140,35 @@ fun CollectionScreen(
         }
     }
 
-    val isArtist = kind == CollectionKind.ARTIST ||
+    val isArtist = collection.kind == CollectionKind.ARTIST ||
         collection.subtitle?.lowercase(Locale.ROOT)?.startsWith("artist") == true
     val isLiked = collection.title == "Liked Songs"
-    val heroArt = tracks?.firstOrNull()?.artwork?.takeIf { it.isNotBlank() } ?: collection.artwork
+    var artistPhoto by remember(collection.id) { mutableStateOf("") }
+    LaunchedEffect(isArtist, collection.artwork, collection.title, loading) {
+        if (!isArtist) {
+            artistPhoto = ""
+            return@LaunchedEffect
+        }
+        if (loading) return@LaunchedEffect
+        if (collection.artwork.isNotBlank()) {
+            artistPhoto = collection.artwork
+            return@LaunchedEffect
+        }
+        artistPhoto = ""
+        try {
+            val photo = source.lookupArtistPhoto(collection.title)
+            if (photo.isNotBlank()) artistPhoto = photo
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            artistPhoto = ""
+        }
+    }
+    val heroArt = if (isArtist) {
+        collection.artwork.ifBlank { artistPhoto }
+    } else {
+        tracks?.firstOrNull()?.artwork?.takeIf { it.isNotBlank() } ?: collection.artwork
+    }
 
     LaunchedEffect(heroArt, isLiked, promo, paletteSource, tracks?.firstOrNull()?.id) {
         val first = tracks?.firstOrNull()
@@ -223,7 +251,7 @@ fun CollectionScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
+                .fillMaxHeight(0.45f)
                 .background(
                     Brush.verticalGradient(
                         0f to washStart,
@@ -245,17 +273,23 @@ fun CollectionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
+                Brutal(
+                    onClick = onBack,
+                    shadow = 0.dp,
+                    pressOffset = 1.dp,
                     modifier = Modifier
-                        .size(38.dp)
-                        .background(PulseColors.paper)
-                        .border(2.dp, PulseColors.ink)
-                        .clickable(onClick = onBack)
                         .testTag("collection-back")
                         .semantics { contentDescription = "Back" },
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(PulseColors.paper)
+                            .border(2.dp, PulseColors.ink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
+                    }
                 }
                 MonoText(
                     (collection.subtitle ?: "COLLECTION").uppercase(Locale.ROOT),
@@ -269,8 +303,11 @@ fun CollectionScreen(
                 Spacer(Modifier.size(38.dp))
             }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -283,26 +320,28 @@ fun CollectionScreen(
                             uri = "",
                             seed = "liked",
                             size = 180.dp,
-                            bordered = false,
-                            backgroundColor = PulseColors.orange,
+                            liked = true,
+                            borderWidth = 2.dp,
                         )
                     } else {
                         Artwork(
                             uri = heroArt,
                             seed = collection.id,
                             size = 180.dp,
-                            bordered = false,
+                            borderWidth = 2.dp,
+                            initials = if (isArtist) collection.title else null,
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
                 Text(
                     text = collection.title.uppercase(Locale.ROOT),
+                    modifier = Modifier.padding(top = 4.dp),
                     color = PulseColors.ink,
                     fontFamily = PulseFonts.display,
-                    fontSize = 25.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 26.sp,
+                    lineHeight = 27.sp,
+                    letterSpacing = (-0.2).sp,
+                    textAlign = TextAlign.Center,
                 )
                 MonoText(
                     if (tracks != null) "${tracks!!.size} SONGS \u00B7 320 KBPS" else "LOADING\u2026",
@@ -314,51 +353,67 @@ fun CollectionScreen(
                 val list = tracks
                 if (list != null && list.isNotEmpty()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Brutal(
+                                onClick = { likeAll() },
+                                shadow = 2.dp,
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .background(PulseColors.paper2)
-                                    .border(2.dp, PulseColors.ink)
-                                    .clickable { likeAll() }
                                     .testTag("collection-like-all")
                                     .semantics { contentDescription = "Like all songs" },
-                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("\u2661", color = PulseColors.ink, fontSize = 18.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .background(PulseColors.paper)
+                                        .border(1.5.dp, PulseColors.ink),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\u2661", color = PulseColors.ink, fontSize = 18.sp)
+                                }
                             }
-                            Box(
+                            Brutal(
+                                onClick = { downloadCrate() },
+                                shadow = 2.dp,
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .background(PulseColors.paper2)
-                                    .border(2.dp, PulseColors.ink)
-                                    .clickable { downloadCrate() }
                                     .testTag("collection-download-crate")
                                     .semantics { contentDescription = "Download crate" },
-                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("\u2193", color = PulseColors.ink, fontSize = 18.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .background(PulseColors.paper)
+                                        .border(1.5.dp, PulseColors.ink),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\u2193", color = PulseColors.ink, fontSize = 18.sp)
+                                }
                             }
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Box(
+                            Brutal(
+                                onClick = { onPlay(list.reversed(), 0) },
+                                shadow = 0.dp,
+                                pressOffset = 1.dp,
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .background(PulseColors.acid)
-                                    .border(2.dp, PulseColors.ink)
-                                    .clickable { onPlay(list.reversed(), 0) }
                                     .testTag("collection-shuffle")
                                     .semantics { contentDescription = "Shuffle" },
-                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("\u21C4", color = PulseColors.ink, fontSize = 18.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .background(PulseColors.acid)
+                                        .border(2.dp, PulseColors.ink),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\u21C4", color = PulseColors.ink, fontSize = 20.sp)
+                                }
                             }
                             Brutal(
                                 onClick = { onPlay(list, 0) },
@@ -368,11 +423,11 @@ fun CollectionScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(52.dp)
+                                        .size(56.dp)
                                         .background(PulseColors.ink),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("\u25B6", color = PulseColors.acid, fontSize = 21.sp)
+                                    Text("\u25B6", color = PulseColors.acid, fontSize = 22.sp)
                                 }
                             }
                         }
@@ -381,7 +436,7 @@ fun CollectionScreen(
                 if (loading) {
                     MonoText(
                         "PULLING THE RECORDS\u2026",
-                        modifier = Modifier.padding(top = 18.dp),
+                        modifier = Modifier.padding(vertical = 20.dp),
                         size = 9.5.sp,
                         color = PulseColors.ink60,
                         bold = true,
@@ -390,7 +445,7 @@ fun CollectionScreen(
                 }
                 if (failed && !loading) {
                     Column(
-                        modifier = Modifier.padding(top = 18.dp).testTag("collection-failed"),
+                        modifier = Modifier.padding(top = 6.dp).testTag("collection-failed"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         MonoText(
@@ -415,28 +470,68 @@ fun CollectionScreen(
 
             if (extraAlbums.isNotEmpty() && !loading) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
-                    SectionLabel("TOP ALBUMS")
-                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MonoText("TOP ALBUMS", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
+                        Box(Modifier.weight(1f).height(1.5.dp).background(PulseColors.ink16))
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         extraAlbums.forEach { c ->
                             Brutal(
                                 onClick = { onOpenCollection(c) },
-                                shadow = 3.dp,
-                                modifier = Modifier.width(132.dp).testTag("shelf-card"),
+                                shadow = 0.dp,
+                                modifier = Modifier.width(140.dp).testTag("shelf-card"),
                             ) {
-                                Column(modifier = Modifier.background(PulseColors.paper2).padding(8.dp)) {
-                                    Artwork(uri = c.artwork, seed = c.id, size = 116.dp)
-                                    Spacer(Modifier.height(6.dp))
+                                Column(modifier = Modifier.width(140.dp).background(PulseColors.paper)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(140.dp)
+                                            .hardShadow(4.dp, PulseColors.ink)
+                                            .background(PulseColors.paper2)
+                                            .border(1.5.dp, PulseColors.ink),
+                                    ) {
+                                        Artwork(
+                                            uri = c.artwork,
+                                            seed = "artist-album-${c.id}",
+                                            size = 140.dp,
+                                            bordered = false,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .offset(x = 2.dp, y = 2.dp)
+                                                .size(36.dp)
+                                                .background(PulseColors.ink),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("\u25B6", color = PulseColors.acid, fontSize = 13.sp)
+                                        }
+                                    }
                                     Text(
                                         c.title.uppercase(Locale.ROOT),
+                                        modifier = Modifier.padding(top = 8.dp),
                                         color = PulseColors.ink,
+                                        fontFamily = PulseFonts.archivo,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
+                                        fontSize = 12.5.sp,
+                                        letterSpacing = 0.3.sp,
                                         maxLines = 1,
                                     )
+                                    if (!c.subtitle.isNullOrBlank()) {
+                                        MonoText(
+                                            c.subtitle.orEmpty(),
+                                            modifier = Modifier.padding(top = 2.dp),
+                                            size = 9.5.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -455,8 +550,15 @@ fun CollectionScreen(
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .testTag("artist-timeline"),
                     ) {
-                        MonoText("TIMELINE", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
-                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            MonoText("TIMELINE", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
+                            Box(Modifier.weight(1f).height(1.5.dp).background(PulseColors.ink16))
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -465,11 +567,13 @@ fun CollectionScreen(
                                 Column(
                                     modifier = Modifier
                                         .background(PulseColors.paper2)
-                                        .border(1.5.dp, PulseColors.ink)
+                                        .border(2.dp, PulseColors.ink)
                                         .clickable { onPlay(rows, 0) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
                                         .testTag("timeline-$decade")
                                         .semantics { contentDescription = "Play the ${decade}s tracks" },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     MonoText("${decade}s", size = 10.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.4.sp)
                                     MonoText(

@@ -16,8 +16,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -41,15 +39,25 @@ val LocalPulseImageLoader = staticCompositionLocalOf<PulseImageLoader?> { null }
 
 enum class ArtworkShape { SQUARE, CIRCLE }
 
-private const val FALLBACK_BG = "#E3E0D4"
+private val FALLBACK_BG = Color(0xFFE3E0D4)
 
+/** Word initials, matching TS: strip non-ASCII-alphanumeric, first 2 words. */
 fun artworkInitials(seed: String): String {
-    val words = seed.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val words = seed
+        .replace(Regex("[^A-Za-z0-9 ]"), " ")
+        .trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
     if (words.isEmpty()) return ""
     return words.take(2).joinToString("") { it.substring(0, 1).uppercase(Locale.ROOT) }
 }
 
-/** PULSE artwork primitive: hard border, zero radius, hatch/initials fallback. */
+/**
+ * PULSE artwork primitive: hard border, zero radius, hatch fallback.
+ * `initials` renders the artist word stamp; without it (and without a
+ * renderable image) the honest music glyph shows — never a guessed image.
+ * `liked` renders the orange Liked Songs block with the ink heart.
+ */
 @Composable
 fun Artwork(
     uri: String,
@@ -61,23 +69,40 @@ fun Artwork(
     borderColor: Color = PulseColors.ink,
     borderWidth: Dp = 1.5.dp,
     backgroundColor: Color = PulseColors.paper2,
+    initials: String? = null,
+    liked: Boolean = false,
 ) {
     val clipShape = if (shape == ArtworkShape.CIRCLE) CircleShape else RectangleShape
-    val loader = LocalPulseImageLoader.current
-    val base = modifier
+    val frame = modifier
         .size(size)
         .clip(clipShape)
-        .background(backgroundColor)
         .then(
             if (bordered) Modifier.border(borderWidth, borderColor, clipShape) else Modifier,
         )
-    if (uri.isNotBlank() && loader != null) {
-        loader.Render(uri, seed, base)
+    if (liked) {
+        Box(
+            modifier = frame.background(PulseColors.orange),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "\u2665",
+                color = PulseColors.ink,
+                fontSize = (size.value * 0.42f).coerceAtLeast(14f).sp,
+                textAlign = TextAlign.Center,
+            )
+        }
         return
     }
-    val initials = artworkInitials(seed.ifBlank { uri })
+    val loader = LocalPulseImageLoader.current
+    if (uri.isNotBlank() && loader != null) {
+        loader.Render(uri, seed, frame.background(backgroundColor))
+        return
+    }
+    val stamp = if (initials != null) artworkInitials(initials) else ""
+    val glyphSize = (size.value * 0.3f).coerceAtLeast(12f).sp
     Box(
-        modifier = base
+        modifier = frame
+            .background(FALLBACK_BG)
             .drawBehind {
                 val stroke = 2.dp.toPx()
                 val step = 10.dp.toPx()
@@ -92,29 +117,24 @@ fun Artwork(
                     )
                     x += step
                 }
-                if (bordered) {
-                    drawRect(
-                        color = borderColor,
-                        style = Stroke(width = borderWidth.toPx()),
-                    )
-                }
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (initials.isNotEmpty()) {
+        if (stamp.isNotEmpty()) {
             Text(
-                text = initials,
-                color = PulseColors.ink60,
+                text = stamp,
+                color = PulseColors.ink,
                 fontFamily = PulseFonts.display,
-                fontSize = (size.value * 0.34f).coerceAtLeast(10f).sp,
+                fontSize = glyphSize,
                 fontWeight = FontWeight.Normal,
+                letterSpacing = 0.5.sp,
                 textAlign = TextAlign.Center,
             )
         } else {
             Text(
                 text = "\u266A",
                 color = PulseColors.ink60,
-                fontSize = (size.value * 0.34f).coerceAtLeast(10f).sp,
+                fontSize = glyphSize,
             )
         }
     }

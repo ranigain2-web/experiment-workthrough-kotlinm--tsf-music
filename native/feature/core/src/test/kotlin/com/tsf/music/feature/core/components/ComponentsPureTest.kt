@@ -110,6 +110,17 @@ class ComponentsPureTest {
         assertEquals(96, PulseTabSpec.miniPlayerBottomOffsetDp(24))
     }
 
+    @DisplayName("F20: artworkInitials strips punctuation and takes first two ASCII words")
+    @Test
+    fun f20_artworkInitials() {
+        assertEquals("AB", artworkInitials("Asha Bhosle"))
+        assertEquals("JL", artworkInitials("Jean-Luc Picard"))
+        assertEquals("AR", artworkInitials("A.R. Rahman"))
+        assertEquals("", artworkInitials("   "))
+        assertEquals("", artworkInitials("---"))
+        assertEquals("S", artworkInitials("S"))
+    }
+
     @DisplayName("F25: miniDisplay live/optimistic/hidden and isDoubleTap 320ms window")
     @Test
     fun f25_miniModel() {
