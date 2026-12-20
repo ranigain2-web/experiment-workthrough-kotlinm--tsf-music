@@ -97,6 +97,7 @@ import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
+import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.skipPrevious
 import com.tsf.music.feature.core.contracts.togglePlayback
@@ -135,6 +136,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.round
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import java.util.Base64
 import java.util.Date
@@ -261,6 +263,42 @@ internal object PlayerArtworkSpec {
     const val BURST_RISE_DP = 46f
 }
 
+/** F24 VIBE strip contract from `src/screens/PlayerScreen.tsx` Task 28:
+ *  listener-facing labels for the session brain, `VIBE · <label> · E <pct>%`
+ *  readout, 20s refresh, and the 8dp dot that turns acid once listens land. */
+internal object PlayerVibeSpec {
+    const val REFRESH_MS = 20_000L
+    const val MARGIN_TOP_DP = 14
+    const val PAD_H_DP = 12
+    const val PAD_V_DP = 8
+    const val GAP_DP = 10
+    const val DOT_SIZE_DP = 8
+    const val DOT_GAP_DP = 8
+    const val BUTTON_PAD_H_DP = 10
+    const val BUTTON_PAD_V_DP = 6
+    const val LABEL_SIZE_SP = 9f
+    const val LABEL_LETTER_SPACING_SP = 1.2f
+
+    val LABELS: Map<String, String> = mapOf(
+        "WARMUP" to "WARMING UP",
+        "FLOW" to "IN FLOW",
+        "PEAK" to "PEAK",
+        "WIND_DOWN" to "WINDING DOWN",
+        "SKIP_STORM" to "NOT FEELING IT",
+        "EXPLORING" to "EXPLORING",
+    )
+
+    fun label(vibe: String): String = LABELS[vibe] ?: vibe
+
+    fun energyPercent(energy: Double): Int = (energy * 100.0).roundToInt()
+
+    fun line(readout: PulseSessionReadout): String =
+        "VIBE \u00B7 ${label(readout.vibe)} \u00B7 E ${energyPercent(readout.energy)}%"
+
+    fun dotColor(readout: PulseSessionReadout): Color =
+        if (readout.listens > 0) PulseColors.acid else PulseColors.ink16
+}
+
 /**
  * PULSE Now Playing: artwork + aura + double-tap like, striped progress
  * with long-press bookmark dots, 66dp ink play control, SingAlong lyrics
@@ -303,6 +341,8 @@ fun PlayerScreen(
     var smartVolume by remember { mutableStateOf(true) }
     var reducedHaptics by remember { mutableStateOf(false) }
     var hapticGenre by remember { mutableStateOf(PulseHapticGenre.AUTO) }
+    var vibe by remember { mutableStateOf(PulseSessionReadout()) }
+    var shifting by remember { mutableStateOf(false) }
     var rate by remember { mutableStateOf(PlaybackRateSpec.DEFAULT_RATE) }
     var xfade by remember { mutableStateOf(CrossfadeSpec.DEFAULT_SECONDS) }
     var lyricPayload by remember { mutableStateOf<LyricsPayload?>(null) }
@@ -395,6 +435,26 @@ fun PlayerScreen(
         smartVolume = loaded.smartVolume
         reducedHaptics = loaded.reducedHaptics
         hapticGenre = loaded.hapticGenre
+    }
+
+    // VIBE readout (Task 28): refreshed on mount, on track change and every
+    // 20s so a SKIP_STORM shows up while the screen is open. A failed read
+    // keeps the last honest readout; cancellation propagates.
+    LaunchedEffect(active?.id, env) {
+        suspend fun readVibe(): PulseSessionReadout? = try {
+            env.sessionReadout()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            null
+        }
+        val initial = readVibe()
+        if (initial != null) vibe = initial
+        while (true) {
+            delay(PlayerVibeSpec.REFRESH_MS)
+            val next = readVibe()
+            if (next != null) vibe = next
+        }
     }
 
     // Wave C · C3 — the kill switch is read whenever the queue sheet opens;
@@ -592,6 +652,45 @@ fun PlayerScreen(
     }
 
     val upNext = queue.filter { it.id != active?.id }
+
+    // Task 28 VIBE SHIFT: seed with the active track, exclude it + everything
+    // already queued, batch-insert the picks after the current track, and
+    // toast once with the direction derived from the clicked readout's energy.
+    fun shiftVibe() {
+        val seed = active ?: return
+        if (shifting) return
+        val excludeIds = buildSet {
+            add(seed.id)
+            upNext.forEach { add(it.id) }
+        }
+        val direction = if (vibe.energy < 0.5) "ENERGY UP" else "WINDING DOWN"
+        shifting = true
+        scope.launch {
+            try {
+                val picks = env.vibeShift(seed, excludeIds)
+                if (picks.isEmpty()) {
+                    toastController.show(
+                        "NOT ENOUGH SESSION YET \u2014 PLAY OR LIKE A FEW SONGS FIRST",
+                        "sparkles-outline",
+                    )
+                    return@launch
+                }
+                val queued = env.queueVibeShift(picks)
+                if (queued > 0) {
+                    toastController.show("VIBE SHIFTED \u00B7 $queued SONGS \u00B7 $direction", "sparkles")
+                } else {
+                    toastController.show("COULD NOT QUEUE THE SHIFT", "alert-outline")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                toastController.show("COULD NOT QUEUE THE SHIFT", "alert-outline")
+            } finally {
+                shifting = false
+            }
+        }
+    }
+
     val sleepArmed = sleepState.endAt != null && sleepState.endAt!! > now()
     val focusArmed = focusState.phase != null && focusState.endAt != null
     val focusClock = run {
@@ -1167,6 +1266,68 @@ fun PlayerScreen(
                         iconSize = 19.sp,
                         onClick = { scope.launch { env.cycleRepeat() } },
                     )
+                }
+
+                // Task 28 vibe strip — the session brain, made visible.
+                Spacer(Modifier.height(PlayerVibeSpec.MARGIN_TOP_DP.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PulseColors.paper2)
+                        .border(2.dp, PulseColors.ink)
+                        .testTag("player-vibe-strip")
+                        .padding(
+                            horizontal = PlayerVibeSpec.PAD_H_DP.dp,
+                            vertical = PlayerVibeSpec.PAD_V_DP.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PlayerVibeSpec.GAP_DP.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(PlayerVibeSpec.DOT_SIZE_DP.dp)
+                                .clip(CircleShape)
+                                .background(PlayerVibeSpec.dotColor(vibe))
+                                .testTag("player-vibe-dot"),
+                        )
+                        MonoText(
+                            text = PlayerVibeSpec.line(vibe),
+                            modifier = Modifier.padding(start = PlayerVibeSpec.DOT_GAP_DP.dp),
+                            size = PlayerVibeSpec.LABEL_SIZE_SP.sp,
+                            color = PulseColors.ink,
+                            bold = true,
+                            letterSpacing = PlayerVibeSpec.LABEL_LETTER_SPACING_SP.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Brutal(
+                        onClick = { shiftVibe() },
+                        shadow = 0.dp,
+                        pressOffset = 1.dp,
+                        modifier = Modifier.testTag("player-vibe-shift-btn"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(PulseColors.acid)
+                                .border(2.dp, PulseColors.ink)
+                                .padding(
+                                    horizontal = PlayerVibeSpec.BUTTON_PAD_H_DP.dp,
+                                    vertical = PlayerVibeSpec.BUTTON_PAD_V_DP.dp,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MonoText(
+                                text = if (shifting) "SHIFTING\u2026" else "SHIFT \u25B8",
+                                size = PlayerVibeSpec.LABEL_SIZE_SP.sp,
+                                color = PulseColors.ink,
+                                bold = true,
+                            )
+                        }
+                    }
                 }
 
                 // lyrics card
