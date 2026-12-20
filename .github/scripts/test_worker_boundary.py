@@ -78,6 +78,22 @@ class WorkerBoundaryTest(unittest.TestCase):
             (worker / ".github/workflows/opencode-worker.yml").write_text("name: changed\n", encoding="utf-8")
             git(worker, "add", ".")
             commit(worker, "worker changes with boundary violations")
+            (worker / "native/feature/core/Untracked.kt").write_text(
+                "package feature.core\n",
+                encoding="utf-8",
+            )
+            (worker / ".github/workflows/opencode-untracked.yml").write_text(
+                "name: untracked\n",
+                encoding="utf-8",
+            )
+            (worker / "HANDOFF_LANE_AUDIO.md").write_text(
+                "# Audio handoff\n",
+                encoding="utf-8",
+            )
+            (worker / "HANDOFF_LANE_AUDIO.md.bak").write_text(
+                "out of scope\n",
+                encoding="utf-8",
+            )
             subprocess.run(
                 [
                     "bash",
@@ -95,10 +111,14 @@ class WorkerBoundaryTest(unittest.TestCase):
 
             self.assertTrue((worker / "native/core/audio/Bar.kt").is_file())
             self.assertFalse((worker / "native/feature/core/Foo.kt").exists())
+            self.assertFalse((worker / "native/feature/core/Untracked.kt").exists())
             self.assertEqual(
                 "name: stable\n",
                 (worker / ".github/workflows/opencode-worker.yml").read_text(encoding="utf-8"),
             )
+            self.assertFalse((worker / ".github/workflows/opencode-untracked.yml").exists())
+            self.assertTrue((worker / "HANDOFF_LANE_AUDIO.md").is_file())
+            self.assertFalse((worker / "HANDOFF_LANE_AUDIO.md.bak").exists())
             self.assertTrue((worker / "native/feature/core/Concurrent.kt").is_file())
             git(worker, "add", "-A")
             commit(worker, "apply lane boundary cleanup")

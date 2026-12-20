@@ -31,9 +31,13 @@ is_allowed() {
   local candidate="$1"
   local prefix
   for prefix in "${ALLOWED_PATHS[@]}"; do
-    case "$candidate" in
-      "$prefix"*) return 0 ;;
-    esac
+    if [[ "$prefix" == */ ]]; then
+      case "$candidate" in
+        "$prefix"*) return 0 ;;
+      esac
+    elif [ "$candidate" = "$prefix" ]; then
+      return 0
+    fi
   done
   return 1
 }

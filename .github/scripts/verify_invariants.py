@@ -30,7 +30,10 @@ from pathlib import Path
 INVARIANTS_DOC = Path("docs/native-port/INVARIANTS.md")
 TRACKER_DOC = Path("WHATS_NOT_BUILT.md")
 NATIVE_DIR = Path("native")
-APK_RELEASE_URL = "https://github.com/mua47105-hue/TSF-MUSIC/releases/tag/nightly-kotlin-debug"
+APK_RELEASE_URL = (
+    f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', 'ranigain2-web/experiment-workthrough-kotlinm--tsf-music')}"
+    "/releases/tag/nightly-kotlin-debug"
+)
 
 START_MARKER = "<!-- TELEMETRY:START -->"
 END_MARKER = "<!-- TELEMETRY:END -->"

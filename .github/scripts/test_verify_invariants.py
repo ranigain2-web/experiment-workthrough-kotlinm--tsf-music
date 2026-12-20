@@ -2,11 +2,13 @@
 """Regression tests for invariant IDs extracted from JUnit display names."""
 
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +21,16 @@ SPEC.loader.exec_module(VERIFY)
 
 
 class JUnitInvariantNamesTest(unittest.TestCase):
+    def test_release_link_uses_the_current_repository(self) -> None:
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/music-app"}):
+            module = importlib.util.module_from_spec(SPEC)
+            SPEC.loader.exec_module(module)
+
+        self.assertEqual(
+            "https://github.com/example/music-app/releases/tag/nightly-kotlin-debug",
+            module.APK_RELEASE_URL,
+        )
+
     def test_underscores_count_only_passing_canonical_ids(self) -> None:
         with tempfile.TemporaryDirectory(prefix="invariant-junit-") as temporary:
             native = Path(temporary)
