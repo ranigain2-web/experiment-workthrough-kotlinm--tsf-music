@@ -572,3 +572,62 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     `PseudoVisualizer` behind art belongs to the D28 real-FFT wave.
     Integration provider still must back `intelligenceEnabled()` and the four
     shuffle/repeat env members.
+
+- 2026-12-20T14:03Z — **Eleven audit — stale P0/P1 issue closure with fresh
+  verification (no production/test code change; honest checkpoint).**
+  - **Hydrated 4 open `lane:ui-core` issues:** #16 (`P0-blocker`, merge
+    conflict), #20 / #21 / #22 (`P1-bug`: cancellation swallow / shuffle-repeat
+    no-ops / F16 aura parity). All four described integration HEAD `abc6ef4`
+    against an "unmerged lane `392ab1a`" — that SHA is not in this repo's
+    history; the shipped equivalent is `b859a30a57451efac401783413483a3974dab480`
+    (`fix(ui-core): propagate cancellation, align aura parity, wire
+    shuffle/repeat`).
+  - **Staleness proven, not assumed:** `git merge-base --is-ancestor b859a30
+    native-kotlin-compose` → YES; integration-evidence commit
+    `02cccb56e3817a32b6f83320934304b0845baa6b` (#16) is in integration too.
+    `git diff --name-only native-kotlin-compose HEAD` lists only this handoff
+    plus two unrelated F24 Player polish commits (`ae3ef38`, `b1459cf`) — a
+    clean fast-forward, zero add/add conflicts. All five fix files
+    (`PulseContracts.kt`, `MemoryTagService.kt`, `BookmarkService.kt`,
+    `Aura.kt`, `DynamicPalette.kt`) are byte-identical integration vs lane.
+    No `wip/lane-ui-core-*` branch exists (the only `wip/` ref is
+    `wip/lane-audio-50602805422`, other lane, untouched).
+  - **Root causes re-verified at source + passing lock tests (no rewrite):**
+    F16 `auraPhaseMs` `floor(x+0.5)`, layer `elapsedMs - phase*i` lag, FROZEN
+    branch before `rememberInfiniteTransition` — `AuraParallaxTest >
+    F16: aura cycle/phase/calm scale and frozen static opacities` (1733.0 /
+    1217.0, t=350 → layer2 `0.34` vs `0.19`, frozen `[0.5,0.2,0.8]`).
+    F15 `PaletteExtractor` rethrow + `completeExceptionally` + no fallback
+    cache + `inFlight` released — `PaletteTest > F15: cancelling the in-flight
+    extract cancels waiters, clears in-flight, and never caches fallback`.
+    F20 services/screens rethrow cancellation — `LibraryLogicTest > F20:
+    (MemoryTagsService|BookmarkService) list/count never swallow
+    CancellationException`. F24 env shuffle/repeat — `PlayerScreenTest >
+    F24_player_shuffleAndRepeatControlsDrivePlayerState` (call sequences
+    `[true,false]` / `[QUEUE,TRACK,OFF]`, selected + repeat-one badge).
+  - **Issue closure:** evidence comments posted and all four issues closed
+    (`COMPLETED`) at ~14:01Z, each citing `b859a30` (and `02cccb5` for #16).
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **132 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**706 passed / 706 total**, 0 failed,
+      0 skipped, 114 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`.
+  - **Gate F-slice audit:** the 5 uncredited IDs are F7 (provider stack order /
+    fonts-ready / StatusBar), F10 (WhatsNew + onboarding overlays), F29
+    (skeletons), F30 (no test doubles in release DI), F32 (Maestro E2E flows)
+    — all `:app`/integration-level, outside this lane's `native/feature/core/`
+    allowed path. **No unmet acceptance item inside this lane.**
+  - **Residual / next bounded task (out-of-lane dependencies):**
+    (1) SAVE foot → TS `TrackMenu` needs radio/download/playNext/share-sheet
+    seams; (2) SHARE capture-after-2s needs a native share-card contract;
+    (3) queue-sheet SMART VOL / HAPTICS / GENRE pills + smartShuffle/autoplay
+    persistence need provider state; (4) VIBE strip needs `sessionReadout` /
+    `vibeShift`; (5) `PseudoVisualizer` behind art belongs to the D28 real-FFT
+    wave. None are in-lane without a cross-lane contract; do not rewrite the
+    completed F-slice. Integration provider still must back
+    `intelligenceEnabled()` and the four shuffle/repeat env members.
+    No push performed (runner owns boundary enforcement and publication).
