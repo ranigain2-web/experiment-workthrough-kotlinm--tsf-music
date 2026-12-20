@@ -118,6 +118,8 @@ suspend fun refreshStreamUrl(track: Track): String? {
         val has320 = moreInfo.str("320kbps") == "true" || song.str("320kbps") == "true"
         if (!has320 || dataSaverActive()) fresh
         else fresh.replace("_96.mp4", "_320.mp4").replace("_160.mp4", "_320.mp4")
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         null
     }
@@ -511,6 +513,8 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
         val data = saavnGet(mapOf("__call" to "search.getResults", "q" to primary, "p" to "1", "n" to "40"))
         rawRows = ((data as? JsonObject)?.get("results") as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
         seed = dedupeRecordings(rawRows.mapNotNull(::mapSaavnSong)).toMutableList()
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         NetworkRuntime.bestEffortFailure("saavn.artistCatalog.seed", t)
     }
@@ -518,6 +522,8 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
     if (matched.isEmpty() && primary != rawName.trim()) {
         val alt = try {
             searchSaavn(rawName.trim(), 40)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             emptyList()
         }
@@ -542,6 +548,8 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
             }
             if (artistId != null) break
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         NetworkRuntime.bestEffortFailure("saavn.artistCatalog.idLookup", t)
     }
@@ -558,6 +566,8 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
 
     val page = try {
         saavnGet(mapOf("__call" to "artist.getArtistPageDetails", "artistId" to artistId)) as? JsonObject
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         null
     }
@@ -592,15 +602,22 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
             emptyList()
         } else {
             expandCalled = true
-            val lists = dedicatedIds.map { id ->
-                try {
-                    getCollectionTracks(id)
-                } catch (_: Throwable) {
-                    emptyList()
-                }
-            }.flatten()
-            val deep = dedupeRecordings(SafetyFilter.filterClean(topSongs + lists + matched))
-            if (deep.size > quick.size) deep else emptyList()
+            try {
+                val lists = dedicatedIds.map { id ->
+                    try {
+                        getCollectionTracks(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }.flatten()
+                val deep = dedupeRecordings(SafetyFilter.filterClean(topSongs + lists + matched))
+                if (deep.size > quick.size) deep else emptyList()
+            } catch (e: CancellationException) {
+                expandCalled = false
+                throw e
+            }
         }
     }
 
@@ -615,6 +632,8 @@ suspend fun getArtistCatalog(rawName: String, limit: Int = 60): ArtistCatalog {
 suspend fun getTrending(limit: Int = 14): List<Track> {
     val charts = try {
         getCharts()
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         emptyList()
     }
@@ -623,6 +642,8 @@ suspend fun getTrending(limit: Int = 14): List<Track> {
             val tracks = getCollectionTracks(chart.id)
             val clean = dedupeRecordings(SafetyFilter.filterClean(tracks))
             if (clean.size >= 5) return clean.take(limit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("saavn.trending.chart", t)
         }
@@ -688,6 +709,8 @@ suspend fun getSongById(songId: String, signal: AbortSignal? = null): Track? {
             else -> emptyList()
         }
         songs.firstOrNull()?.let { mapSaavnElem(it) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         null
     }

@@ -269,6 +269,8 @@ private suspend fun innertube(
                     val playerPot: String? = if (!videoId.isNullOrEmpty()) {
                         try {
                             pair.mintPlayerPot(videoId)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Throwable) {
                             null
                         }
@@ -627,6 +629,8 @@ suspend fun ytSearchMusic(
             try {
                 songsData = innertube("search", remix, mapOf("query" to query, "params" to chipParams), signal)
                 songsParsed = parseSearchRows(songsData)
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 NetworkRuntime.bestEffortFailure("youtube.songsChipRefetch", t)
             }
@@ -829,6 +833,8 @@ private suspend fun getDecipherer(jsPath: String): suspend (String) -> String {
                     return { s -> runDecipher(program.body, s) }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("youtube.cipherCacheLoad", t)
         }
@@ -881,6 +887,8 @@ private suspend fun getDecipherer(jsPath: String): suspend (String) -> String {
     if (deps != null) {
         try {
             saveCipherCache(deps, jsPath, body)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("youtube.cipherCacheSave", t)
         }
@@ -907,6 +915,8 @@ private suspend fun resolveCipherFormats(player: JsonObject): List<JsonObject> {
             out["url"] = JsonPrimitive("$base&$sp=${decipher(s)}")
             JsonObject(out)
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         formats
     }
@@ -986,6 +996,8 @@ suspend fun ytResolveStream(videoId: String, signal: AbortSignal? = null): Resol
             streamCache.set(videoId, audio)
             noteYtSuccess()
             return ResolveOutcome(true, audio = audio, trail = trail.toList())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             threwCount += 1
             val msg = e.message ?: e.toString()
@@ -1017,6 +1029,8 @@ suspend fun ytRefreshStream(track: Track): String? {
     streamCache.delete(id)
     val out = try {
         ytResolveStream(id)
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         ResolveOutcome(false)
     }
@@ -1028,6 +1042,8 @@ suspend fun ytStreamUrlForTrack(track: Track): String? {
     if (id.isEmpty()) return null
     val out = try {
         ytResolveStream(id)
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         ResolveOutcome(false)
     }
