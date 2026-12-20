@@ -1,4 +1,9 @@
 
+# Python bytecode (runtime-generated — e.g. .github/scripts/__pycache__
+# from verify_invariants.py imports; see issue #10) must never be committed.
+__pycache__/
+*.pyc
+
 # (the old blanket scripts/ ignore is what lost the device lab once)
 # bake-time datasets (re-downloadable; never commit 20MB CSVs)
 # device lab artifacts (regenerate with: bash scripts/lab.sh)
