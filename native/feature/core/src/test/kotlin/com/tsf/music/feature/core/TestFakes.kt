@@ -19,9 +19,12 @@ import com.tsf.music.feature.core.contracts.PulseHomeData
 import com.tsf.music.feature.core.contracts.PulseHomeSource
 import com.tsf.music.feature.core.contracts.PulseLibrarySource
 import com.tsf.music.feature.core.contracts.PulseLyricsSource
+import com.tsf.music.feature.core.contracts.PulseMetaOverride
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
+import com.tsf.music.feature.core.contracts.PulsePlaylistAddResult
+import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSearchSource
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
@@ -281,6 +284,167 @@ class FakePlaybackEnv(
     override suspend fun removeFromQueue(trackId: String) {
         removed += trackId
         queueFlow.value = queueFlow.value.filter { it.id != trackId }
+    }
+
+    /* ── TrackMenu seams ─────────────────────────────────────────────── */
+
+    val playNextCalls = mutableListOf<Track>()
+    var playNextResult = true
+    val addToQueueCalls = mutableListOf<Track>()
+    var addToQueueResult = true
+
+    var trackMenuPlaylists: List<Playlist> = emptyList()
+    var trackMenuPlaylistsError: Exception? = null
+    var trackMenuPlaylistsCalls = 0
+    var addToPlaylistResult: PulsePlaylistAddResult = PulsePlaylistAddResult.ADDED
+    var addToPlaylistError: Exception? = null
+    val addedToPlaylist = mutableListOf<Pair<String, Track>>()
+    var createPlaylistWithTrackResult: (String) -> Playlist? = { name ->
+        fixturePlaylist("pl-new", name)
+    }
+    var createPlaylistWithTrackError: Exception? = null
+    val createdWithTrack = mutableListOf<Pair<String, Track>>()
+
+    var downloaded: Boolean = false
+    var isDownloadedCalls = 0
+    var isDownloadedError: Exception? = null
+    var downloadResult = true
+    var downloadError: Exception? = null
+    val downloadCalls = mutableListOf<Track>()
+
+    var tasteResult = true
+    var tasteError: Exception? = null
+    val notForMeCalls = mutableListOf<Track>()
+    val boostArtistCalls = mutableListOf<String>()
+    val muteArtistCalls = mutableListOf<String>()
+
+    var trackStoryValue: String? = null
+    var trackStoryHook: ((Track) -> String?)? = null
+    var trackStoryError: Exception? = null
+    var trackStoryGate: CompletableDeferred<Unit>? = null
+    val trackStoryCalls = mutableListOf<Track>()
+    var saveTrackStoryResult = true
+    var saveTrackStoryError: Exception? = null
+    val savedTrackStories = mutableListOf<Pair<Track, String>>()
+    var removeTrackStoryResult = true
+    var removeTrackStoryError: Exception? = null
+    val removedTrackStories = mutableListOf<Track>()
+
+    var metaOverrideValue: PulseMetaOverride? = null
+    var metaOverrideError: Exception? = null
+    val metaOverrideCalls = mutableListOf<Track>()
+    var saveMetaOverrideResult = true
+    var saveMetaOverrideError: Exception? = null
+    val savedMetaOverrides = mutableListOf<Pair<Track, PulseMetaOverride>>()
+    var removeMetaOverrideResult = true
+    var removeMetaOverrideError: Exception? = null
+    val removedMetaOverrides = mutableListOf<Track>()
+
+    var radioOutcome: PulseRadioOutcome = PulseRadioOutcome.NoSongs
+    var radioError: Exception? = null
+    var radioGate: CompletableDeferred<Unit>? = null
+    val radioCalls = mutableListOf<Track>()
+
+    override suspend fun playNext(track: Track): Boolean {
+        playNextCalls += track
+        return playNextResult
+    }
+
+    override suspend fun addToQueue(track: Track): Boolean {
+        addToQueueCalls += track
+        return addToQueueResult
+    }
+
+    override suspend fun trackMenuPlaylists(): List<Playlist> {
+        trackMenuPlaylistsCalls += 1
+        trackMenuPlaylistsError?.let { throw it }
+        return trackMenuPlaylists
+    }
+
+    override suspend fun addToPlaylist(playlistId: String, track: Track): PulsePlaylistAddResult {
+        addedToPlaylist += playlistId to track
+        addToPlaylistError?.let { throw it }
+        return addToPlaylistResult
+    }
+
+    override suspend fun createPlaylistWithTrack(name: String, track: Track): Playlist? {
+        createdWithTrack += name to track
+        createPlaylistWithTrackError?.let { throw it }
+        return createPlaylistWithTrackResult(name)
+    }
+
+    override suspend fun isDownloaded(trackId: String): Boolean {
+        isDownloadedCalls += 1
+        isDownloadedError?.let { throw it }
+        return downloaded
+    }
+
+    override suspend fun downloadTrack(track: Track): Boolean {
+        downloadCalls += track
+        downloadError?.let { throw it }
+        return downloadResult.also { if (it) downloaded = true }
+    }
+
+    override suspend fun notForMe(track: Track): Boolean {
+        notForMeCalls += track
+        tasteError?.let { throw it }
+        return tasteResult
+    }
+
+    override suspend fun boostArtist(artist: String): Boolean {
+        boostArtistCalls += artist
+        tasteError?.let { throw it }
+        return tasteResult
+    }
+
+    override suspend fun muteArtist(artist: String): Boolean {
+        muteArtistCalls += artist
+        tasteError?.let { throw it }
+        return tasteResult
+    }
+
+    override suspend fun trackStory(track: Track): String? {
+        trackStoryCalls += track
+        trackStoryGate?.await()
+        trackStoryError?.let { throw it }
+        return trackStoryHook?.invoke(track) ?: trackStoryValue
+    }
+
+    override suspend fun saveTrackStory(track: Track, text: String): Boolean {
+        savedTrackStories += track to text
+        saveTrackStoryError?.let { throw it }
+        return saveTrackStoryResult
+    }
+
+    override suspend fun removeTrackStory(track: Track): Boolean {
+        removedTrackStories += track
+        removeTrackStoryError?.let { throw it }
+        return removeTrackStoryResult
+    }
+
+    override suspend fun metaOverride(track: Track): PulseMetaOverride? {
+        metaOverrideCalls += track
+        metaOverrideError?.let { throw it }
+        return metaOverrideValue
+    }
+
+    override suspend fun saveMetaOverride(track: Track, override: PulseMetaOverride): Boolean {
+        savedMetaOverrides += track to override
+        saveMetaOverrideError?.let { throw it }
+        return saveMetaOverrideResult
+    }
+
+    override suspend fun removeMetaOverride(track: Track): Boolean {
+        removedMetaOverrides += track
+        removeMetaOverrideError?.let { throw it }
+        return removeMetaOverrideResult
+    }
+
+    override suspend fun startRadio(track: Track): PulseRadioOutcome {
+        radioCalls += track
+        radioGate?.await()
+        radioError?.let { throw it }
+        return radioOutcome
     }
 }
 
@@ -570,8 +734,11 @@ class FakeMemoryStore : MemoryTagsStore {
 class FakeBookmarkStore : BookmarksStore {
     val rows = LinkedHashMap<String, Bookmark>()
     var fail = false
+    var delFail = false
+    var forTrackCalls = 0
 
     override suspend fun forTrack(recordingKey: String): List<Bookmark> {
+        forTrackCalls += 1
         if (fail) throw IllegalStateException("bookmark store down")
         return rows.values.filter { it.recordingKey == recordingKey }.map { it.copy() }
     }
@@ -586,6 +753,7 @@ class FakeBookmarkStore : BookmarksStore {
     }
 
     override suspend fun del(id: String) {
+        if (delFail) throw IllegalStateException("bookmark delete failed")
         rows.remove(id)
     }
 }

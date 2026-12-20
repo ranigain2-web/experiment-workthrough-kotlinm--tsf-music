@@ -44,6 +44,7 @@ import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseHapticGenre
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
+import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.fixtureTrack
@@ -278,10 +279,13 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("player-cast-btn").performClick()
         settle()
         compose.onNodeWithText("NO CAST DEVICES NEARBY").assertExists()
-        val togglesBeforeSave = env.toggledFavorites.size
         compose.onNodeWithTag("player-save-btn").performClick()
         settle()
-        assertEquals(togglesBeforeSave + 1, env.toggledFavorites.size)
+        compose.onNodeWithTag("track-menu").assertExists()
+        compose.onNodeWithTag("track-menu-play-next").performClick()
+        settle()
+        assertEquals(listOf(track), env.playNextCalls)
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
 
         compose.onNodeWithTag("player-dismiss").performScrollTo().performClick()
         settle()
@@ -2500,5 +2504,71 @@ class PlayerScreenTest : PulseComposeBase() {
         settle()
         assertEquals(3, host.captureCalls)
         assertEquals(2, host.images.size)
+    }
+
+    @Test
+    fun F24_player_saveMenuRadioShareExtrasAndHonestOutcomes() {
+        val track = fixtureTrack("rm1", title = "Radio Song", artist = "Radio Artist")
+        val env = playerEnv(track = track)
+        env.radioOutcome = PulseRadioOutcome.Queued(7)
+        val shares = mutableListOf<String>()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                onShare = { shares += it },
+            )
+        }
+        settle()
+
+        compose.onNodeWithTag("player-save-btn").performClick()
+        settle()
+        compose.onNodeWithText("GO TO SONG RADIO", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("track-menu-extra-1").assertExists()
+        compose.onAllNodesWithText("SHARE", useUnmergedTree = true).assertCountEquals(2)
+        val radioTop = compose.onNodeWithTag("track-menu-extra-0").getUnclippedBoundsInRoot().top.value
+        val shareTop = compose.onNodeWithTag("track-menu-extra-1").getUnclippedBoundsInRoot().top.value
+        val editTop = compose.onNodeWithTag("track-menu-edit-info").getUnclippedBoundsInRoot().top.value
+        assertTrue(radioTop < shareTop && shareTop < editTop)
+
+        compose.onNodeWithTag("track-menu-extra-0").performClick()
+        settle()
+        assertEquals(listOf(track), env.radioCalls)
+        compose.onNodeWithText("RADIO STARTED \u00B7 7 SONGS").assertExists()
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
+
+        // Busy toast + label while the station resolves; reopen the menu mid-flight.
+        val gate = CompletableDeferred<Unit>()
+        env.radioGate = gate
+        env.radioOutcome = PulseRadioOutcome.NoSongs
+        compose.onNodeWithTag("player-save-btn").performClick()
+        settle()
+        compose.onNodeWithTag("track-menu-extra-0").performClick()
+        settle()
+        assertEquals(2, env.radioCalls.size)
+        compose.onNodeWithText("BUILDING YOUR RADIO\u2026").assertExists()
+        compose.onNodeWithTag("player-save-btn").performClick()
+        settle()
+        compose.onNodeWithText("BUILDING RADIO\u2026", useUnmergedTree = true).assertExists()
+        gate.complete(Unit)
+        settle()
+        compose.onNodeWithText("NOT ENOUGH SONGS FOR A RADIO").assertExists()
+        compose.onNodeWithText("GO TO SONG RADIO", useUnmergedTree = true).assertExists()
+
+        // Ordinary failure is honest too.
+        env.radioGate = null
+        env.radioError = IllegalStateException("network down")
+        compose.onNodeWithTag("track-menu-extra-0").performClick()
+        settle()
+        compose.onNodeWithText("COULD NOT START PLAYBACK \u2014 THE RADIO DID NOT RESOLVE").assertExists()
+
+        // Share extra uses the exact text fallback contract.
+        compose.onNodeWithTag("player-save-btn").performClick()
+        settle()
+        compose.onNodeWithTag("track-menu-extra-1").performClick()
+        settle()
+        assertEquals(listOf("Radio Song \u2014 Radio Artist\nPlaying on TSF Music"), shares)
+        compose.onNodeWithTag("track-menu").assertDoesNotExist()
     }
 }

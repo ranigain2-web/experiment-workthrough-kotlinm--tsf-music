@@ -89,8 +89,10 @@ import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
 import com.tsf.music.feature.core.components.LocalPulseImageLoader
 import com.tsf.music.feature.core.components.EqualizerBars
+import com.tsf.music.feature.core.components.PulseTrackMenu
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
+import com.tsf.music.feature.core.components.TrackMenuSpec
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseHapticGenre
 import com.tsf.music.feature.core.contracts.PulsePaletteSource
@@ -98,6 +100,8 @@ import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
+import com.tsf.music.feature.core.contracts.PulseTrackMenuExtraAction
+import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.skipPrevious
 import com.tsf.music.feature.core.contracts.togglePlayback
@@ -375,6 +379,8 @@ fun PlayerScreen(
     var intelOff by remember { mutableStateOf(false) }
     var shareBusy by remember { mutableStateOf(false) }
     var artSettled by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
+    var radioLoading by remember { mutableStateOf(false) }
 
     // Default share host: text-only through the legacy onShare callback so
     // the button never regresses below the v4.0.5 text contract. The app
@@ -759,6 +765,37 @@ fun PlayerScreen(
                 toastController.show("COULD NOT SHARE", "alert-outline")
             } finally {
                 shareBusy = false
+            }
+        }
+    }
+
+    // TS startRadio: build a 12-song station from the active seed. The
+    // resolved count is reported honestly; a provider without a radio says
+    // "not enough songs" instead of pretending a station exists.
+    fun startRadio() {
+        val track = active ?: return
+        if (radioLoading) return
+        radioLoading = true
+        toastController.show(TrackMenuSpec.radioBuildingToast(), "radio-outline")
+        scope.launch {
+            try {
+                val outcome = try {
+                    env.startRadio(track)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    PulseRadioOutcome.Failed
+                }
+                when (outcome) {
+                    is PulseRadioOutcome.Queued ->
+                        toastController.show(TrackMenuSpec.radioStartedToast(outcome.count), "radio")
+                    PulseRadioOutcome.NoSongs ->
+                        toastController.show(TrackMenuSpec.TOAST_RADIO_EMPTY, "alert-circle-outline")
+                    PulseRadioOutcome.Failed ->
+                        toastController.show(TrackMenuSpec.TOAST_RADIO_FAILED, "alert-outline")
+                }
+            } finally {
+                radioLoading = false
             }
         }
     }
@@ -1698,10 +1735,7 @@ fun PlayerScreen(
                 startShare()
             }
             FootButton("SAVE", "player-save-btn", "\u2193") {
-                val track = active
-                if (track != null) {
-                    scope.launch { env.toggleFavorite(track) }
-                }
+                if (active != null) showMore = true
             }
             FootButton(if (focusArmed) focusClock else "FOCUS", "player-focus-btn", "\u25F7") {
                 if (!focusArmed) showFocus = true
@@ -2185,6 +2219,39 @@ fun PlayerScreen(
                 }
             }
         }
+
+        // TS PlayerScreen "more menu" (SAVE): TrackMenu with song radio and
+        // Share injected above the shared actions.
+        PulseTrackMenu(
+            track = active,
+            visible = showMore,
+            env = env,
+            toast = toastController,
+            bookmarks = bookmarks,
+            onClose = { showMore = false },
+            extraActions = if (active != null) {
+                listOf(
+                    PulseTrackMenuExtraAction(
+                        icon = if (radioLoading) "sync" else TrackMenuSpec.ICON_RADIO,
+                        label = if (radioLoading) "Building radio\u2026" else "Go to song radio",
+                        onPress = {
+                            showMore = false
+                            startRadio()
+                        },
+                    ),
+                    PulseTrackMenuExtraAction(
+                        icon = "share-outline",
+                        label = "Share",
+                        onPress = {
+                            showMore = false
+                            startShare()
+                        },
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+        )
 
         ToastHost(controller = toastController)
     }
