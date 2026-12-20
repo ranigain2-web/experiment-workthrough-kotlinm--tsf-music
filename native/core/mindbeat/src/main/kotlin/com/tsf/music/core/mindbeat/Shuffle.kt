@@ -80,7 +80,10 @@ suspend fun buildShuffleRecs(
     for (a in seedArtists) {
         pools.addAll(artistCandidates(api, a, CandidatePool.AFFINITY, 10))
     }
+    val mutedArtists = profile.corrections.mutedArtists.map { it.trim().lowercase() }.toSet()
+    val mutedTracks = profile.corrections.mutedTracks.toSet()
     val topArtists = profile.artists.entries
+        .filter { !mutedArtists.contains(it.key) }
         .sortedByDescending { it.value.w }
         .take(3)
         .map { it.key }
@@ -91,6 +94,7 @@ suspend fun buildShuffleRecs(
     val cell = profile.daypart["${block.wire}|${dayKind.wire}"]
     if (cell != null) {
         val cellArtists = cell.artistWeights.entries
+            .filter { !mutedArtists.contains(it.key) }
             .sortedByDescending { it.value }
             .take(2)
             .map { it.key }
@@ -107,10 +111,10 @@ suspend fun buildShuffleRecs(
     val trackById = LinkedHashMap<String, Track>()
     val seenArtists = (seedArtists + topArtists).distinct()
     for (a in seenArtists) {
-        api.artistTracks(a, 12).forEach { trackById[it.id] = it }
+        api.artistTracks(a, 12).forEach { if (it.id !in mutedTracks) trackById[it.id] = it }
     }
     if (trackById.isEmpty()) {
-        api.search("top hits", 12).forEach { trackById[it.id] = it }
+        api.search("top hits", 12).forEach { if (it.id !in mutedTracks) trackById[it.id] = it }
     }
 
     // Hygiene: exclude the queue itself + 24h plays + 7d dedup + healed artist.

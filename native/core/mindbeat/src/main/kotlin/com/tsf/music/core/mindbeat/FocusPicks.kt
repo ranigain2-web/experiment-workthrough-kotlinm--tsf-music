@@ -67,12 +67,14 @@ suspend fun focusPicks(
         ),
     )
     val muted = profile.corrections.mutedArtists
+    val mutedTrackIds = profile.corrections.mutedTracks.toSet()
     val out = mutableListOf<Track>()
     val seen = HashSet<String>()
 
     fun pushCalm(rows: List<Track>, requireBaked: Boolean) {
         for (t in SafetyFilter.filterClean(reconcileSoundAlikeRecordings(rows))) {
             if (out.size >= Focus.PICKS_COUNT) break
+            if (t.id in mutedTrackIds) continue
             if (isMutedRow(t.artist, muted)) continue
             val key = recordingKeyOf(t.title, t.artist.split(Regex(",|&"))[0].trim())
             if (seen.contains(key) || out.any { it.id == t.id }) continue
