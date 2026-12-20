@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 class BoundedLruMapTest {
     @DisplayName("G7: BoundedLruMap evicts the oldest at cap (LRU-30)")
@@ -48,6 +51,34 @@ class BoundedLruMapTest {
         assertFalse(m.has("b"))
         assertEquals(10, m.get("a"))
         assertEquals(3, m.size)
+    }
+
+    @DisplayName("G7/P1 #36: concurrent get/set/delete never throws and respects the cap")
+    @Test
+    fun concurrentAccessNeverThrowsAndRespectsCap() {
+        val m = BoundedLruMap<Int, Int>(64)
+        val errors = Collections.synchronizedList(ArrayList<Throwable>())
+        val start = CountDownLatch(1)
+        val threads = (0 until 8).map { t ->
+            thread {
+                start.await()
+                repeat(10_000) { i ->
+                    try {
+                        val key = (t * 7_919 + i) % 256
+                        m.set(key, i)
+                        m.get(key)
+                        if (i % 13 == 0) m.delete(key)
+                        if (i % 97 == 0) m.has(key)
+                    } catch (e: Throwable) {
+                        errors.add(e)
+                    }
+                }
+            }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        assertTrue(errors.isEmpty(), "concurrent access threw: ${errors.take(3)}")
+        assertTrue(m.size <= 64, "cap violated: ${m.size}")
     }
 
     @DisplayName("G7: cap below 1 is a construction error (no silent unbounded map)")

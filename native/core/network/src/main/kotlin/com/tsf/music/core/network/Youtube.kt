@@ -182,27 +182,35 @@ fun resetYtSession() {
 
 private const val SOFT_DISABLE_MS = 60L * 60L * 1000L
 private const val FAILURE_LIMIT = 3
+private val killSwitchLock = Any()
 private var ytFailures = 0
 private var ytDisabledUntil = 0L
 
-fun ytAvailable(now: Long = NetworkRuntime.nowMs()): Boolean = now >= ytDisabledUntil
+fun ytAvailable(now: Long = NetworkRuntime.nowMs()): Boolean =
+    synchronized(killSwitchLock) { now >= ytDisabledUntil }
 
 fun noteYtFailure(now: Long = NetworkRuntime.nowMs()) {
-    ytFailures += 1
-    if (ytFailures >= FAILURE_LIMIT) {
-        ytDisabledUntil = now + SOFT_DISABLE_MS
-        ytFailures = 0
+    synchronized(killSwitchLock) {
+        ytFailures += 1
+        if (ytFailures >= FAILURE_LIMIT) {
+            ytDisabledUntil = now + SOFT_DISABLE_MS
+            ytFailures = 0
+        }
     }
 }
 
 fun noteYtSuccess() {
-    ytFailures = 0
-    ytDisabledUntil = 0L
+    synchronized(killSwitchLock) {
+        ytFailures = 0
+        ytDisabledUntil = 0L
+    }
 }
 
 fun resetYtKillSwitch() {
-    ytFailures = 0
-    ytDisabledUntil = 0L
+    synchronized(killSwitchLock) {
+        ytFailures = 0
+        ytDisabledUntil = 0L
+    }
 }
 
 // ── innertube plumbing ──
@@ -742,7 +750,7 @@ data class ResolveOutcome(
 
 private const val CLIENT_COOLDOWN_MS = 10L * 60L * 1000L
 private data class ClientHealth(val cooldownUntil: Long, val lastStatus: String)
-private val clientHealth = HashMap<String, ClientHealth>()
+private val clientHealth = java.util.concurrent.ConcurrentHashMap<String, ClientHealth>()
 @Volatile private var lastTrail: List<String> = emptyList()
 
 fun ytLastDiagnostics(): List<String> = lastTrail

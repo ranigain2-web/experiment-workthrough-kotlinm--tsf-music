@@ -9,39 +9,42 @@ package com.tsf.music.core.model
  */
 class BoundedLruMap<K, V>(private val cap: Int) {
     private val map = LinkedHashMap<K, V>()
+    private val lock = Any()
 
     init {
         require(cap >= 1) { "BoundedMap cap must be a positive integer, got $cap" }
     }
 
     val size: Int
-        get() = map.size
+        get() = synchronized(lock) { map.size }
 
-    fun get(key: K): V? {
-        if (!map.containsKey(key)) return null
+    fun get(key: K): V? = synchronized(lock) {
+        if (!map.containsKey(key)) return@synchronized null
         val value = map[key] as V
         map.remove(key)
         map[key] = value
-        return value
+        value
     }
 
-    fun has(key: K): Boolean = map.containsKey(key)
+    fun has(key: K): Boolean = synchronized(lock) { map.containsKey(key) }
 
     fun set(key: K, value: V) {
-        map.remove(key) // re-set = newest recency
-        map[key] = value
-        while (map.size > cap) {
-            val oldest = map.keys.iterator().next()
-            map.remove(oldest)
+        synchronized(lock) {
+            map.remove(key) // re-set = newest recency
+            map[key] = value
+            while (map.size > cap) {
+                val oldest = map.keys.iterator().next()
+                map.remove(oldest)
+            }
         }
     }
 
     fun delete(key: K) {
-        map.remove(key)
+        synchronized(lock) { map.remove(key) }
     }
 
     fun clear() {
-        map.clear()
+        synchronized(lock) { map.clear() }
     }
 }
 
