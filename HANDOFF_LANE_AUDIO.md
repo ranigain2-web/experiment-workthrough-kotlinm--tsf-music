@@ -1,6 +1,6 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-20T12:14:07Z (UTC)
+**Updated:** 2026-12-20T12:17:00Z (UTC)
 **Branch:** `lane/audio` (local checkpoints only; no lane code pushed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
@@ -56,10 +56,16 @@
   bounded follow-up should add explicit `catch (CancellationException) { throw }` guards. No new instance
   was introduced by this slice.
 
+## P0 #3 closure / WIP cleanup (done)
+
+- Fixing commit: `e1da6e3fba49900a5d26a39a09cf17efaca4ce7f` (`e1da6e3`) on `lane/audio`.
+- Issue #3 closed as COMPLETED with comment `7886504371` citing that SHA and the exact gate output.
+- Recovered branch `wip/lane-audio-50604875301` deleted via `git push origin --delete`.
+- `gh issue list --state open --label lane:audio` → `[]`; no open `P0-blocker` issues remain.
+
 ## Next bounded task
 
-1. Verify the P0 #3 close + WIP branch deletion are recorded with the fixing commit SHA.
-2. (Factory-side) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the tracker, then re-run the gate
-   to lift the verified count to 177/220.
-3. (Optional hardening) explicit CancellationException rethrow in `:core:audio` suspend catch blocks,
+1. (Factory-side) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the tracker, then re-run the gate
+   to lift the verified count to 177/220. Lane code is complete; no lane-side action remains for Wave 5.
+2. (Optional hardening) explicit CancellationException rethrow in `:core:audio` suspend catch blocks,
    with a cancellation-propagation lock test.
