@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 12:56 UTC`
+- **Last updated (UTC):** `2026-12-20 13:09 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -58,13 +58,40 @@ Slice 1 — adaptive host + Taste screen + DNA export UI (this checkpoint):
 - [x] Compose/Robolectric harness proven (`@get:Rule createAndroidComposeRule<ComponentActivity>()`
       + `ui-test-manifest`); screen tests assert copy, tags, 7 reason rows and callback wiring.
 
-Still OPEN (bounded next tasks, in this order):
+Slice 2–5 — the remaining five screens (this checkpoint):
 
-- [ ] Brutalist **Compose screens** wired to `:core:model` / `:core:mindbeat` contracts:
-      AI (thin lazy deep-link), MindbeatWire, Stats ("The Audit"), GenreExplorer, Premium.
-- [ ] Remaining `WindowSizeClass` adaptations for those screens.
-- [ ] Additional Compose/Robolectric screen tests against `:core:model` interfaces (fake
-      `PlayerController` through the stable contract only — no test doubles in release DI, `F30`).
+- [x] F28 **Premium** (`PremiumScreen.kt`): verbatim
+      `EVERYTHING UNLOCKED. NOTHING TO PAY — TSF MUSIC IS FREE.`, five acid-check rows,
+      ink CTA `GET PREMIUM ▸`, SEE YOUR SOUND — THE AUDIT. No fabricated paywall.
+- [x] F9 **AI** (`AIScreen.kt`): thin deep-link only — back header + `PulseDot` + status,
+      opens the Wire via `onOpenWire`; **no top-level Wire reference** (FIX-D3 law is source-tested).
+- [x] F26 **GenreExplorer** (`GenreMap.kt` + `GenreExplorerScreen.kt`): pure mulberry32 seeded
+      layout (seed 1994, space 1000, viewport 340, 48–100 radii, 40 relax passes, gap 12),
+      affine `mapToScreen`, negative art-probe cached as `''`, tap → caller's clean-search seam.
+      Kotlin output matches the TS literal radii (metal 94.8 / bollywood 76.6 / sleep 54.24).
+- [x] F23 **MindbeatWire** (`WireScreen.kt`): hero + pulse + ON DEVICE · NEVER UPLOADED,
+      uncontrolled vibe input, five idea chips, five exact stage strings with acid-active /
+      orange index, 76dp dispatch artwork + GENERATED ON DEVICE + SHUFFLE/SAVE, Your Sound
+      audit box. Inputs are disabled while busy (no double generation). `WirePhase` → 0..5 mapping.
+- [x] F21 **Stats** (`StatsScreen.kt` + `StatsLogic.kt`): The Audit masthead, three-state
+      rewind (unavailable ≠ empty), 30-day/30-second audit box, six-axis radar with honest
+      cold/unavailable captions and share text, session-memory + decade-radio callbacks,
+      top artists, taste link. `skipRate` = instant/early skips ÷ counted streams.
+- [x] All screens are callback-driven Composables over `:core:model` / `:core:mindbeat` data;
+      no test double exists in any production path (F30). Compose/Robolectric tests cover every
+      screen's copy, tags and interactions.
+
+Still OPEN — precise unmet sub-items (no claim of full F21/F23/F26 fidelity):
+
+- [ ] F23: concert import (decode + scheduled starts + drift disclosure), canned mood-journey
+      rows and its kill-switch-at-press check are not rendered yet.
+- [ ] F21: listening clock 24 bars, full session-memory resume flow (resolved-count toast),
+      decade-radio honest thin/brain-off/undated toasts, and "never emptier" legacy fallback
+      remain app-integration concerns (their pure logic lives in `:core:mindbeat`).
+- [ ] F26: pan/zoom gestures and per-genre art probing are caller-owned; the screen renders the
+      deterministic map at zoom 1 and reports taps through the seam.
+- [ ] App navigation/wiring into `:app` belongs to the runner/integration lane; this lane only
+      ships the `:feature:ai` library.
 
 ## 3. Verification evidence (real commands / output)
 
@@ -102,8 +129,9 @@ Still OPEN (bounded next tasks, in this order):
 - **No `:core:model` / `:core:mindbeat` contract change needed.** All recovered code consumes
   the shipped interfaces as-is (`ListenRecord`, `TasteProfile`, `AffinityEntry`, constants).
   No `lane:contract-request` issue is warranted.
-- The WIP branch `wip/lane-ui-ai-50621841700` must be deleted after the P0 fix is published:
-  `git push origin --delete wip/lane-ui-ai-50621841700` (runner owns pushes; do not push lanes).
+- Issue **#14 was closed** citing fix commit `13db0db`, and the recovered WIP branch
+  `wip/lane-ui-ai-50621841700` was deleted with `git push origin --delete` (verified via
+  `git ls-remote --heads origin 'wip/lane-ui-ai-*'` → empty). No lane branch was pushed.
 - `.github/scripts/run_orchestrator.sh` in the WIP was out of scope and was **not** applied.
 - `:feature:core` (ui-core lane) is a separate lane — no files there were read for editing or changed.
 
@@ -120,12 +148,26 @@ Still OPEN (bounded next tasks, in this order):
   launched); root-fixed by annotating the rule. `ui-test-manifest` already supplies
   `ComponentActivity`, so no debug manifest override is needed.
 
+### Final verification of this run (2026-12-20 13:09 UTC)
+
+- `cd native && ./gradlew :feature:ai:testDebugUnitTest testDebugUnitTest assembleDebug --no-daemon`
+  → **BUILD SUCCESSFUL**, 317 actionable tasks, debug APK assembled.
+- `python3 .github/scripts/verify_invariants.py` → exit **0**, **372 passed / 372 total**,
+  `0 failed`, `0 skipped` across 69 XML reports, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`,
+  **138 / 220** verified (`F:13/32` — F9/F23/F26/F28 newly credited from real JUnit XML).
+- Self-audit: only two catch sites in `:feature:ai` main sources — both rethrow
+  `CancellationException` and otherwise return an explicit honest toast/null; no empty catch,
+  no `TODO`/`FIXME`, no `NotImplemented`, no RNG, no expression-bodied `Boolean = false`.
+- Module test count (from `:feature:ai` JUnit XML): **41 / 41 passed, 0 failed** —
+  `AiIntelligenceLockTest` 14, `AiWindowTest` 2, `GenreMapTest` 5, `StatsLogicTest` 3,
+  `TasteLogicTest` 5, `TasteScreenTest` 2, `Wave6bContentTest` 2, `Wave6bShellScreenTest` 6,
+  `WireContentTest` 2.
+
 ## 5. Next bounded task (single coherent slice)
 
-Add **Premium + AI thin deep-link screens** to `native/feature/ai/`:
-`PremiumScreen.kt` with the verbatim honest copy `EVERYTHING UNLOCKED. NOTHING TO PAY — TSF MUSIC
-IS FREE.`, five acid-check rows, ink CTA and SEE YOUR SOUND; `AIScreen.kt` as a thin back-header
-deep-link to the Wire with **no top-level Wire import** (F9/FIX-D3), both driven by pure content
-constants and covered by Compose/Robolectric tests. Re-run `:feature:ai:testDebugUnitTest` then
-the full gate before checkpointing. Do not touch shared `:core:*`, `:feature:core`, workflows,
-or the dashboard.
+Close the **F23 Wire** sub-items first: add a pure concert-import decoder/seam (decode +
+scheduled starts + drift disclosure) and canned mood-journey rows with the kill switch checked at
+press and resolved-count toasts, in `native/feature/ai/` only, with JUnit + Compose tests. Then
+address F21's listening-clock/legacy-fallback presentation. Re-run `:feature:ai:testDebugUnitTest`
+then the full gate before each checkpoint. Do not touch shared `:core:*`, `:feature:core`,
+workflows, or the dashboard.
