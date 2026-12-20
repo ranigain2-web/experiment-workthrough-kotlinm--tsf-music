@@ -1,19 +1,28 @@
 package com.tsf.music.feature.ai
 
 import com.tsf.music.core.mindbeat.AffinityEntry
+import com.tsf.music.core.mindbeat.ArtistCluster
+import com.tsf.music.core.mindbeat.BlockCell
 import com.tsf.music.core.mindbeat.BlockName
+import com.tsf.music.core.mindbeat.Clusters
 import com.tsf.music.core.mindbeat.DayKind
 import com.tsf.music.core.mindbeat.ListenRecord
+import com.tsf.music.core.mindbeat.MoodCell
 import com.tsf.music.core.mindbeat.SessionRecord
+import com.tsf.music.core.mindbeat.SkipProfileEntry
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.artistAffinity
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.reasonLine
 import com.tsf.music.core.model.ListenGrade
+import com.tsf.music.core.model.ReasonCode
 import com.tsf.music.core.model.SourceSurface
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -65,6 +74,13 @@ private fun controller(
 ) = TasteController(profile, NOW, listOf(listen("a"), listen("b")), listOf(session()), BlendResolver(resolve))
 
 private fun message(effect: TasteEffect): String = (effect as TasteEffect.Toast).message
+
+private fun JsonElement.obj(): JsonObject = this as JsonObject
+private fun JsonElement.arr(): JsonArray = this as JsonArray
+private fun JsonElement.text(): String = (this as JsonPrimitive).content
+private fun JsonElement.num(): Double = (this as JsonPrimitive).content.toDouble()
+private fun JsonElement.intVal(): Int = (this as JsonPrimitive).content.toInt()
+private fun JsonElement.longVal(): Long = (this as JsonPrimitive).content.toLong()
 
 class TasteLogicTest {
 
@@ -159,6 +175,142 @@ class TasteLogicTest {
         for (leak in listOf("rawEvents", "deviceId", "url", "streamUrl", "localUri", "encrypted_media_url", "installation")) {
             assertFalse(json.contains(leak, ignoreCase = true), "no $leak in export")
         }
+    }
+
+    @Test
+    @DisplayName("F22 · export JSON carries the full profile and ledger within the 180-day window")
+    fun exportFullShapeAndWindow() {
+        val day = 86_400_000L
+        val p = profileWith("arijit singh" to 4.2)
+        p.languages["hindi"] = AffinityEntry(2.0, NOW, 5)
+        p.eras["1990s"] = AffinityEntry(1.5, NOW, 3)
+        p.proxy.tempoDist.slow = 0.2
+        p.proxy.tempoDist.mid = 0.3
+        p.proxy.tempoDist.fast = 0.5
+        p.daypart["evening|weekday"] = BlockCell(
+            mutableMapOf("arijit singh" to 3.0),
+            mutableMapOf("bollywood" to 2.0),
+            0.6,
+            0.1,
+            0.55,
+            0.12,
+            4,
+        )
+        p.activities["workout"] = mapOf<String, Any?>("confidence" to 0.8, "lastObservedTs" to NOW - 1000L)
+        p.skipProfiles["a"] = SkipProfileEntry(MutableList(10) { it }, 4)
+        p.coplayTracks["a"] = mutableMapOf("b" to 0.75)
+        p.coplayArtists["arijit singh"] = mutableMapOf("pritam" to 0.5)
+        p.flowTracks["a"] = mutableMapOf("b" to 0.4)
+        p.clusters = Clusters(
+            mutableListOf(ArtistCluster("c1", "Arijit Singh", listOf("arijit singh"))),
+            mutableListOf(MoodCell("m1", "Romantic", 0.5, 0.7, listOf("a"))),
+        )
+        p.exploration.lastScheduleTs = NOW - 5000L
+        p.exploration.crossLanguageStreak = 2
+        p.corrections.mutedTracks.add("muted-track")
+        p.corrections.wrongLabels.add("FLOW")
+        p.boundaries.weekday[BlockName.EVENING] = -15
+        p.boundaries.weekend[BlockName.NIGHT] = 10
+
+        val oldListen = listen("old").copy(startedTs = NOW - 181 * day)
+        val boundaryListen = listen("boundary").copy(
+            startedTs = NOW - 180 * day,
+            artistId = "artist-1",
+            language = "hindi",
+            genre = "bollywood",
+            skipBucket = 7,
+            reasonCode = ReasonCode.FLOW_NEXT,
+        )
+        val freshListen = listen("fresh").copy(
+            grade = ListenGrade.REPLAY,
+            surface = SourceSurface.DAILY_MIX,
+        )
+        val oldSession = session().copy(id = "s-old", startTs = NOW - 181 * day, endTs = NOW - 180 * day)
+        val boundarySession = session().copy(
+            id = "s-boundary",
+            startTs = NOW - 180 * day,
+            endTs = NOW - 180 * day + 1000,
+        )
+        val json = exportTasteJson(
+            p,
+            listOf(oldListen, boundaryListen, freshListen),
+            listOf(oldSession, boundarySession),
+            NOW,
+        )
+        val root = Json.parseToJsonElement(json).obj()
+        assertEquals(setOf("profile", "listens", "sessions", "exportedAt"), root.keys)
+
+        val profileJson = root["profile"]!!.obj()
+        assertEquals(
+            setOf(
+                "builtAt", "sessionCount", "artists", "genres", "languages", "eras", "proxy",
+                "daypart", "activities", "skipProfiles", "coplayTracks", "coplayArtists",
+                "flowTracks", "clusters", "exploration", "corrections", "boundaries",
+            ),
+            profileJson.keys,
+        )
+        assertEquals(
+            0.5,
+            (profileJson["proxy"]!!.obj()["tempoDist"]!!.obj()["fast"]!!.num()),
+            1e-9,
+        )
+        val daypart = profileJson["daypart"]!!.obj()["evening|weekday"]!!.obj()
+        assertEquals(4, daypart["sessionCount"]!!.intVal())
+        assertEquals(0.6, daypart["energyMean"]!!.num(), 1e-9)
+        assertEquals(
+            0.8,
+            profileJson["activities"]!!.obj()["workout"]!!.obj()["confidence"]!!.num(),
+            1e-9,
+        )
+        assertEquals(4, profileJson["skipProfiles"]!!.obj()["a"]!!.obj()["listens"]!!.intVal())
+        assertEquals(0.75, profileJson["coplayTracks"]!!.obj()["a"]!!.obj()["b"]!!.num(), 1e-9)
+        assertEquals(0.5, profileJson["coplayArtists"]!!.obj()["arijit singh"]!!.obj()["pritam"]!!.num(), 1e-9)
+        assertEquals(0.4, profileJson["flowTracks"]!!.obj()["a"]!!.obj()["b"]!!.num(), 1e-9)
+        val clusters = profileJson["clusters"]!!.obj()
+        assertEquals("c1", clusters["artistClusters"]!!.arr()[0].obj()["id"]!!.text())
+        assertEquals("m1", clusters["moodCells"]!!.arr()[0].obj()["id"]!!.text())
+        val exploration = profileJson["exploration"]!!.obj()
+        assertEquals(NOW - 5000L, exploration["lastScheduleTs"]!!.longVal())
+        assertEquals(2, exploration["crossLanguageStreak"]!!.intVal())
+        val corrections = profileJson["corrections"]!!.obj()
+        assertEquals("FLOW", corrections["wrongLabels"]!!.arr()[0].text())
+        assertEquals("muted-track", corrections["mutedTracks"]!!.arr()[0].text())
+        val boundaries = profileJson["boundaries"]!!.obj()
+        assertEquals(-15, boundaries["weekday"]!!.obj()["evening"]!!.intVal())
+        assertEquals(10, boundaries["weekend"]!!.obj()["night"]!!.intVal())
+
+        val exportedListens = root["listens"]!!.arr()
+        assertEquals(listOf("boundary", "fresh"), exportedListens.map { it.obj()["trackId"]!!.text() })
+        val firstListen = exportedListens[0].obj()
+        assertEquals("artist-1", firstListen["artistId"]!!.text())
+        assertEquals("hindi", firstListen["language"]!!.text())
+        assertEquals("bollywood", firstListen["genre"]!!.text())
+        assertEquals(7, firstListen["skipBucket"]!!.intVal())
+        assertEquals("FLOW_NEXT", firstListen["reasonCode"]!!.text())
+        assertEquals(NOW - 180 * day, firstListen["startedTs"]!!.longVal())
+        val secondListen = exportedListens[1].obj()
+        assertEquals("REPLAY", secondListen["grade"]!!.text())
+        assertEquals("daily_mix", secondListen["surface"]!!.text())
+
+        val exportedSessions = root["sessions"]!!.arr()
+        assertEquals(1, exportedSessions.size)
+        assertEquals("s-boundary", exportedSessions[0].obj()["id"]!!.text())
+
+        // JS JSON.stringify maps non-finite numbers to null, never invalid JSON.
+        val nanProfile = profileWith("nan artist" to Double.NaN)
+        nanProfile.proxy.energyPref.mean = Double.NaN
+        val nanJson = exportTasteJson(
+            nanProfile,
+            listOf(listen("nan").copy(energy = Double.NaN)),
+            emptyList(),
+            NOW,
+        )
+        val nanRoot = Json.parseToJsonElement(nanJson).obj()
+        assertEquals(
+            JsonNull,
+            nanRoot["profile"]!!.obj()["artists"]!!.obj()["nan artist"]!!.obj()["w"],
+        )
+        assertEquals(JsonNull, nanRoot["listens"]!!.arr()[0].obj()["energy"])
     }
 
     @Test
