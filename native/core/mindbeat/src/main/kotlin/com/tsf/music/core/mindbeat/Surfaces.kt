@@ -2,6 +2,7 @@ package com.tsf.music.core.mindbeat
 
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 
 /**
  * L5 — Surface layer shared context, ported from `src/ai/surfaces/deps.ts`.
@@ -54,6 +55,8 @@ suspend fun searchCandidates(
 ): List<Candidate> {
     return try {
         api.search(query, limit).map { toCandidate(it, pool) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         emptyList()
     }
@@ -67,6 +70,8 @@ suspend fun artistCandidates(
 ): List<Candidate> {
     return try {
         api.artistTracks(artist, limit).map { toCandidate(it, pool) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         emptyList()
     }

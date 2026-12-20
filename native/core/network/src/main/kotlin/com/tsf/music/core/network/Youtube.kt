@@ -163,6 +163,9 @@ private suspend fun ensureSession(): String {
         sessionVisitorData ?: ""
     }
     sessionInFlight = deferred
+    deferred.invokeOnCompletion {
+        if (sessionInFlight === deferred) sessionInFlight = null
+    }
     return deferred.await()
 }
 
@@ -171,6 +174,8 @@ fun peekYtVisitorData(): String = sessionVisitorData ?: ""
 fun resetYtSession() {
     sessionVisitorData = null
     sessionVisitorAt = 0L
+    sessionInFlight?.cancel()
+    sessionInFlight = null
 }
 
 // ── kill switch ──

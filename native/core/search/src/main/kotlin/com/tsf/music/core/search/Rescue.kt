@@ -14,6 +14,7 @@ import com.tsf.music.core.network.searchSaavn
 import com.tsf.music.core.network.ytAvailable
 import com.tsf.music.core.network.ytResolveStream
 import com.tsf.music.core.network.ytSearchMusic
+import kotlinx.coroutines.CancellationException
 
 /**
  * SEARCH V2 · SIG RESCUE (SEARCH-INTENT-RESCUE-PLAN §3.5, M3/M4).
@@ -129,6 +130,8 @@ private suspend fun rungYoutube(plan: SearchPlan, deps: RescueDeps): List<Track>
     if (q.isEmpty()) return emptyList()
     val res = try {
         ytSearchMusic(q, 10, deps.signal)
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         NetworkRuntime.bestEffortFailure("search.rescue.youtubeSearch", t)
         return emptyList()
@@ -142,6 +145,8 @@ private suspend fun rungYoutube(plan: SearchPlan, deps: RescueDeps): List<Track>
     for (t in verified.take(3)) {
         val out = try {
             ytResolveStream(youtubeIdOf(t), deps.signal)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             NetworkRuntime.bestEffortFailure("search.rescue.youtubeResolve", e)
             ResolveOutcome(false, reason = "network")
@@ -166,6 +171,8 @@ private suspend fun rungItunes(plan: SearchPlan, deps: RescueDeps): List<Track> 
     if (q.isEmpty()) return emptyList()
     val rows = try {
         searchItunes(q, 10, deps.signal)
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         NetworkRuntime.bestEffortFailure("search.rescue.itunes", t)
         return emptyList()
@@ -184,6 +191,8 @@ private suspend fun rungVariant(plan: SearchPlan, deps: RescueDeps): List<Track>
         }
         val rows = try {
             searchSaavn(q, 15, deps.signal)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("search.rescue.variant", t)
             emptyList()
@@ -206,6 +215,8 @@ private suspend fun rungAlbum(plan: SearchPlan, deps: RescueDeps): List<Track> {
     }
     val albums = try {
         searchAlbumResults(q, 3, deps.signal)
+    } catch (e: CancellationException) {
+        throw e
     } catch (t: Throwable) {
         NetworkRuntime.bestEffortFailure("search.rescue.albumSearch", t)
         emptyList()
@@ -214,6 +225,8 @@ private suspend fun rungAlbum(plan: SearchPlan, deps: RescueDeps): List<Track> {
         if (!within(deps.deadline)) break
         val tracks = try {
             getAlbumTracks(alb.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("search.rescue.albumTracks", t)
             emptyList()
@@ -251,6 +264,8 @@ suspend fun runRescueLadder(
             if (tracks.isNotEmpty()) {
                 return RescueOutcome(tracks = tracks, rung = rung, attempted = attempted)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             // rung failure = no row; report it and keep climbing
             NetworkRuntime.bestEffortFailure("search.rescue.rung.${rung.wire}", t)

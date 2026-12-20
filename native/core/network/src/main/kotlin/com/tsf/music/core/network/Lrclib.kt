@@ -1,6 +1,7 @@
 package com.tsf.music.core.network
 
 import com.tsf.music.core.model.BoundedLruMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,8 @@ private suspend fun fetchBoth(title: String, artist: String, external: AbortSign
                     ),
                     FetchWithTimeoutOptions(timeoutMs = LRCLIB_TIMEOUT_MS),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 return LyricsEntry(now(), null, null)
             }
@@ -112,6 +115,8 @@ private suspend fun fetchBoth(title: String, artist: String, external: AbortSign
             }
         }
         return LyricsEntry(now(), null, null)
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         return LyricsEntry(now(), null, null)
     }
@@ -136,6 +141,8 @@ private suspend fun resolveBoth(
     inFlight[key] = deferred
     try {
         return deferred.await()
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         return LyricsEntry(NetworkRuntime.nowMs(), null, null)
     } finally {
@@ -213,6 +220,8 @@ suspend fun searchLyricByFragment(
         }
         originCache.set(key, OriginCacheEntry(NetworkRuntime.nowMs(), null))
         return null
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Throwable) {
         return null
     }

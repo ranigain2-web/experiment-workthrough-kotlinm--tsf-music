@@ -3,6 +3,7 @@ package com.tsf.music.core.network
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.SafetyFilter
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 
 /**
  * Endless home feed pager — exact port of `src/api/feed.ts` (A35).
@@ -122,6 +123,8 @@ class EndlessFeedPager(
             if (current == null || current.first != songCursor.queryIdx) {
                 val dyn = try {
                     gen()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Throwable) {
                     emptyList()
                 }
@@ -180,6 +183,8 @@ class EndlessFeedPager(
             val q = activeLadder[songCursor.queryIdx % activeLadder.size]
             val page = try {
                 fetchers.searchSongs(q, songCursor.page, signal)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 return PullOutcome.Error
             }
@@ -213,6 +218,8 @@ class EndlessFeedPager(
             val q = albumLadder[albumCursor.queryIdx % albumLadder.size]
             val page = try {
                 fetchers.searchAlbums(q, albumCursor.page, signal)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 return PullOutcome.Error
             }

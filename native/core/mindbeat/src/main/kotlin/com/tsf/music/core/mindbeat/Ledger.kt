@@ -4,6 +4,7 @@ import com.tsf.music.core.model.EventType
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.ReasonCode
 import com.tsf.music.core.model.SourceSurface
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -109,6 +110,8 @@ class EventLedger(
                     recentCompletions[l.trackId] = l.startedTs
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             onFailure("ledger.init.replayCache", t) // cache is an optimization
         }
@@ -170,6 +173,8 @@ class EventLedger(
             store.appendListen(record)
             // Close the reconstructed start so the next boot never re-appends it.
             store.appendEvents(listOf(syntheticClose(start)))
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             onFailure("ledger.recoverPartialListen", t) // recovery is best-effort — never block boot
         }
@@ -215,10 +220,14 @@ class EventLedger(
             if (store is HistoricalLedgerStore) {
                 try {
                     store.deleteHistoricalDaysBefore(now - History.RETENTION_DAYS * DAY_MS)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     onFailure("ledger.historyRetention", t)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             onFailure("ledger.maybeCompact", t) // compaction failures are non-fatal
         }
@@ -251,6 +260,8 @@ class EventLedger(
                     if (cur.artist.isNullOrEmpty() && l.artist.isNotEmpty()) cur.artist = l.artist
                     if (cur.title.isNullOrEmpty() && !l.title.isNullOrEmpty()) cur.title = l.title
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 // a listen-join failure degrades to the honest Unknown, never blocks
                 onFailure("ledger.fold.listenJoin", t)
@@ -273,6 +284,8 @@ class EventLedger(
                 if (existingByDay.containsKey(day.dayKey) || day.streams > 0) {
                     try {
                         hstore.upsertHistoricalDay(day)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (t: Throwable) {
                         upsertFailures += 1
                         onFailure("ledger.fold.upsert", t)
@@ -283,6 +296,8 @@ class EventLedger(
             // THE COMMIT — the watermark is the fold's LAST write.
             hstore.setKV(HISTORICAL_WATERMARK, newWatermark)
             return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             onFailure("ledger.fold", t)
             return false // any fold-setup failure retains the raw events too

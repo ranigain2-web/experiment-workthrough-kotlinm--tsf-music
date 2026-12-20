@@ -1,6 +1,7 @@
 package com.tsf.music.core.mindbeat
 
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -157,6 +158,8 @@ class NowSoundCache(
             val card = build()
             entry = Entry(now, card)
             card
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             entry?.card
         }

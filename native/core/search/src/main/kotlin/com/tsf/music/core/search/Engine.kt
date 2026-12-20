@@ -37,6 +37,11 @@ private fun correlationId(): String =
 private val lexiconInitLock = Any()
 @Volatile private var lexiconInitStarted = false
 
+/** Test hook: allow the one-time lexicon init latch to be re-exercised. */
+internal fun resetSearchEngineInitForTests() {
+    synchronized(lexiconInitLock) { lexiconInitStarted = false }
+}
+
 suspend fun initSearchEngine(
     deps: LearnDeps? = null,
     extraArtists: List<String> = emptyList(),
@@ -52,6 +57,8 @@ suspend fun initSearchEngine(
     if (deps != null) {
         val snap = try {
             deps.kvGet<String>(SNAPSHOT_KEY)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("search.engine.initSnapshot", t)
             null
@@ -68,6 +75,8 @@ private fun persistLexicon(deps: LearnDeps) {
     engineScope.launch {
         try {
             deps.kvSet(SNAPSHOT_KEY, snapshotLexicon())
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("search.engine.persistLexicon", t)
         }
@@ -114,18 +123,24 @@ suspend fun searchMusicV2(
             engineScope.async {
                 val engagement = try {
                     engagementForQuery(deps, plan.normalized)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     NetworkRuntime.bestEffortFailure("search.engine.engagement", t)
                     emptyMap()
                 }
                 val muted = try {
                     deps.mutedArtists()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     NetworkRuntime.bestEffortFailure("search.engine.muted", t)
                     emptySet()
                 }
                 val resolved = try {
                     recallResolve(deps, plan.normalized)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     NetworkRuntime.bestEffortFailure("search.engine.recall", t)
                     null
@@ -224,6 +239,8 @@ suspend fun searchMusicV2(
                 if (!affinity.containsKey(key)) {
                     val v = try {
                         deps.artistAffinity(key)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (t: Throwable) {
                         NetworkRuntime.bestEffortFailure("search.engine.affinity", t)
                         0.0

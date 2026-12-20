@@ -6,6 +6,7 @@ import com.tsf.music.core.network.AbortSignal
 import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.network.fetchPlainLyrics
 import com.tsf.music.core.network.reconcileRecordings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -160,6 +161,8 @@ suspend fun verifyLyrics(
                     ?: row.artist
                 val lyrics = try {
                     fetchPlainLyrics(row.title, artist, signal)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (t: Throwable) {
                     NetworkRuntime.bestEffortFailure("search.verify.lyrics", t)
                     null

@@ -3,6 +3,7 @@ package com.tsf.music.core.mindbeat
 import com.tsf.music.core.model.ReasonCode
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 
 /**
  * On the Rise (§9.6) — the discovery flagship.
@@ -136,6 +137,8 @@ class OnTheRiseCache(
             val card = build()
             entry = Entry(now, card)
             card
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             entry?.card
         }

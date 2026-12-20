@@ -4,6 +4,7 @@ import com.tsf.music.core.model.SafetyFilter
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.WeeklyCrate
+import kotlinx.coroutines.CancellationException
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.ceil
@@ -126,9 +127,16 @@ suspend fun buildWeeklyCrate(
     // Core pool (35%): the anchors' own catalogs.
     val coreCandidates = mutableListOf<Candidate>()
     for (a in anchors.take(4)) {
-        runCatching { api.artistTracks(a, 10) }.getOrNull()?.let { tracks ->
-            tracks.forEach { trackById[it.id] = it }
-            coreCandidates.addAll(tracks.map { surfaceCandidate(it, CandidatePool.AFFINITY) })
+        val tracks = try {
+            api.artistTracks(a, 10)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        tracks?.let {
+            it.forEach { track -> trackById[track.id] = track }
+            coreCandidates.addAll(it.map { t -> surfaceCandidate(t, CandidatePool.AFFINITY) })
         }
     }
 
@@ -145,9 +153,16 @@ suspend fun buildWeeklyCrate(
         }
     }
     for (a in neighborArtists.take(5)) {
-        runCatching { api.artistTracks(a, 8) }.getOrNull()?.let { tracks ->
-            tracks.forEach { trackById[it.id] = it }
-            bridgeCandidates.addAll(tracks.map { surfaceCandidate(it, CandidatePool.NEIGHBORHOOD) })
+        val tracks = try {
+            api.artistTracks(a, 8)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        tracks?.let {
+            it.forEach { t -> trackById[t.id] = t }
+            bridgeCandidates.addAll(it.map { t -> surfaceCandidate(t, CandidatePool.NEIGHBORHOOD) })
         }
     }
 
@@ -155,13 +170,20 @@ suspend fun buildWeeklyCrate(
     val freshCandidates = mutableListOf<Candidate>()
     val knownArtists = profile.artists.keys.map { it.lowercase() }.toSet()
     for (a in anchors.take(2)) {
-        runCatching { api.search("$a songs", 12) }.getOrNull()?.let { tracks ->
-            tracks.forEach { trackById[it.id] = it }
-            val unheard = tracks.filter {
-                !heardIds.contains(it.id) && !serveRecency.containsKey(it.id)
+        val tracks = try {
+            api.search("$a songs", 12)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        tracks?.let {
+            it.forEach { t -> trackById[t.id] = t }
+            val unheard = it.filter { t ->
+                !heardIds.contains(t.id) && !serveRecency.containsKey(t.id)
             }
             val sorted = sortUnheardForDiscovery(unheard, knownArtists, topLang)
-            freshCandidates.addAll(sorted.map { surfaceCandidate(it, CandidatePool.DISCOVERY) })
+            freshCandidates.addAll(sorted.map { t -> surfaceCandidate(t, CandidatePool.DISCOVERY) })
         }
     }
 
