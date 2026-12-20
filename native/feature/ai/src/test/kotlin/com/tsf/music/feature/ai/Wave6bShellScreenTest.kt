@@ -95,7 +95,7 @@ class Wave6bShellScreenTest {
         compose.setContent {
             PulseTheme {
                 WireScreen(
-                    prompt = "", onPromptChange = {}, busy = false, stage = 5,
+                    prompt = "night drive", onPromptChange = {}, busy = false, stage = 5,
                     result = result, sound = null, onRun = { actions += "run:$it" },
                     onShuffle = { actions += "shuffle" }, onSave = { actions += "save" },
                     onPlay = { actions += "play" }, onOpenStats = {},
@@ -106,7 +106,7 @@ class Wave6bShellScreenTest {
         compose.onNodeWithText("25 of 25 tracks", ignoreCase = true).assertExists()
         compose.onNodeWithTag("wire-idea-0").performScrollTo().performClick()
         compose.onNodeWithTag("wire-send").performScrollTo().performClick()
-        assertEquals(listOf("run:${WIRE_IDEAS[0]}", "run:"), actions.take(2))
+        assertEquals(listOf("run:${WIRE_IDEAS[0]}", "run:night drive"), actions.take(2))
         compose.onNodeWithTag("wire-shuffle").performScrollTo().performClick()
         compose.onNodeWithTag("wire-save").performScrollTo().performClick()
         compose.onNodeWithTag("wire-play").performScrollTo().performClick()

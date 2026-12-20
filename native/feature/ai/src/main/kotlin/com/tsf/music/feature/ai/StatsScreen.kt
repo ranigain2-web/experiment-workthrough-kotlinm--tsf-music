@@ -21,6 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +53,7 @@ import com.tsf.music.core.mindbeat.SessionMemory
 import com.tsf.music.core.mindbeat.SessionSnapshot
 import com.tsf.music.core.mindbeat.Wrapped as WrappedConfig
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -109,8 +115,12 @@ fun StatsScreen(
     onShareRewind: (String) -> Unit = {},
     timeMachine: HistoricalDay? = null,
     timeMachineLoading: Boolean = false,
+    /** Awaited radar share seam; sync callers keep using [onShareRadar]. */
+    onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    var radarSharing by remember { mutableStateOf(false) }
     AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
@@ -162,8 +172,30 @@ fun StatsScreen(
             Row {
                 MonoText("TASTE RADAR", color = PulseColors.ink, bold = true, modifier = Modifier.weight(1f))
                 if (radar != null && !radarIsEmpty(radar)) {
-                    Brutal(onClick = { onShareRadar(radarShareText(radar)) }, shadow = 0.dp, modifier = Modifier.testTag("stats-radar-share")) {
-                        MonoText("SHARE", color = PulseColors.ink, bold = true)
+                    Brutal(
+                        onClick = {
+                            if (!radarSharing) {
+                                radarSharing = true
+                                scope.launch {
+                                    try {
+                                        shareRadarSafely(onShareRadarAsync, radarShareText(radar))
+                                    } finally {
+                                        radarSharing = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !radarSharing,
+                        shadow = 0.dp,
+                        modifier = Modifier.testTag("stats-radar-share"),
+                    ) {
+                        MonoText(
+                            if (radarSharing) "SHARING…" else "SHARE",
+                            color = PulseColors.ink60,
+                            bold = true,
+                            size = 9.sp,
+                            letterSpacing = 1.6.sp,
+                        )
                     }
                 }
             }
@@ -310,6 +342,37 @@ fun StatsScreen(
                         bold = true,
                     )
                 }
+            }
+        }
+
+        Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+        Brutal(
+            onClick = onOpenTaste,
+            shadow = 3.dp,
+            modifier = Modifier.fillMaxWidth().testTag("stats-dna-card"),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MonoText("◎", color = PulseColors.orange, bold = true)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Taste DNA",
+                        style = RowTitleStyle,
+                        color = PulseColors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    MonoText(
+                        "See what MINDBEAT believes — and change it",
+                        color = PulseColors.ink60,
+                        size = 9.sp,
+                        maxLines = 1,
+                    )
+                }
+                MonoText("›", color = PulseColors.ink40, bold = true)
             }
         }
 

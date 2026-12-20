@@ -34,13 +34,14 @@ class StatsPresentationTest {
         decadeBusy: Boolean = false,
         onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
+        onOpenTaste: () -> Unit = {},
     ) {
         StatsScreen(
             audit = StatsAudit(10, 10, 10, 2, 0.1, 1),
             rewind = RewindView(RewindState.EMPTY),
             radar = null,
             topArtists = emptyList(),
-            onOpenTaste = {},
+            onOpenTaste = onOpenTaste,
             onShareRadar = {},
             onResumeSession = onResumeSession,
             onDecadeRadio = onDecadeRadio,
@@ -125,5 +126,21 @@ class StatsPresentationTest {
         compose.onNodeWithText("DIALING THE DECADE…").assertExists()
         compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
         assertTrue("no second dial while the ladder runs", clicks.isEmpty())
+    }
+
+    @Test
+    fun tasteDnaCardShowsCopyAndOpensTaste() {
+        var opens = 0
+        compose.setContent {
+            PulseTheme { UnderTest(onOpenTaste = { opens += 1 }) }
+        }
+        compose.onNodeWithTag("stats-dna-card").performScrollTo().assertExists()
+        compose.onNodeWithText("Taste DNA", ignoreCase = true).assertExists()
+        compose.onNodeWithText(
+            "See what MINDBEAT believes — and change it",
+            ignoreCase = true,
+        ).assertExists()
+        compose.onNodeWithTag("stats-dna-card").performScrollTo().performClick()
+        assertEquals(1, opens)
     }
 }

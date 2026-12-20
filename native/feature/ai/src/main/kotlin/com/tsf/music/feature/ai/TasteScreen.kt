@@ -46,6 +46,11 @@ data class TasteActions(
     val onBoostArtist: (String) -> Unit,
     val onMuteArtist: (String, Boolean) -> Unit,
     val onReset: () -> Unit,
+    /** Awaited boost/mute seams; sync callers keep using the callbacks above. */
+    val onBoostArtistAsync: suspend (String) -> Unit = { onBoostArtist(it) },
+    val onMuteArtistAsync: suspend (String, Boolean) -> Unit = { name, muted ->
+        onMuteArtist(name, muted)
+    },
 )
 
 /** JS `Math.round(epsilon * 100)` — finite or honest 0 on corrupt input. */
@@ -74,6 +79,7 @@ fun TasteScreen(
 ) {
     var pastedCode by remember { mutableStateOf("") }
     var blending by remember { mutableStateOf(false) }
+    var artistBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val createBlend: () -> Unit = {
         if (!blending && pastedCode.isNotBlank()) {
@@ -132,8 +138,31 @@ fun TasteScreen(
                         name = artist.artist,
                         fraction = (artist.w / peak).toFloat(),
                         muted = muted,
-                        onBoost = { actions.onBoostArtist(artist.artist) },
-                        onMute = { actions.onMuteArtist(artist.artist, !muted) },
+                        enabled = !artistBusy,
+                        onBoost = {
+                            if (!artistBusy) {
+                                artistBusy = true
+                                scope.launch {
+                                    try {
+                                        actions.onBoostArtistAsync(artist.artist)
+                                    } finally {
+                                        artistBusy = false
+                                    }
+                                }
+                            }
+                        },
+                        onMute = {
+                            if (!artistBusy) {
+                                artistBusy = true
+                                scope.launch {
+                                    try {
+                                        actions.onMuteArtistAsync(artist.artist, !muted)
+                                    } finally {
+                                        artistBusy = false
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -183,7 +212,9 @@ fun TasteScreen(
                     Text("\"$line\"", style = PulseTypeStyles.caption, color = PulseColors.ink)
                 }
             }
-            AiMeta("Every line is backed by evidence the app actually has. No fans-also-like proof.")
+            AiMeta(
+                "Every line is backed by evidence the app actually has. No \"fans also like\" — there are no other fans, and fake social proof is banned.",
+            )
 
             AiSection("Controls")
             ControlRow(
@@ -203,7 +234,11 @@ fun TasteScreen(
             ControlRow(
                 tag = "taste-data-saver",
                 title = "Data saver",
-                sub = if (dataSaver) "Streaming at the catalog's native 96/160 kbps." else "Streaming at full 320 kbps.",
+                sub = if (dataSaver) {
+                    "Streaming at the catalog's native 96/160 kbps. Your mobile data says thanks."
+                } else {
+                    "Streaming at full 320 kbps. Turn on to use about a third of the data."
+                },
                 on = dataSaver,
                 onClick = actions.onToggleDataSaver,
             )
@@ -278,6 +313,7 @@ private fun ArtistRow(
     name: String,
     fraction: Float,
     muted: Boolean,
+    enabled: Boolean,
     onBoost: () -> Unit,
     onMute: () -> Unit,
 ) {
@@ -309,11 +345,21 @@ private fun ArtistRow(
                     )
                 }
             }
-            Brutal(onClick = onBoost, shadow = 0.dp, modifier = Modifier.size(34.dp).testTag("taste-boost-$name")) {
+            Brutal(
+                onClick = onBoost,
+                enabled = enabled,
+                shadow = 0.dp,
+                modifier = Modifier.size(34.dp).testTag("taste-boost-$name"),
+            ) {
                 Text("+", color = PulseColors.orange, style = PulseTypeStyles.subhead)
             }
             Spacer(Modifier.size(6.dp))
-            Brutal(onClick = onMute, shadow = 0.dp, modifier = Modifier.size(34.dp).testTag("taste-mute-$name")) {
+            Brutal(
+                onClick = onMute,
+                enabled = enabled,
+                shadow = 0.dp,
+                modifier = Modifier.size(34.dp).testTag("taste-mute-$name"),
+            ) {
                 Text(if (muted) "◉" else "○", color = if (muted) PulseColors.orange else PulseColors.ink40)
             }
         }

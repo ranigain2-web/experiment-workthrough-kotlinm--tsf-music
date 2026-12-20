@@ -35,6 +35,19 @@ suspend fun resumeStatsSession(
 }
 
 /**
+ * One radar share handoff; a share-sheet failure resolves `false` like TS
+ * `.catch(() => undefined)` and never leaves the caller's busy flag stuck.
+ */
+suspend fun shareRadarSafely(share: suspend (String) -> Unit, text: String): Boolean = try {
+    share(text)
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) {
+    false
+}
+
+/**
  * Dial a decade through the shipped ladder/facade. The kill switch is checked
  * FRESH at every press (never a mount snapshot); a thin year, a zero resolved
  * count and undated rows are all reported honestly.

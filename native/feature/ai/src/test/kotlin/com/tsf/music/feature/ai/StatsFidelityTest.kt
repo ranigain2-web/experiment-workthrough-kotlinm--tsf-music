@@ -3,6 +3,8 @@ package com.tsf.music.feature.ai
 import com.tsf.music.core.mindbeat.HistoricalDay
 import com.tsf.music.core.mindbeat.HistoricalTrack
 import java.util.Calendar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -165,6 +167,25 @@ class StatsFidelityTest {
         assertEquals("DIALING THE DECADE…", statsDecadeButtonLabel(busy = true, year = 2025))
         assertEquals("PLAY THE SOUND OF 2025", statsDecadeButtonLabel(busy = false, year = 2025))
         assertEquals("PLAY THE SOUND OF A DECADE", statsDecadeButtonLabel(busy = false, year = null))
+    }
+
+    @Test
+    @DisplayName("F21 · radar share swallows sheet failure but rethrows cancellation")
+    fun radarShareFailureHandling() = runBlocking {
+        val shared = mutableListOf<String>()
+        assertTrue(shareRadarSafely({ text -> shared += text }, "radar-code"))
+        assertEquals(listOf("radar-code"), shared)
+        assertFalse(
+            shareRadarSafely({ throw IllegalStateException("share sheet closed") }, "radar-code"),
+            "share failure resolves false like TS .catch(() => undefined)",
+        )
+        var rethrown = false
+        try {
+            shareRadarSafely({ throw CancellationException("cancelled") }, "radar-code")
+        } catch (e: CancellationException) {
+            rethrown = e.message == "cancelled"
+        }
+        assertTrue(rethrown, "cancellation must never be disguised as a share failure")
     }
 
     @Test

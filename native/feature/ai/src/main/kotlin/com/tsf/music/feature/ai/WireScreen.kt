@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +109,18 @@ data class WireSound(
     val topArtistPlays: Int,
 )
 
+/** TS `fmtMinutes`: `0` → `0`, under an hour raw minutes, else `1H 30M`. */
+internal fun wireMinutesLabel(minutes: Int): String {
+    if (minutes == 0) return "0"
+    if (minutes < 60) return minutes.toString()
+    val remainder = minutes % 60
+    return "${minutes / 60}H" + if (remainder != 0) " ${remainder}M" else ""
+}
+
+/** TS `${Math.round(sound.skipRate)}%` — the ledger skipRate is already a share. */
+internal fun wireSkipPercent(skipRate: Double): Int =
+    if (skipRate.isFinite()) Math.round(skipRate).toInt() else 0
+
 private class ConcertJoinHandle {
     var job: Job? = null
 }
@@ -135,6 +150,8 @@ fun WireScreen(
         MoodJourneyResult(tracks = emptyList(), plan = emptyList(), skippedSlots = emptyList())
     },
     concertDelay: suspend (Long) -> Unit = { millis -> delay(millis) },
+    /** Variant-aware run seam; legacy callers keep using [onRun] unchanged. */
+    onRunVariant: (String, Int) -> Unit = { text, _ -> onRun(text) },
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -142,8 +159,25 @@ fun WireScreen(
     var concertCode by remember { mutableStateOf("") }
     var concertBusy by remember { mutableStateOf(false) }
     var journeyBusy by remember { mutableStateOf<String?>(null) }
+    var variant by remember { mutableStateOf(0) }
     DisposableEffect(Unit) {
         onDispose { joinHandle.job?.cancel() }
+    }
+
+    val runPrompt: (String, Int) -> Unit = { text, nextVariant ->
+        val trimmed = text.trim()
+        if (trimmed.isNotEmpty() && !busy) {
+            variant = nextVariant
+            onRunVariant(trimmed, nextVariant)
+        }
+    }
+    val sendPrompt: () -> Unit = {
+        if (prompt.trim().isEmpty()) {
+            onToast(WIRE_EMPTY_PROMPT)
+        } else {
+            // TS: run(promptField.getValue(), variant + (result ? 1 : 0))
+            runPrompt(prompt, variant + if (result != null) 1 else 0)
+        }
     }
 
     val submitConcertJoin: () -> Unit = {
@@ -208,11 +242,13 @@ fun WireScreen(
                 placeholder = { Text("E.G. PUNJABI GYM BANGERS") },
                 singleLine = true,
                 enabled = !busy,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { runPrompt(prompt, 0) }),
                 modifier = Modifier.weight(1f).testTag("wire-vibe-input"),
             )
             Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
             Brutal(
-                onClick = { onRun(prompt) },
+                onClick = sendPrompt,
                 onInk = true,
                 enabled = !busy,
                 modifier = Modifier.size(46.dp).testTag("wire-send"),
@@ -221,7 +257,11 @@ fun WireScreen(
         Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
         WIRE_IDEAS.forEachIndexed { index, idea ->
             Brutal(
-                onClick = { onRun(idea) },
+                onClick = {
+                    // TS writes the field then runs the idea (default variant 0).
+                    onPromptChange(idea)
+                    runPrompt(idea, 0)
+                },
                 shadow = 2.dp,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("wire-idea-$index"),
@@ -258,31 +298,54 @@ fun WireScreen(
             Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
             val leadTrack = result.tracks.firstOrNull()
             AiCard(Modifier.fillMaxWidth().testTag("wire-dispatch")) {
-                Row {
+                Row(
+                    modifier = Modifier.fillMaxWidth().testTag("wire-dispatch-header"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(PulseTokens.SPACING_MD.dp),
+                ) {
                     AiArtwork(
                         uri = leadTrack?.artwork,
                         seed = leadTrack?.id ?: result.artworkSeed.ifBlank { "ai" },
                         size = 76.dp,
                         modifier = Modifier.testTag("wire-artwork"),
                     )
-                    Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
-                    MonoText(WIRE_DISPATCH_KICKER, color = PulseColors.orange, bold = true)
+                    Column(Modifier.weight(1f)) {
+                        MonoText(
+                            WIRE_DISPATCH_KICKER,
+                            color = PulseColors.orange,
+                            bold = true,
+                            size = 8.5.sp,
+                            letterSpacing = 1.6.sp,
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text(
+                            result.name.uppercase(Locale.US),
+                            style = PulseTypeStyles.title,
+                            color = PulseColors.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val shownCount = if (result.tracks.isNotEmpty()) result.tracks.size else result.trackCount
+                        MonoText("$shownCount of 25 tracks", color = PulseColors.ink40, size = 9.5.sp)
+                    }
+                    Brutal(
+                        onClick = onPlay,
+                        onInk = true,
+                        modifier = Modifier.size(46.dp).background(PulseColors.ink).testTag("wire-play"),
+                    ) {
+                        MonoText("▶", color = PulseColors.acid, bold = true)
+                    }
                 }
-                Text(result.name, style = PulseTypeStyles.title, color = PulseColors.ink)
-                val shownCount = if (result.tracks.isNotEmpty()) result.tracks.size else result.trackCount
-                MonoText("$shownCount of 25 tracks", color = PulseColors.ink40)
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                 MonoText(result.description, color = PulseColors.ink60)
                 Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
-                Row {
-                    Brutal(onClick = onPlay, shadow = 2.dp, modifier = Modifier.weight(1f).testTag("wire-play")) {
-                        MonoText("▶", color = PulseColors.acid, bold = true)
-                    }
-                    Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().testTag("wire-dispatch-actions"),
+                    horizontalArrangement = Arrangement.spacedBy(PulseTokens.SPACING_SM.dp),
+                ) {
                     Brutal(onClick = onShuffle, shadow = 2.dp, modifier = Modifier.weight(1f).testTag("wire-shuffle")) {
                         MonoText("SHUFFLE ▸", color = PulseColors.ink, bold = true)
                     }
-                    Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                     Brutal(onClick = onSave, shadow = 2.dp, modifier = Modifier.weight(1f).testTag("wire-save")) {
                         MonoText("SAVE TO CRATES", color = PulseColors.ink, bold = true)
                     }
@@ -343,18 +406,56 @@ fun WireScreen(
                 Row {
                     MonoText("YOUR SOUND", color = PulseColors.ink, bold = true, modifier = Modifier.weight(1f))
                     MonoText(
-                        if (sound != null && sound.streams > 0) "${sound.streams} STREAMS" else "LEDGER WARMING UP",
+                        if (sound?.streams?.let { it != 0 } == true) "${sound.streams} STREAMS" else "LEDGER WARMING UP",
                         color = PulseColors.ink,
                         bold = true,
                     )
                 }
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
-                Row {
-                    MonoText("${sound?.minutes ?: 0} MINUTES", color = PulseColors.ink60, modifier = Modifier.weight(1f))
-                    MonoText("${sound?.streakDays ?: 0}D STREAK", color = PulseColors.ink60, modifier = Modifier.weight(1f))
-                    MonoText("${sound?.skipRate?.toInt() ?: 0}% SKIP", color = PulseColors.ink60)
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        MonoText(
+                            wireMinutesLabel(sound?.minutes ?: 0),
+                            color = PulseColors.ink,
+                            bold = true,
+                            modifier = Modifier.testTag("wire-sound-minutes"),
+                        )
+                        MonoText("MINUTES", color = PulseColors.ink40, bold = true, size = 8.5.sp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        MonoText(
+                            sound?.streakDays?.let { "${it}D" } ?: "0D",
+                            color = PulseColors.ink,
+                            bold = true,
+                            modifier = Modifier.testTag("wire-sound-streak"),
+                        )
+                        MonoText("STREAK", color = PulseColors.ink40, bold = true, size = 8.5.sp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        MonoText(
+                            sound?.skipRate?.let { "${wireSkipPercent(it)}%" } ?: "0%",
+                            color = PulseColors.ink,
+                            bold = true,
+                            modifier = Modifier.testTag("wire-sound-skip"),
+                        )
+                        MonoText("SKIP RATE", color = PulseColors.ink40, bold = true, size = 8.5.sp)
+                    }
                 }
-                MonoText(sound?.topArtist ?: "The ledger is listening", color = PulseColors.ink)
+                Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        MonoText(sound?.topArtist ?: "The ledger is listening", color = PulseColors.ink)
+                        val plays = sound?.topArtistPlays
+                        MonoText(
+                            if (plays != null && plays != 0) "$plays plays · full audit inside"
+                            else "LEDGER WARMING UP — PLAY SOMETHING TO FILE DATA",
+                            color = PulseColors.ink40,
+                            size = 9.5.sp,
+                            modifier = Modifier.testTag("wire-sound-artist-plays"),
+                        )
+                    }
+                    MonoText("›", color = PulseColors.ink40, bold = true)
+                }
             }
         }
         Spacer(Modifier.height(80.dp))

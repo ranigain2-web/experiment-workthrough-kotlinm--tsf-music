@@ -2,6 +2,8 @@ package com.tsf.music.feature.ai
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -15,6 +17,7 @@ import com.tsf.music.core.mindbeat.HistoricalTrack
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
 import java.util.Calendar
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -83,6 +86,7 @@ class StatsFidelityPresentationTest {
         topArtists: List<ArtistPlay> = emptyList(),
         onOpenTaste: () -> Unit = {},
         onShareRadar: (String) -> Unit = {},
+        onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
         onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
         byHour: List<Int>? = null,
@@ -104,6 +108,7 @@ class StatsFidelityPresentationTest {
             topArtists = topArtists,
             onOpenTaste = onOpenTaste,
             onShareRadar = onShareRadar,
+            onShareRadarAsync = onShareRadarAsync,
             onResumeSession = onResumeSession,
             onDecadeRadio = onDecadeRadio,
             byHour = byHour,
@@ -142,6 +147,35 @@ class StatsFidelityPresentationTest {
         }
         compose.onNodeWithText(STATS_RADAR_FOOT.format(10), ignoreCase = true).assertExists()
         compose.onNodeWithTag("stats-radar-share").performScrollTo().performClick()
+        assertEquals(listOf(radarShareText(axes)), shared)
+    }
+
+    @Test
+    fun radarShareShowsSharingAndLocksUntilCallbackCompletes() {
+        val axes = RadarAxes(0.7, 0.6, 0.4, 0.3, 0.5, 0.2)
+        val gate = CompletableDeferred<Unit>()
+        val shared = mutableListOf<String>()
+        compose.setContent {
+            PulseTheme {
+                screen(
+                    radar = axes,
+                    onShareRadarAsync = { text ->
+                        gate.await()
+                        shared += text
+                    },
+                )
+            }
+        }
+
+        compose.onNodeWithTag("stats-radar-share").performScrollTo().performClick()
+        compose.onNodeWithText("SHARING…").assertExists()
+        compose.onNodeWithTag("stats-radar-share").assertIsNotEnabled()
+        compose.onNodeWithTag("stats-radar-share").performClick()
+        assertEquals(emptyList<String>(), shared)
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        compose.onNodeWithText("SHARE").assertExists()
+        compose.onNodeWithTag("stats-radar-share").assertIsEnabled()
         assertEquals(listOf(radarShareText(axes)), shared)
     }
 
