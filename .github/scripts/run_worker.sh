@@ -46,6 +46,23 @@ LANE_SCOPE="${LANE_CONFIG[7]}"
 ALLOWED_PATHS=("${LANE_CONFIG[@]:8}")
 COAUTHOR_TRAILER="Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
 
+# Stage lane-owned changes without dying when an allowed path (e.g. a lane
+# handoff file) does not exist yet. `git add -A -- dir/ missing.md` fails
+# ATOMICALLY ("fatal: pathspec ... did not match any files", staging
+# NOTHING), which silently skipped the checkpoint commit and later broke
+# the integration rebase with unstaged changes, losing a full green lane
+# session (live failure: run 50602805422). Stage each pathspec only when
+# it exists on disk or is still tracked (so deletions stay staged).
+lane_git_add() {
+  local path rc=0
+  for path in "${ALLOWED_PATHS[@]}"; do
+    if [ -e "$path" ] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+      git add -A -- "$path" || rc=1
+    fi
+  done
+  return $rc
+}
+
 RUN_ID="${GITHUB_RUN_ID:-local-$(date +%s)}"
 RUN_STARTED="$(date +%s)"
 FORCE_RUN="${FORCE_RUN_INPUT:-false}"
@@ -189,7 +206,10 @@ if [ "$(git rev-parse HEAD)" != "$INITIAL_HEAD" ] || ! git diff --quiet "$INITIA
 fi
 
 if [ "$REAL_PROGRESS" -eq 1 ] && [ -n "$(git status --porcelain)" ]; then
-  git add -A -- "${ALLOWED_PATHS[@]}"
+  if ! lane_git_add; then
+    echo "Unable to stage lane-owned changes for the checkpoint commit." >&2
+    GRC=1
+  fi
   if ! git diff --cached --quiet; then
     COMMIT_RESULT="$(git commit -m "feat(${LANE_ID}): checkpoint verified lane work" -m "$COAUTHOR_TRAILER" 2>&1)"
     COMMIT_RC=$?
@@ -220,7 +240,7 @@ if [ "$GRC" -eq 0 ] && [ "$VRC" -eq 0 ]; then
         VRC=$?
         cat "/tmp/opencode-lane-${LANE_ID}-${RUN_ID}.invariants.log"
         if [ -n "$(git status --porcelain)" ]; then
-          git add -A -- "${ALLOWED_PATHS[@]}"
+          lane_git_add
           if ! git diff --cached --quiet; then
             git commit -m "chore(${LANE_ID}): checkpoint integration sync" -m "$COAUTHOR_TRAILER"
             [ "$?" -eq 0 ] || GRC=1
