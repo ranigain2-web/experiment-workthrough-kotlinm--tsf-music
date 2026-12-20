@@ -1,6 +1,6 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-20T13:20:10Z (UTC)
+**Updated:** 2026-12-20T13:31:18Z (UTC)
 **Branch:** `lane/audio` (local checkpoints only; no lane code pushed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
@@ -11,7 +11,11 @@
 - [x] D1–D44 each backed by a named, passing JUnit lock test in `:core:audio`.
 - [x] A33 hidden WebView host implemented + tested (verifier still excludes the ID — see blockers).
 - [x] `./gradlew testDebugUnitTest assembleDebug` green; `verify_invariants.py` exit 0.
+- [x] P0 #15 (add/add merge conflict) root cause gone: `lane/audio` tip `5029b0b` is a clean
+  fast-forward of `native-kotlin-compose` (`abc6ef4`), proven by an isolated real merge (0 conflicts).
 - [ ] Verifier counts A33 (requires factory-side removal from `REVERTED_IDS` — outside lane ownership).
+- [ ] Runner integrates the **full** lane tip `5029b0b` into `native-kotlin-compose` — see the
+  integration-gap note below (outside lane ownership; no push/merge performed here).
 
 ## Completed / in tree
 
@@ -116,6 +120,41 @@ confirmed gap:
   and 1 in `AudioCancellationTest` (cancellation cancels the TTL timer). All 6 failed red first
   (`83 tests completed, 6 failed`), then passed after the fix.
 
+## P0 #15 (lane/audio add/add merge conflict) — verified this run
+
+Issue #15 was open at the start of this run. Its 19 conflicting paths were exactly the files
+touched by the three post-Wave-5 audio commits, i.e. a branch-topology divergence, not a code
+regression. The runner closed it as COMPLETED at `2026-12-20T13:27:58Z`; no open `lane:audio`
+issues remain (`gh issue list --state open --label "lane:audio"` → `[]`).
+
+Lane-side root-cause proof (no push, no merge into a named branch):
+
+- `git merge-tree --write-tree native-kotlin-compose lane/audio` → exit `0`, conflict-free tree
+  `655dfc75b7eb057b0c538e9d83f0b8b52adafe3f`.
+- `git worktree add --detach /tmp/opencode/merge-verify native-kotlin-compose &&
+  git merge --no-edit lane/audio` → `Updating abc6ef4..5029b0b`, `Fast-forward`, `MERGE_EXIT=0`,
+  `git diff --name-only --diff-filter=U` empty, result HEAD `5029b0b4d4bfd41bbedbd82dac61180171468046`.
+- `git merge-base --is-ancestor native-kotlin-compose lane/audio` → exit `0`.
+
+All 1,657 insertions across the 19 files are preserved as a clean delta on top of the integration
+HEAD — no verified slice rewritten. Fixing commit: `5029b0b4d4bfd41bbedbd82dac61180171468046`.
+
+**Integration gap (verified, runner-owned — do not fix from this lane):** the runner's closing
+comment says it resolved #15 by cherry-picking `f0fd07d` (= `6875f03`) and `9d1d704` (= `619bfc7`)
+onto `native-kotlin-compose` and reports `:core:audio 77 tests`. As of this run (`13:31Z`,
+after `git fetch origin native-kotlin-compose`):
+
+- `origin/native-kotlin-compose` HEAD is still `abc6ef4`; **none** of the three post-Wave-5
+  commits (`6875f03`, `619bfc7`, `5029b0b`) are on that ref.
+- `f0fd07d` and `9d1d704` are on **no** fetched ref (`git branch -a --contains` empty for both).
+- The `5029b0b` optimistic-plant TTL fix is absent upstream: `0` `OPTIMISTIC_PLANT_TTL_MS`/
+  `clearOptimisticTimer` markers vs `7` on `lane/audio`; `0` TTL/staleTimer test markers vs `5`.
+  The runner's `77` audio tests match commits 1+2 only; the full lane tip has `83`.
+
+Correct resolution: fast-forward `native-kotlin-compose` to the **full** `lane/audio` tip
+`5029b0b` (clean, proven above), rather than cherry-picking a subset. Publication remains the
+runner's responsibility; this lane performed no push or branch merge.
+
 ## Build / test status (exact)
 
 - `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon` (red TDD run:
@@ -130,11 +169,39 @@ confirmed gap:
   **176 / 220** verified (`A:46/47 · B:27/27 · C:39/50 · D:44/44 · E:12/12 · F:7/32 · G:1/8`);
   **414 passed / 414 total** across 72 XML reports, 0 failed, 0 skipped.
 
+**Re-verified this run (2026-12-20T13:31Z, on `lane/audio` @ `5029b0b`):**
+
+- `cd native && ./gradlew :core:audio:testDebugUnitTest assembleDebug --no-daemon --stacktrace`
+  → **BUILD SUCCESSFUL in 1m 50s**, `GRADLE_EXIT=0`, 243 tasks executed; `:core:audio` **83/83**
+  tests across 12 XML reports, 0 failed, 0 skipped (`AudioCancellationTest` 19,
+  `AudioControllerTest` 18, `AudioGainVolumeTest` 11, `AudioPrewarmTest` 5,
+  `AudioQueuePersistenceTest` 5, `AudioServiceTest` 5, `AudioCinemaHapticsTest` 4,
+  `AudioQueueOptimizerTest` 4, `AudioVisualizerFftTest` 4, `AudioSingalongTest` 3,
+  `AudioTimersTest` 3, `HiddenPoWebViewHostTest` 2); `:core:audio:assembleDebug` +
+  `:app:assembleDebug` complete.
+- `cd native && ./gradlew testDebugUnitTest --no-daemon --stacktrace` → **BUILD SUCCESSFUL in
+  1m 38s**, `FULL_GRADLE_EXIT=0` (221 tasks: 89 executed, 132 up-to-date).
+- `python3 .github/scripts/verify_invariants.py` → **exit 0**; `PASS (0 stubs, 0 forbidden RNG)`;
+  **199 / 220** verified (`A:46/47 · B:27/27 · C:48/50 · D:44/44 · E:12/12 · F:21/32 · G:1/8`);
+  **583 passed / 583 total** across 98 XML reports, 0 failed, 0 skipped. (Counts differ from the
+  previous checkpoint because other lanes' newer tests are now in the tree; `D:44/44` unchanged.)
+- Adversarial re-audit of the lane diff: no `TODO`/`FIXME`/`NotImplementedError`, no silent catch,
+  no forbidden `Random`, no one-line `: Boolean = false` stub; every `catch (Throwable)` in audio
+  main sources is preceded by a `CancellationException` rethrow guard (the one apparent exception
+  is `onMainSuspend`, which forwards via `cont.resumeWithException(t)` — cancellation-preserving by
+  design, documented above). All D1–D44 and A33 IDs appear in named audio lock tests.
+
 ## Unresolved blockers
 
 - **A33 verifier exclusion:** `REVERTED_IDS = {"A33", "G8"}` in `.github/scripts/verify_invariants.py`
   means the A33 lock test is green but the ID is not counted. The verifier and tracker are outside lane
   ownership; factory-side action is required to mark A33 verified. Not a code gap.
+- **Integration gap (runner-owned, verified 13:31Z):** `origin/native-kotlin-compose` is still at
+  `abc6ef4` and carries none of `6875f03`/`619bfc7`/`5029b0b`; the runner's cherry-pick SHAs
+  `f0fd07d`/`9d1d704` exist on no fetched ref, and the `5029b0b` optimistic-plant TTL fix (6 lock
+  tests, 77 → 83) is absent upstream. Issue #15 was closed claiming resolution, but the full lane
+  tip has not landed. No lane-side fix is possible or needed — the merge is a proven clean
+  fast-forward. Not a code gap in `lane/audio`.
 - *(Resolved in this checkpoint)* `CancellationException` swallowing at audio catch sites; all guards
   and cancellation-state lock tests are in tree and green. Optimistic-plant stale timer parity gap is
   now fixed and green. No open `lane:audio` issues remain.
@@ -148,11 +215,15 @@ confirmed gap:
 
 ## Next bounded task
 
-1. (Factory-side, outside lane ownership) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the
-   tracker, then re-run the gate to lift the verified count from 176/220 to 177/220. Shared Wave 5
-   status remains blocked only on that factory-side A33 exclusion; do not mark it fully complete from
-   inside this lane while the gate still reports 176/220.
-2. Lane-side post-Wave-5 audit is complete: the only remaining confirmed parity gap (optimistic
+1. (Runner-owned, outside lane ownership) fast-forward `native-kotlin-compose` to the full
+   `lane/audio` tip `5029b0b` — a clean, conflict-free merge proven above. Do **not** cherry-pick a
+   subset: `5029b0b` carries the D41 optimistic-plant stale-timer fix plus 6 lock tests that the
+   runner's two-commit cherry-pick omitted. Verify `:core:audio` reports **83** tests upstream.
+2. (Factory-side, outside lane ownership) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the
+   tracker, then re-run the gate to lift the verified count. Shared Wave 5 status remains blocked on
+   the factory-side A33 exclusion and the integration item above; do not mark it fully complete from
+   inside this lane while those are outstanding.
+3. Lane-side post-Wave-5 audit is complete: the only remaining confirmed parity gap (optimistic
    stale timer) is fixed and locked; prewarm ladder and crossfade-reset audit decisions are recorded
    above. No open `lane:audio` issues or unsatisfied lane-owned acceptance items remain. If a new
    `lane:audio` issue appears, fix it before any expansion; otherwise leave the lane idle.
