@@ -33,6 +33,23 @@ import java.util.Locale
 interface PulseImageLoader {
     @Composable
     fun Render(uri: String, contentDescription: String?, modifier: Modifier)
+
+    /**
+     * Share-card artwork render that reports whether the image actually
+     * loaded. Production loaders should override this and call [onSettled]
+     * with `true` on load or `false` on error; the default delegates to
+     * [Render] and never reports, so capture times out to the honest text
+     * share instead of shipping a placeholder card.
+     */
+    @Composable
+    fun RenderSettled(
+        uri: String,
+        contentDescription: String?,
+        modifier: Modifier,
+        onSettled: (Boolean) -> Unit,
+    ) {
+        Render(uri, contentDescription, modifier)
+    }
 }
 
 val LocalPulseImageLoader = staticCompositionLocalOf<PulseImageLoader?> { null }
