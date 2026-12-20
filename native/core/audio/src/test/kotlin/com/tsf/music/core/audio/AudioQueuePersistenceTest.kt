@@ -1,8 +1,12 @@
 package com.tsf.music.core.audio
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -134,5 +138,47 @@ class AudioQueuePersistenceTest {
         assertEquals(1, clears) // fuse was cleared, not burned
         val flushed = (Json.parseToJsonElement(kv.raw(QueuePersistConfig.KEY)!!) as JsonObject)["tracks"] as JsonArray
         assertEquals("third", (flushed[0] as JsonObject)["id"]!!.toString().trim('"'))
+    }
+
+    @Test
+    fun D30_flush_awaits_a_write_whose_timer_already_fired() = runBlocking {
+        val kv = MemoryKv()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val d = object : QueuePersistenceDeps {
+            override suspend fun getRaw(key: String): String? = kv.get(key)
+            override suspend fun setRaw(key: String, value: String) {
+                started.complete(Unit)
+                release.await()
+                kv.set(key, value)
+            }
+            override fun now(): Long = 1_700_000_000_000L
+        }
+        var fire: (() -> Unit)? = null
+        val saver = DebouncedQueueSaver(
+            deps = d,
+            debounceMs = 1,
+            setTimer = { fn, _ -> fire = fn; Any() },
+            clearTimer = {},
+            scope = CoroutineScope(Dispatchers.IO),
+        )
+        saver.save(listOf(audioTrack("latest")), "latest")
+        fire!!() // the fuse has burned; the write is now in flight
+        withTimeout(2_000) { started.await() }
+
+        val flushDone = CompletableDeferred<Unit>()
+        val flushJob = launch(Dispatchers.Default) {
+            saver.flush()
+            flushDone.complete(Unit)
+        }
+        delay(100)
+        assertFalse(
+            flushDone.isCompleted,
+            "flush() returned while an already-fired queue write was still in flight",
+        )
+        release.complete(Unit)
+        withTimeout(2_000) { flushDone.await() }
+        flushJob.join()
+        assertTrue(kv.raw(QueuePersistConfig.KEY)!!.contains("latest"))
     }
 }

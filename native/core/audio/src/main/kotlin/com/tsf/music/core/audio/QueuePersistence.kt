@@ -3,8 +3,11 @@ package com.tsf.music.core.audio
 import com.tsf.music.core.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -167,58 +170,99 @@ class DebouncedQueueSaver(
     private val clearTimer: (handle: Any) -> Unit,
     private val scope: CoroutineScope,
 ) {
+    private val lock = Any()
     private var handle: Any? = null
     private var pending: Pair<List<Track>, String?>? = null
+    private var inFlight: Deferred<Unit>? = null
+    private var generation = 0L
 
     fun save(queue: List<Track>, activeId: String?) {
-        pending = queue to activeId
-        if (handle != null) return
-        handle = setTimer({
-            handle = null
-            val p = pending
-            pending = null
-            if (p != null) {
-                scope.launch {
-                    try {
-                        QueuePersistenceCore.save(deps, p.first, p.second)
-                    } catch (t: CancellationException) {
-                        if (pending == null) pending = p
-                        throw t
-                    } catch (t: Throwable) {
-                        AudioLog.warn("queue.persist.debounced", t)
+        synchronized(lock) {
+            generation += 1
+            pending = queue to activeId
+            if (handle != null) return
+            handle = setTimer({
+                var toStart: Deferred<Unit>? = null
+                synchronized(lock) {
+                    handle = null
+                    val p = pending
+                    pending = null
+                    if (p != null) {
+                        val gen = generation
+                        val job: Deferred<Unit> = scope.async(start = CoroutineStart.LAZY) {
+                            try {
+                                QueuePersistenceCore.save(deps, p.first, p.second)
+                            } catch (e: CancellationException) {
+                                synchronized(lock) {
+                                    if (pending == null && generation == gen) pending = p
+                                }
+                                throw e
+                            } catch (t: Throwable) {
+                                AudioLog.warn("queue.persist.debounced", t)
+                            }
+                        }
+                        inFlight = job
+                        job.invokeOnCompletion {
+                            synchronized(lock) {
+                                if (inFlight === job) inFlight = null
+                            }
+                        }
+                        toStart = job
                     }
                 }
-            }
-        }, debounceMs)
+                toStart?.start()
+            }, debounceMs)
+        }
     }
 
     suspend fun flush() {
-        val h = handle
-        if (h != null) {
-            clearTimer(h)
+        val h: Any?
+        val p: Pair<List<Track>, String?>?
+        val flight: Deferred<Unit>?
+        val gen: Long
+        synchronized(lock) {
+            h = handle
             handle = null
+            p = pending
+            pending = null
+            flight = inFlight
+            gen = generation
         }
-        val p = pending
-        pending = null
-        if (p != null) {
-            try {
-                QueuePersistenceCore.save(deps, p.first, p.second)
-            } catch (t: CancellationException) {
-                if (pending == null) pending = p
-                throw t
-            } catch (t: Throwable) {
-                AudioLog.warn("queue.persist.flush", t)
+        if (h != null) clearTimer(h)
+        try {
+            if (flight != null) flight.await()
+            if (p != null) {
+                try {
+                    QueuePersistenceCore.save(deps, p.first, p.second)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    AudioLog.warn("queue.persist.flush", t)
+                }
             }
+        } catch (e: CancellationException) {
+            if (p != null) {
+                synchronized(lock) {
+                    if (pending == null && generation == gen) pending = p
+                }
+            }
+            throw e
         }
     }
 
     fun cancel() {
-        val h = handle
-        if (h != null) {
-            clearTimer(h)
+        val h: Any?
+        val flight: Deferred<Unit>?
+        synchronized(lock) {
+            h = handle
             handle = null
+            pending = null
+            generation += 1
+            flight = inFlight
+            inFlight = null
         }
-        pending = null
+        if (h != null) clearTimer(h)
+        flight?.cancel()
     }
 }
 
