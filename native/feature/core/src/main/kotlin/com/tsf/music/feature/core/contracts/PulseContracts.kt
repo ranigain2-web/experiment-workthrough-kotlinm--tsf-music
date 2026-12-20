@@ -53,6 +53,18 @@ data class PulsePlayerSettings(
     val hapticGenre: PulseHapticGenre = PulseHapticGenre.AUTO,
 )
 
+/**
+ * Session-brain readout rendered by the Player VIBE strip, mirroring TS
+ * `mindbeat.sessionReadout()`: current vibe state, session energy 0..1 and
+ * the number of listens in the session window. Cold start is honest:
+ * WARMUP / 0.0 / 0.
+ */
+data class PulseSessionReadout(
+    val vibe: String = "WARMUP",
+    val energy: Double = 0.0,
+    val listens: Int = 0,
+)
+
 /* ── Playback environment (wraps :core:model PlayerController) ──────── */
 
 data class LyricsPayload(
@@ -113,6 +125,34 @@ interface PulsePlaybackEnv {
     suspend fun setSmartVolume(on: Boolean) {}
     suspend fun setReducedHaptics(on: Boolean) {}
     suspend fun setHapticGenreMode(mode: PulseHapticGenre) {}
+    /**
+     * Player VIBE readout (TS `mindbeat.sessionReadout()`). The screen reads
+     * it on mount, on track change and every 20s while the player is open.
+     * Default matches the TS cold-start brain: WARMUP / 0.0 / 0 listens.
+     */
+    suspend fun sessionReadout(): PulseSessionReadout = PulseSessionReadout()
+    /**
+     * VIBE SHIFT picks (TS `mindbeat.vibeShift(seed, excludeIds)`). Returns
+     * recommended tracks to insert after the current one; empty means there
+     * is not enough session evidence yet (or intelligence is disabled).
+     */
+    suspend fun vibeShift(seed: Track, excludeIds: Set<String>): List<Track> = emptyList()
+    /**
+     * Batch-insert VIBE SHIFT picks after the active track and return the
+     * number queued (TS `queueVibeShift`). The default mirrors the provider
+     * insert order over this env's queue so a provider need only override
+     * `vibeShift`; providers with a real engine forward to it instead.
+     */
+    suspend fun queueVibeShift(tracks: List<Track>): Int {
+        if (tracks.isEmpty()) return 0
+        val currentId = controller.state.value.currentTrack?.id
+        val currentQueue = queue.value
+        val activeIdx = currentQueue.indexOfFirst { it.id == currentId }
+        val insertAt = (activeIdx + 1).coerceIn(0, currentQueue.size)
+        val next = currentQueue.toMutableList().apply { addAll(insertAt, tracks) }
+        replaceQueue(next)
+        return tracks.size
+    }
     suspend fun removeFromQueue(trackId: String) {
         replaceQueue(queue.value.filter { it.id != trackId })
     }

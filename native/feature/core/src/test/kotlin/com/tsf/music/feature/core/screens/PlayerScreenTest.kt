@@ -37,11 +37,13 @@ import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
 import com.tsf.music.feature.core.components.ProvidePulseImageLoader
 import com.tsf.music.feature.core.components.PulseImageLoader
+import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseHapticGenre
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
+import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.library.MemoryTagsService
 import com.tsf.music.feature.core.library.memoryTagId
@@ -49,6 +51,7 @@ import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.player.bookmarkIdOf
 import com.tsf.music.feature.core.player.BookmarksStore
 import com.tsf.music.feature.core.theme.PaletteMath
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -1035,6 +1038,337 @@ class PlayerScreenTest : PulseComposeBase() {
             "THE ROOM IS FULL \u2014 CONCERT CODES CARRY 50 SONGS",
         ).assertExists()
         assertTrue(shares.isEmpty())
+    }
+
+    @Test
+    fun F24_player_vibeStripSpecLabelsPercentAndDot() {
+        assertEquals("WARMING UP", PlayerVibeSpec.label("WARMUP"))
+        assertEquals("IN FLOW", PlayerVibeSpec.label("FLOW"))
+        assertEquals("PEAK", PlayerVibeSpec.label("PEAK"))
+        assertEquals("WINDING DOWN", PlayerVibeSpec.label("WIND_DOWN"))
+        assertEquals("NOT FEELING IT", PlayerVibeSpec.label("SKIP_STORM"))
+        assertEquals("EXPLORING", PlayerVibeSpec.label("EXPLORING"))
+        assertEquals("CUSTOM MOOD", PlayerVibeSpec.label("CUSTOM MOOD"))
+        assertEquals(43, PlayerVibeSpec.energyPercent(0.426))
+        assertEquals(43, PlayerVibeSpec.energyPercent(0.425))
+        assertEquals(0, PlayerVibeSpec.energyPercent(0.0))
+        assertEquals(100, PlayerVibeSpec.energyPercent(1.0))
+        assertEquals(
+            "VIBE \u00B7 WINDING DOWN \u00B7 E 83%",
+            PlayerVibeSpec.line(PulseSessionReadout("WIND_DOWN", 0.83, 2)),
+        )
+        assertEquals(
+            PulseColors.acid,
+            PlayerVibeSpec.dotColor(PulseSessionReadout("FLOW", 0.5, 1)),
+        )
+        assertEquals(
+            PulseColors.ink16,
+            PlayerVibeSpec.dotColor(PulseSessionReadout("WARMUP", 0.0, 0)),
+        )
+    }
+
+    @Test
+    fun F24_player_vibeStripReadoutLabelsRefreshOnIntervalAndTrackChange() {
+        val t1 = fixtureTrack("v1", title = "Vibe One")
+        val t2 = fixtureTrack("v2", title = "Vibe Two")
+        val u1 = fixtureTrack("v-u1", title = "Up Next")
+        val env = playerEnv(track = t1, queue = listOf(t1, u1))
+        env.sessionReadoutValue = PulseSessionReadout("WARMUP", 0.424, 0)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(1, env.sessionReadoutCalls)
+        listOf("player-vibe-strip", "player-vibe-dot", "player-vibe-shift-btn").forEach { tag ->
+            compose.onNodeWithTag(tag).assertExists()
+        }
+        compose.onNodeWithText("VIBE \u00B7 WARMING UP \u00B7 E 42%").assertExists()
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val toggle = compose.onNodeWithTag("player-toggle").getUnclippedBoundsInRoot()
+        val strip = compose.onNodeWithTag("player-vibe-strip").getUnclippedBoundsInRoot()
+        val dot = compose.onNodeWithTag("player-vibe-dot").getUnclippedBoundsInRoot()
+        val button = compose.onNodeWithTag("player-vibe-shift-btn").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 24f, strip.left.value, 0.5f)
+        assertEquals(root.right.value - 24f, strip.right.value, 0.5f)
+        assertEquals(toggle.bottom.value + 14f, strip.top.value, 1.5f)
+        assertEquals(8f, (dot.right - dot.left).value, 0.5f)
+        assertEquals(8f, (dot.bottom - dot.top).value, 0.5f)
+        assertEquals(strip.left.value + 12f, dot.left.value, 0.5f)
+        assertEquals(strip.right.value - 12f, button.right.value, 0.5f)
+
+        val labelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("VIBE \u00B7 WARMING UP \u00B7 E 42%")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
+        val labelStyle = labelLayouts.single().layoutInput.style
+        assertEquals(9f, labelStyle.fontSize.value, 0.01f)
+        assertEquals(1.2f, labelStyle.letterSpacing.value, 0.01f)
+        assertEquals(FontWeight.Bold, labelStyle.fontWeight)
+        assertEquals(PulseColors.ink, labelStyle.color)
+        val labelBounds = compose.onNodeWithText("VIBE \u00B7 WARMING UP \u00B7 E 42%")
+            .getUnclippedBoundsInRoot()
+        assertEquals(dot.right.value + 8f, labelBounds.left.value, 0.5f)
+
+        // 20s refresh: old readout until the interval elapses, then fresh.
+        env.sessionReadoutValue = PulseSessionReadout("WIND_DOWN", 0.83, 4)
+        advance(15_000)
+        assertEquals(1, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 WARMING UP \u00B7 E 42%").assertExists()
+        advance(6_000)
+        assertEquals(2, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 WINDING DOWN \u00B7 E 83%").assertExists()
+
+        // Track change refreshes immediately and restarts the 20s cadence.
+        env.sessionReadoutValue = PulseSessionReadout("FLOW", 0.67, 5)
+        env.controller.setState(
+            PlaybackSnapshot(
+                currentTrack = t2,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 200_000L,
+            ),
+        )
+        settle()
+        settle()
+        assertEquals(3, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 IN FLOW \u00B7 E 67%").assertExists()
+        env.sessionReadoutValue = PulseSessionReadout("PEAK", 0.91, 6)
+        advance(15_000)
+        assertEquals(3, env.sessionReadoutCalls)
+        advance(6_000)
+        assertEquals(4, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 PEAK \u00B7 E 91%").assertExists()
+    }
+
+    @Test
+    fun F24_player_vibeStripReadoutFailureKeepsLastKnownAndCancellationStopsRefresh() {
+        val active = fixtureTrack("vf", title = "Vibe Failure")
+        val env = playerEnv(track = active)
+        env.sessionReadoutValue = PulseSessionReadout("FLOW", 0.4, 2)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(1, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 IN FLOW \u00B7 E 40%").assertExists()
+
+        // An ordinary read failure keeps the last known honest readout.
+        env.sessionReadoutError = IllegalStateException("brain offline")
+        advance(21_000)
+        assertEquals(2, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 IN FLOW \u00B7 E 40%").assertExists()
+
+        // Cancellation terminates the refresh effect instead of looping.
+        env.sessionReadoutError = kotlinx.coroutines.CancellationException("cancelled")
+        advance(21_000)
+        assertEquals(3, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 IN FLOW \u00B7 E 40%").assertExists()
+        advance(21_000)
+        assertEquals(3, env.sessionReadoutCalls)
+    }
+
+    @Test
+    fun F24_player_vibeShiftEnqueuesPicksAndToastsDirection() {
+        val active = fixtureTrack("s-active", title = "Active")
+        val u1 = fixtureTrack("s-u1")
+        val u2 = fixtureTrack("s-u2")
+        val p1 = fixtureTrack("p1")
+        val p2 = fixtureTrack("p2")
+        val env = playerEnv(track = active, queue = listOf(active, u1, u2)).apply {
+            sessionReadoutValue = PulseSessionReadout("FLOW", 0.42, 3)
+            vibeShiftResult = listOf(p1, p2)
+            queueVibeShiftResult = 2
+        }
+        val toastController = ToastController()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                toast = toastController,
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.vibeShiftCalls)
+        assertEquals(listOf(active), env.vibeShiftSeeds)
+        assertEquals(listOf(setOf("s-active", "s-u1", "s-u2")), env.vibeShiftExcludes)
+        assertEquals(listOf(listOf(p1, p2)), env.queuedVibeTracks)
+        assertEquals("VIBE SHIFTED \u00B7 2 SONGS \u00B7 ENERGY UP", toastController.current?.message)
+        assertEquals("sparkles", toastController.current?.icon)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("SHIFTING\u2026", useUnmergedTree = true).assertDoesNotExist()
+
+        // TS strict `energy < 0.5`: exactly 0.5 winds down.
+        val p3 = fixtureTrack("p3")
+        env.sessionReadoutValue = PulseSessionReadout("PEAK", 0.5, 5)
+        env.vibeShiftResult = listOf(p3)
+        env.queueVibeShiftResult = 1
+        advance(21_000)
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(2, env.vibeShiftCalls)
+        assertEquals(listOf(p3), env.queuedVibeTracks.last())
+        assertEquals("VIBE SHIFTED \u00B7 1 SONGS \u00B7 WINDING DOWN", toastController.current?.message)
+    }
+
+    @Test
+    fun F24_player_vibeShiftEmptyPicksShowsNoSessionToast() {
+        val active = fixtureTrack("s-empty", title = "Active")
+        val env = playerEnv(track = active).apply {
+            sessionReadoutValue = PulseSessionReadout("WARMUP", 0.1, 0)
+            vibeShiftResult = emptyList()
+        }
+        val toastController = ToastController()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                toast = toastController,
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.vibeShiftCalls)
+        assertTrue(env.queuedVibeTracks.isEmpty())
+        assertEquals(
+            "NOT ENOUGH SESSION YET \u2014 PLAY OR LIKE A FEW SONGS FIRST",
+            toastController.current?.message,
+        )
+        assertEquals("sparkles-outline", toastController.current?.icon)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F24_player_vibeShiftBusyStateGuardsSecondTap() {
+        val active = fixtureTrack("s-busy", title = "Active")
+        val pick = fixtureTrack("p-busy")
+        val gate = CompletableDeferred<Unit>()
+        val env = playerEnv(track = active).apply {
+            sessionReadoutValue = PulseSessionReadout("FLOW", 0.3, 2)
+            vibeShiftResult = listOf(pick)
+            vibeShiftGate = gate
+        }
+        val toastController = ToastController()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                toast = toastController,
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.vibeShiftCalls)
+        compose.onNodeWithText("SHIFTING\u2026", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        assertEquals(1, env.vibeShiftCalls)
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(listOf(listOf(pick)), env.queuedVibeTracks)
+        assertEquals("VIBE SHIFTED \u00B7 1 SONGS \u00B7 ENERGY UP", toastController.current?.message)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F24_player_vibeShiftFailuresHonestAndCancellationNotSwallowed() {
+        val active = fixtureTrack("s-err", title = "Active")
+        val env = playerEnv(track = active).apply {
+            sessionReadoutValue = PulseSessionReadout("FLOW", 0.3, 2)
+        }
+        val toastController = ToastController()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                toast = toastController,
+            )
+        }
+        settle()
+
+        // Cancellation is not an alert: no toast and the busy state clears.
+        env.vibeShiftError = kotlinx.coroutines.CancellationException("cancelled")
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, env.vibeShiftCalls)
+        assertNull(toastController.current)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+
+        // Provider failure -> honest alert toast.
+        env.vibeShiftError = IllegalStateException("catalog offline")
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(2, env.vibeShiftCalls)
+        assertEquals("COULD NOT QUEUE THE SHIFT", toastController.current?.message)
+        assertEquals("alert-outline", toastController.current?.icon)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+
+        // Queue returning 0 -> same honest alert toast.
+        toastController.hide()
+        env.vibeShiftError = null
+        env.vibeShiftResult = listOf(fixtureTrack("p"))
+        env.queueVibeShiftResult = 0
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(3, env.vibeShiftCalls)
+        assertEquals(1, env.queuedVibeTracks.size)
+        assertEquals("COULD NOT QUEUE THE SHIFT", toastController.current?.message)
+        assertEquals("alert-outline", toastController.current?.icon)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+
+        // Queue throwing -> same honest alert toast.
+        toastController.hide()
+        env.queueVibeShiftError = IllegalStateException("engine unavailable")
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(4, env.vibeShiftCalls)
+        assertEquals(2, env.queuedVibeTracks.size)
+        assertEquals("COULD NOT QUEUE THE SHIFT", toastController.current?.message)
+        assertEquals("alert-outline", toastController.current?.icon)
+        compose.onNodeWithText("SHIFT \u25B8", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun F24_player_vibeShiftNoActiveTrackIsNoOp() {
+        val env = FakePlaybackEnv(initialQueue = listOf(fixtureTrack("queued")))
+        env.sessionReadoutValue = PulseSessionReadout("FLOW", 0.6, 2)
+        val toastController = ToastController()
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                toast = toastController,
+            )
+        }
+        settle()
+        assertEquals(1, env.sessionReadoutCalls)
+        compose.onNodeWithText("VIBE \u00B7 IN FLOW \u00B7 E 60%").assertExists()
+        compose.onNodeWithTag("player-vibe-shift-btn").performClick()
+        settle()
+        settle()
+        assertEquals(0, env.vibeShiftCalls)
+        assertTrue(env.queuedVibeTracks.isEmpty())
+        assertNull(toastController.current)
     }
 
     @Test

@@ -1058,3 +1058,75 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     refresh, SHIFT ▸ busy state, no-session/success/error toasts, TS
     `VIBE · <LABEL> · E <pct>%` copy) and focused Red→Green Compose tests. No
     push performed (runner owns publication).
+
+- 2026-12-20T19:46Z — **Eighteenth slice — Player VIBE strip with
+  session-readout / vibe-shift hooks (Red→Green proven; local checkpoint).**
+  - **Behavior (`contracts/PulseContracts.kt`, `screens/PlayerScreen.kt`):**
+    added in-lane `PulseSessionReadout` (cold start `WARMUP` / `0.0` / `0`)
+    and defaulted `PulsePlaybackEnv` hooks `sessionReadout()`,
+    `vibeShift(seed, excludeIds)` and `queueVibeShift(tracks)` (no
+    `:core:model` change; default batch insert places picks in order after the
+    active track and returns the inserted count, 0 for empty). PlayerScreen
+    now renders the TS Task 28 strip between the transport controls row and
+    lyrics card: 14dp top gap, paper2 fill, 2dp ink border, 12/8dp padding,
+    10dp gap, 8dp circular dot (ink16 until `listens > 0`, then acid), single
+    line Space Mono 9sp bold ink letterSpacing 1.2
+    `VIBE · <LABEL> · E <pct>%` with TS labels (`WARMUP→WARMING UP`,
+    `FLOW→IN FLOW`, `PEAK→PEAK`, `WIND_DOWN→WINDING DOWN`,
+    `SKIP_STORM→NOT FEELING IT`, `EXPLORING→EXPLORING`, raw fallback) and
+    `Math.round` energy percent, plus a Brutal acid shift button (2dp ink
+    border, 10/6dp padding, shadow 0, pressOffset 1) showing `SHIFT ▸` /
+    `SHIFTING…`. Readout refreshes on mount, immediately on track change and
+    every 20s; an ordinary read failure keeps the last honest readout and
+    `CancellationException` propagates. SHIFT ▸ no-ops without an active track
+    or while busy, excludes the active track + every up-next id, batch-queues
+    picks and shows the TS toasts: empty picks → `NOT ENOUGH SESSION YET —
+    PLAY OR LIKE A FEW SONGS FIRST` (`sparkles-outline`), queued > 0 →
+    `VIBE SHIFTED · <n> SONGS · ENERGY UP` when `energy < 0.5` else
+    `WINDING DOWN` (`sparkles`), queued 0 or ordinary failure → `COULD NOT
+    QUEUE THE SHIFT` (`alert-outline`); cancellation rethrows and busy always
+    clears.
+  - **Tests:** added eight `PlayerScreenTest` cases (one pure `PlayerVibeSpec`
+    contract test plus seven Compose tests):
+    (`F24_player_vibeStripSpecLabelsPercentAndDot`,
+    `F24_player_vibeStripReadoutLabelsRefreshOnIntervalAndTrackChange`,
+    `F24_player_vibeStripReadoutFailureKeepsLastKnownAndCancellationStopsRefresh`,
+    `F24_player_vibeShiftEnqueuesPicksAndToastsDirection`,
+    `F24_player_vibeShiftEmptyPicksShowsNoSessionToast`,
+    `F24_player_vibeShiftBusyStateGuardsSecondTap`,
+    `F24_player_vibeShiftFailuresHonestAndCancellationNotSwallowed`,
+    `F24_player_vibeShiftNoActiveTrackIsNoOp`).
+    `TestFakes.FakePlaybackEnv` gained readout state/calls/errors,
+    vibeShift seeds/excludes/calls/result/gate/error and queueVibeShift
+    batches/result/gate/error. Red proof before the screen wiring: targeted
+    `:feature:core:testDebugUnitTest --tests "...PlayerScreenTest.F24_player_vibe*"`
+    → 8 tests completed, 7 failed (missing readout call / shift button);
+    green targeted rerun → BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (14 XML / **171 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**860 passed / 860
+      total**, 0 failed, 0 errors, 0 skipped, 126 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 17,076,046 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 19:46 UTC`).
+  - **Residual / out-of-lane blockers:** integration providers must override
+    `sessionReadout` / `vibeShift` / `queueVibeShift` against the real session
+    brain and playback queue; the interface defaults are honest cold-start /
+    empty-picks / in-memory queue insert behavior, not persistent wiring. All
+    earlier residuals remain: Collection/Home/Search/Playlist row
+    active/favorite wiring + TrackMenu long-press; provider wiring for
+    `lookupArtistPhoto`, `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()` and queue-sheet settings; Player SAVE→TrackMenu /
+    SHARE capture-after-2s; `PseudoVisualizer` D28 real-FFT wave; MiniPlayer
+    vertical hitSlop approximation; TS `applyMetaOverride`/`armFlight` seams;
+    F7/F10/F29/F30/F32 are `:app`/integration-level.
+  - **Next bounded task:** wire Player SAVE / SHARE foot parity toward TS
+    (`TrackMenu` + capture-after-2s share card) through in-lane defaulted
+    `PulsePlaybackEnv`/screen callbacks and add focused Red→Green
+    PlayerScreen tests (or, if share capture needs native host contracts,
+    document that seam and take the next in-lane visual parity slice). No push
+    performed (runner owns publication).

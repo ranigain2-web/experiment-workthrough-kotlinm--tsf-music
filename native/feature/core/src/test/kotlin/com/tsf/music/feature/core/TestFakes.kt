@@ -24,6 +24,7 @@ import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSearchSource
+import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.contracts.SearchMode
 import com.tsf.music.feature.core.contracts.SearchOutcome
 import com.tsf.music.feature.core.contracts.SearchSourceFilter
@@ -33,6 +34,7 @@ import com.tsf.music.feature.core.player.Bookmark
 import com.tsf.music.feature.core.player.BookmarksStore
 import com.tsf.music.feature.core.library.MemoryTag
 import com.tsf.music.feature.core.library.MemoryTagsStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -236,6 +238,44 @@ class FakePlaybackEnv(
         hapticGenreWrites += mode
         settingWriteError?.let { throw it }
         settings = settings.copy(hapticGenre = mode)
+    }
+
+    var sessionReadoutValue: PulseSessionReadout = PulseSessionReadout()
+    var sessionReadoutCalls = 0
+    var sessionReadoutError: Exception? = null
+
+    override suspend fun sessionReadout(): PulseSessionReadout {
+        sessionReadoutCalls += 1
+        sessionReadoutError?.let { throw it }
+        return sessionReadoutValue
+    }
+
+    var vibeShiftResult: List<Track> = emptyList()
+    var vibeShiftCalls = 0
+    var vibeShiftError: Exception? = null
+    var vibeShiftGate: CompletableDeferred<Unit>? = null
+    val vibeShiftSeeds = mutableListOf<Track>()
+    val vibeShiftExcludes = mutableListOf<Set<String>>()
+
+    override suspend fun vibeShift(seed: Track, excludeIds: Set<String>): List<Track> {
+        vibeShiftCalls += 1
+        vibeShiftSeeds += seed
+        vibeShiftExcludes += excludeIds.toSet()
+        vibeShiftGate?.await()
+        vibeShiftError?.let { throw it }
+        return vibeShiftResult
+    }
+
+    var queueVibeShiftResult: Int? = null
+    var queueVibeShiftError: Exception? = null
+    var queueVibeShiftGate: CompletableDeferred<Unit>? = null
+    val queuedVibeTracks = mutableListOf<List<Track>>()
+
+    override suspend fun queueVibeShift(tracks: List<Track>): Int {
+        queuedVibeTracks += tracks
+        queueVibeShiftGate?.await()
+        queueVibeShiftError?.let { throw it }
+        return queueVibeShiftResult ?: tracks.size
     }
 
     override suspend fun removeFromQueue(trackId: String) {
