@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class SearchRetrieveTest {
@@ -107,8 +109,9 @@ class SearchRetrieveTest {
             listOf("arjit sing tum hi ho", fixed),
             res.probes,
         )
-        assertEquals("arjit sing tum hi ho", qs[0])
-        assertTrue(qs.contains(fixed))
+        // Probes fan out concurrently (B9 wall-time = max probe): both queries
+        // must fire, but start order between the two is not an invariant.
+        assertEquals(setOf("arjit sing tum hi ho", fixed), qs.toSet())
         assertFalse(res.cacheHit)
         // plan itself untouched
         assertEquals(listOf("arjit", "sing", "tum", "hi", "ho"), plan.tokens)
@@ -241,6 +244,41 @@ class SearchRetrieveTest {
         assertNotNull(res.topQueryTrack)
         assertEquals("saavn-tq1", res.topQueryTrack?.id)
         assertTrue(res.pools.any { it.pool == "topquery" && it.tracks.map { t -> t.id } == listOf("saavn-tq1") })
+    }
+
+    @Test
+    @DisplayName("B9: probes run concurrently — wall-time = max probe, never the sum")
+    fun b9ProbesConcurrent() = runBlocking {
+        val secondStarted = CompletableDeferred<Unit>()
+        val firstReturned = AtomicBoolean(false)
+        val secondSawFirstPending = AtomicBoolean(false)
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            when {
+                url.contains("search.getResults") -> {
+                    val q = queryParams(url)["q"] ?: ""
+                    if (q == "arijit singh songs") {
+                        withTimeoutOrNull(1_000) { secondStarted.await() }
+                        firstReturned.set(true)
+                        FetchResponse(200, saavnResultsBody())
+                    } else if (q == "arijit singh") {
+                        secondSawFirstPending.set(!firstReturned.get())
+                        secondStarted.complete(Unit)
+                        FetchResponse(200, saavnResultsBody())
+                    } else {
+                        FetchResponse(200, saavnResultsBody())
+                    }
+                }
+                url.contains("autocomplete.get") -> FetchResponse(200, """{"data":{}}""")
+                url.contains("itunes.apple.com") -> FetchResponse(200, """{"results":[]}""")
+                else -> FetchResponse(200, "{}")
+            }
+        }
+        withTimeout(3_000) { retrieve(planSearch("arijit singh")) }
+        assertTrue(secondStarted.isCompleted)
+        assertTrue(
+            secondSawFirstPending.get(),
+            "second probe started only after the first probe returned (serial fan-out)",
+        )
     }
 
     @Test
