@@ -5,6 +5,7 @@ import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.model.SafetyFilter
+import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
 /**
@@ -171,16 +172,28 @@ suspend fun legacyRadio(
     count: Int = 12,
 ): List<Track> {
     val pools = mutableListOf<List<Track>>()
-    runCatching { api.artistTracks(seed.artist, 12) }.getOrNull()?.let { pools.add(it) }
+    val artistRows = try {
+        api.artistTracks(seed.artist, 12)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+    if (artistRows != null) pools.add(artistRows)
     val titleWords = seed.title
         .replace(BRACKETED_SEGMENT, "")
         .split(WHITESPACE_SPLIT)
         .filter { it.length > 3 }
         .take(3)
     if (titleWords.size >= 2 || pools.getOrNull(0)?.isEmpty() == true || pools.isEmpty()) {
-        runCatching {
+        val searchRows = try {
             api.search(titleWords.joinToString(" ").ifEmpty { seed.title }, 12)
-        }.getOrNull()?.let { pools.add(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (searchRows != null) pools.add(searchRows)
     }
     val seen = HashSet<String>()
     val merged = pools.flatten().filter { seen.add(it.id) }

@@ -296,4 +296,18 @@ class MindbeatCancellationTest {
         assertEquals(1, clean.delegate.getHistoricalDays().size)
         assertTrue(clean.delegate.getEvents().isEmpty())
     }
+
+    @Test
+    @DisplayName("#8: legacyRadio rethrows CancellationException from artist and search fallbacks")
+    fun legacyRadioRethrowsCancellation() {
+        val seed = track("seed", "seed artist").copy(title = "Midnight Echoes")
+        val artistCancel = ThrowingCatalog(onArtist = { _, _ -> throw cancel })
+        assertCancelled { legacyRadio(artistCancel, seed) }
+
+        val searchCancel = ThrowingCatalog(
+            onArtist = { _, _ -> emptyList() },
+            onSearch = { _, _ -> throw cancel },
+        )
+        assertCancelled { legacyRadio(searchCancel, seed) }
+    }
 }
