@@ -1,6 +1,6 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-20T12:59:15Z (UTC)
+**Updated:** 2026-12-20T13:20:10Z (UTC)
 **Branch:** `lane/audio` (local checkpoints only; no lane code pushed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
@@ -87,13 +87,48 @@ each locked by a failing-then-passing test:
   cancellation cleanup in `AudioCancellationTest`, plus PO port assertions in
   `HiddenPoWebViewHostTest`.
 
+## Adversarial audit completion + optimistic-plant TTL (TDD, this checkpoint)
+
+Finished the Wave 5 parity audit against the shipped TS sources and closed the one remaining
+confirmed gap:
+
+- **Optimistic stale timer (D41 instant-tap plant, TS `staleTimer` 8000ms):** `AudioTuning.OPTIMISTIC_PLANT_TTL_MS`
+  was previously unused and `PlayerControllerCore.playQueue` left `optimistic` set until engine
+  success/failure with no TTL reset. Added injectable `setTimer`/`clearTimer` seams to `ControllerDeps`
+  backed by a shared daemon `DefaultControllerTimer`. `playQueue` now:
+  - plants/timer only when the planted row id is non-empty (TS `if (planted?.id)`);
+  - cancels any prior plant timer before re-planting;
+  - clears `optimistic` after `OPTIMISTIC_PLANT_TTL_MS` only if the optimistic id still matches
+    (plus a generation guard so superseded/cancelled callbacks cannot clear a newer plant);
+  - cancels the timer on queue-start success (`startEngine`), on `CancellationException`, and on
+    caught setup/runtime failure;
+  - clears the plant but intentionally leaves the id-guarded timer armed on early honest-failure
+    returns (TS `staleTimer` nuance; callback is then a harmless no-op).
+- **Audit findings deliberately retained (no code change):**
+  - Non-YT `buildPlayable` ladder keeps download/localUri → prewarmed URL → row `streamUrl` → fresh
+    resolve because it matches frozen invariant D5 (`INVARIANTS.md`); TS code truth omits the explicit
+    non-YT `streamUrl` rung, so the frozen lane contract wins rather than silently diverging.
+  - Crossfade ramp reset on queue start is already covered by `Media3AudioEngine.reset()` /
+    `skipToMain()` clearing `VolumeBus`'s `crossfade` factor and `PlaybackServiceCore.onTick` resetting
+    `CrossfadeCore.Engine` on active-id change/back-jump/queue end; no cross-component seam added.
+- **New lock tests (6 added; 77 → 83 in `:core:audio`):** 5 in `AudioControllerTest` (8000ms TTL fire,
+  replant cancel + stale-callback id guard, success cancel, setup-failure cancel, blank-id no-plant)
+  and 1 in `AudioCancellationTest` (cancellation cancels the TTL timer). All 6 failed red first
+  (`83 tests completed, 6 failed`), then passed after the fix.
+
 ## Build / test status (exact)
 
-- `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL**; **77 passed / 77 total** across 12 XML reports, 0 failed, 0 skipped (final post-fix incremental run: 25s).
-- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` → **BUILD SUCCESSFUL** in 24s (329 actionable tasks: 7 executed, 322 up-to-date; all debug APK tasks `UP-TO-DATE`, APK present at `native/app/build/outputs/apk/debug/app-debug.apk`; no warnings emitted for `:core:audio`).
+- `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon` (red TDD run:
+  `83 tests completed, 6 failed`) → fixed run **BUILD SUCCESSFUL** in 26s; **83 passed / 83 total**
+  across 12 XML reports, 0 failed, 0 errors, 0 skipped (`AudioControllerTest` 18,
+  `AudioCancellationTest` 19; other 10 reports unchanged).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` → **BUILD
+  SUCCESSFUL** in 12s (329 actionable tasks: 3 executed, 326 up-to-date; `:core:audio:bundleDebugAar`,
+  `:core:audio:assembleDebug`, `:app:assembleDebug` complete; debug APK present at
+  `native/app/build/outputs/apk/debug/app-debug.apk`; no warnings emitted for `:core:audio`).
 - `python3 .github/scripts/verify_invariants.py` → **exit 0**; `PASS (0 stubs, 0 forbidden RNG)`;
   **176 / 220** verified (`A:46/47 · B:27/27 · C:39/50 · D:44/44 · E:12/12 · F:7/32 · G:1/8`);
-  **408 passed / 408 total** across 72 XML reports, 0 failed, 0 skipped.
+  **414 passed / 414 total** across 72 XML reports, 0 failed, 0 skipped.
 
 ## Unresolved blockers
 
@@ -101,7 +136,8 @@ each locked by a failing-then-passing test:
   means the A33 lock test is green but the ID is not counted. The verifier and tracker are outside lane
   ownership; factory-side action is required to mark A33 verified. Not a code gap.
 - *(Resolved in this checkpoint)* `CancellationException` swallowing at audio catch sites; all guards
-  and cancellation-state lock tests are in tree and green. No open `lane:audio` issues remain.
+  and cancellation-state lock tests are in tree and green. Optimistic-plant stale timer parity gap is
+  now fixed and green. No open `lane:audio` issues remain.
 
 ## P0 #3 closure / WIP cleanup (done)
 
@@ -116,6 +152,7 @@ each locked by a failing-then-passing test:
    tracker, then re-run the gate to lift the verified count from 176/220 to 177/220. Shared Wave 5
    status remains blocked only on that factory-side A33 exclusion; do not mark it fully complete from
    inside this lane while the gate still reports 176/220.
-2. Lane-side post-Wave-5 audit fixes above are complete and tested; no open `lane:audio` issues or
-   unsatisfied lane-owned acceptance items remain. If a new `lane:audio` issue appears, fix it before
-   any expansion; otherwise leave the lane idle.
+2. Lane-side post-Wave-5 audit is complete: the only remaining confirmed parity gap (optimistic
+   stale timer) is fixed and locked; prewarm ladder and crossfade-reset audit decisions are recorded
+   above. No open `lane:audio` issues or unsatisfied lane-owned acceptance items remain. If a new
+   `lane:audio` issue appears, fix it before any expansion; otherwise leave the lane idle.

@@ -4,6 +4,10 @@ import com.tsf.music.core.database.TsfStore
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +18,18 @@ import org.junit.jupiter.api.Test
 
 /** D1–D14 — controller behavior against the stable engine/bridge seams. */
 class AudioControllerTest {
+    private class ManualTimers {
+        class Entry(val delayMs: Long, val fn: () -> Unit) {
+            var canceled: Boolean = false
+        }
+        val scheduled = ArrayList<Entry>()
+        fun setTimer(fn: () -> Unit, delayMs: Long): Any =
+            Entry(delayMs, fn).also { scheduled.add(it) }
+        fun clearTimer(handle: Any) {
+            (handle as Entry).canceled = true
+        }
+    }
+
     private lateinit var toasts: ArrayList<String>
     private lateinit var waits: ArrayList<Long>
 
@@ -33,6 +49,8 @@ class AudioControllerTest {
         resolve: (Track) -> String? = { it.streamUrl },
         ytResolve: suspend (Track) -> String? = { null },
         getDownloadIndex: suspend () -> List<Track> = { emptyList() },
+        setTimer: (fn: () -> Unit, delayMs: Long) -> Any = { _, _ -> Any() },
+        clearTimer: (Any) -> Unit = {},
     ) = ControllerDeps(
         store = store,
         bridge = bridge,
@@ -48,6 +66,8 @@ class AudioControllerTest {
         onQueueChanged = { _, _ -> },
         recommendations = { _, _ -> emptyList() },
         toast = { message, _ -> toasts.add(message) },
+        setTimer = setTimer,
+        clearTimer = clearTimer,
     )
 
     @Test
@@ -267,5 +287,153 @@ class AudioControllerTest {
         assertFalse(c.handleActiveTrackChange(audioTrack("b"), "active")) // phantom skip guard
         assertEquals(1, bridge.events.count { it.startsWith("started") })
         assertTrue(bridge.events.any { it.startsWith("finished:") })
+    }
+
+    // ── Instant tap TTL timer parity (TS staleTimer 8000ms) ──────────
+
+    @Test
+    fun optimistic_plant_arms_ttl_and_clears_after_ttl_inflight() = runBlocking {
+        val timers = ManualTimers()
+        val gate = CompletableDeferred<Unit>()
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(
+            engine,
+            deps(
+                setTimer = timers::setTimer,
+                clearTimer = timers::clearTimer,
+                getDownloadIndex = { gate.await(); emptyList() },
+            ),
+        )
+        var result: Int? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            result = c.playQueue(listOf(audioTrack("planted")), 0)
+        }
+        assertEquals("planted", c.ui.value.optimistic?.id)
+        assertEquals(1, timers.scheduled.size)
+        assertEquals(AudioTuning.OPTIMISTIC_PLANT_TTL_MS, timers.scheduled[0].delayMs)
+        assertFalse(timers.scheduled[0].canceled)
+
+        timers.scheduled[0].fn()
+        assertNull(c.ui.value.optimistic)
+
+        gate.complete(Unit)
+        job.join()
+        assertEquals(1, result)
+        assertEquals(listOf("planted"), engine.q.map { it.id })
+        assertNull(c.ui.value.optimistic)
+    }
+
+    @Test
+    fun optimistic_replant_cancels_prior_timer_and_guards_stale_callback() = runBlocking {
+        val timers = ManualTimers()
+        val gate = CompletableDeferred<Unit>()
+        val engine = FakeAudioEngine()
+        var downloadCalls = 0
+        val c = PlayerControllerCore(
+            engine,
+            deps(
+                setTimer = timers::setTimer,
+                clearTimer = timers::clearTimer,
+                resolve = { t -> if (t.id == "first") null else t.streamUrl },
+                getDownloadIndex = {
+                    downloadCalls += 1
+                    if (downloadCalls == 2) gate.await()
+                    emptyList()
+                },
+            ),
+        )
+        // Honest early failure clears the plant but leaves the timer armed
+        // (TS staleTimer nuance), so the next plant must cancel it.
+        assertEquals(0, c.playQueue(listOf(audioTrack("first", streamUrl = null)), 0))
+        assertNull(c.ui.value.optimistic)
+        assertEquals(1, timers.scheduled.size)
+        assertFalse(timers.scheduled[0].canceled)
+
+        var result: Int? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            result = c.playQueue(listOf(audioTrack("second")), 0)
+        }
+        assertEquals("second", c.ui.value.optimistic?.id)
+        assertEquals(2, timers.scheduled.size)
+        assertEquals(AudioTuning.OPTIMISTIC_PLANT_TTL_MS, timers.scheduled[1].delayMs)
+        assertTrue(timers.scheduled[0].canceled)
+        assertFalse(timers.scheduled[1].canceled)
+
+        // Stale callback from the superseded plant must not clear the newer plant.
+        timers.scheduled[0].fn()
+        assertEquals("second", c.ui.value.optimistic?.id)
+        timers.scheduled[1].fn()
+        assertNull(c.ui.value.optimistic)
+
+        gate.complete(Unit)
+        job.join()
+        assertEquals(1, result)
+        assertEquals(listOf("second"), engine.q.map { it.id })
+    }
+
+    @Test
+    fun optimistic_timer_canceled_on_success() = runBlocking {
+        val timers = ManualTimers()
+        val gate = CompletableDeferred<Unit>()
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(
+            engine,
+            deps(
+                setTimer = timers::setTimer,
+                clearTimer = timers::clearTimer,
+                getDownloadIndex = { gate.await(); emptyList() },
+            ),
+        )
+        var result: Int? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            result = c.playQueue(listOf(audioTrack("ok")), 0)
+        }
+        assertEquals(1, timers.scheduled.size)
+        gate.complete(Unit)
+        job.join()
+        assertEquals(1, result)
+        assertTrue(timers.scheduled[0].canceled)
+        assertNull(c.ui.value.optimistic)
+        assertEquals(listOf("ok"), engine.q.map { it.id })
+    }
+
+    @Test
+    fun optimistic_timer_canceled_on_setup_failure() = runBlocking {
+        val timers = ManualTimers()
+        val engine = FakeAudioEngine().apply { setupFailure = IllegalStateException("setup boom") }
+        val c = PlayerControllerCore(
+            engine,
+            deps(setTimer = timers::setTimer, clearTimer = timers::clearTimer),
+        )
+        assertEquals(0, c.playQueue(listOf(audioTrack("bad")), 0))
+        assertEquals(1, timers.scheduled.size)
+        assertTrue(timers.scheduled[0].canceled)
+        assertNull(c.ui.value.optimistic)
+        assertTrue(engine.q.isEmpty())
+    }
+
+    @Test
+    fun optimistic_plant_requires_nonempty_track_id_like_ts() = runBlocking {
+        val timers = ManualTimers()
+        val gate = CompletableDeferred<Unit>()
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(
+            engine,
+            deps(
+                setTimer = timers::setTimer,
+                clearTimer = timers::clearTimer,
+                getDownloadIndex = { gate.await(); emptyList() },
+            ),
+        )
+        var result: Int? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            result = c.playQueue(listOf(audioTrack("", streamUrl = null)), 0)
+        }
+        assertNull(c.ui.value.optimistic)
+        assertTrue(timers.scheduled.isEmpty())
+        gate.complete(Unit)
+        job.join()
+        assertEquals(0, result)
+        assertTrue(engine.q.isEmpty())
     }
 }

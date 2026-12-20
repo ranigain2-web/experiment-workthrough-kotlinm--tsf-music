@@ -48,6 +48,43 @@ class DefaultIntervalScheduler : IntervalScheduler {
     }
 }
 
+/**
+ * Shared production one-shot timer for the controller's optimistic-plant TTL.
+ * Best-effort callbacks report failures through [AudioLog]; cancellation is
+ * never swallowed.
+ */
+object DefaultControllerTimer {
+    private val exec = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "tsf-audio-controller-timer").apply { isDaemon = true }
+    }
+    private val lock = Any()
+    private val futures = HashMap<Any, ScheduledFuture<*>>()
+
+    fun setTimer(fn: () -> Unit, delayMs: Long): Any {
+        val id = Any()
+        synchronized(lock) {
+            futures[id] = exec.schedule({
+                val future = synchronized(lock) { futures.remove(id) }
+                if (future != null) {
+                    try {
+                        fn()
+                    } catch (t: CancellationException) {
+                        throw t
+                    } catch (t: Throwable) {
+                        AudioLog.warn("timer.timeout", t)
+                    }
+                }
+            }, delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        }
+        return id
+    }
+
+    fun clearTimer(handle: Any) {
+        val future = synchronized(lock) { futures.remove(handle) }
+        future?.cancel(false)
+    }
+}
+
 data class SleepTimerState(
     val endAt: Long? = null,
     val minutes: Int? = null,
