@@ -1,5 +1,6 @@
 package com.tsf.music.core.model
 
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 
 /**
@@ -101,6 +102,61 @@ data class Track(
     val rescued: Boolean = false,
     val rescueRung: RescueRung? = null,
 )
+
+/** Stable playback snapshot contract shared by audio and UI modules. */
+interface PlaybackState {
+    val currentTrack: Track?
+    val isPlaying: Boolean
+    val positionMs: Long
+    val durationMs: Long
+}
+
+/** Immutable playback state useful to controllers and deterministic UI tests. */
+data class PlaybackSnapshot(
+    override val currentTrack: Track? = null,
+    override val isPlaying: Boolean = false,
+    override val positionMs: Long = 0L,
+    override val durationMs: Long = 0L,
+) : PlaybackState
+
+/** Commands accepted by the shared player controller contract. */
+sealed interface AudioCommand {
+    data class Play(
+        val track: Track,
+        val queue: List<Track> = listOf(track),
+        val startIndex: Int = 0,
+    ) : AudioCommand
+
+    data object Pause : AudioCommand
+    data object Resume : AudioCommand
+    data object Stop : AudioCommand
+    data class SeekTo(val positionMs: Long) : AudioCommand
+    data object SkipNext : AudioCommand
+    data object SkipPrevious : AudioCommand
+}
+
+/** Platform-independent player API; implementations own playback resources. */
+interface PlayerController {
+    val state: StateFlow<PlaybackState>
+
+    suspend fun dispatch(command: AudioCommand)
+}
+
+/** Navigation destinations shared by the two Compose feature modules. */
+sealed interface AppRoute {
+    data object Home : AppRoute
+    data object Search : AppRoute
+    data object Library : AppRoute
+    data object Player : AppRoute
+    data class Playlist(val id: String) : AppRoute
+    data class Collection(val id: String) : AppRoute
+    data object Ai : AppRoute
+    data object MindbeatWire : AppRoute
+    data object Taste : AppRoute
+    data object Stats : AppRoute
+    data object GenreExplorer : AppRoute
+    data object Premium : AppRoute
+}
 
 /** Port of `Collection` in `src/types.ts` (collections/albums/charts/playlists). */
 @Serializable
