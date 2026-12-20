@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 13:54 UTC`
+- **Last updated (UTC):** `2026-12-20 14:22 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -65,10 +65,12 @@ Slice 2–5 — the remaining five screens (this checkpoint):
       ink CTA `GET PREMIUM ▸`, SEE YOUR SOUND — THE AUDIT. No fabricated paywall.
 - [x] F9 **AI** (`AIScreen.kt`): thin deep-link only — back header + `PulseDot` + status,
       opens the Wire via `onOpenWire`; **no top-level Wire reference** (FIX-D3 law is source-tested).
-- [x] F26 **GenreExplorer** (`GenreMap.kt` + `GenreExplorerScreen.kt`): pure mulberry32 seeded
-      layout (seed 1994, space 1000, viewport 340, 48–100 radii, 40 relax passes, gap 12),
-      affine `mapToScreen`, negative art-probe cached as `''`, tap → caller's clean-search seam.
-      Kotlin output matches the TS literal radii (metal 94.8 / bollywood 76.6 / sleep 54.24).
+- [x] F26 **GenreExplorer** (`GenreMap.kt` + `GenreExplorerScreen.kt` + `GenreInteractions.kt`):
+      pure mulberry32 seeded layout (seed 1994, space 1000, viewport 340, 48–100 radii, 40
+      relax passes, gap 12), affine `mapToScreen`, cumulative-damped pan, pinch zoom, tap gate
+      + nearest-centre hit test, one-per-run art probe cached incl. misses, tap → clean search
+      + resolved-count toast with busy lock (§8). Kotlin output matches the TS literal radii
+      (metal 94.8 / bollywood 76.6 / sleep 54.24).
 - [x] F23 **MindbeatWire** (`WireScreen.kt`): hero + pulse + ON DEVICE · NEVER UPLOADED,
       uncontrolled vibe input, five idea chips, five exact stage strings with acid-active /
       orange index, 76dp dispatch artwork + GENERATED ON DEVICE + SHUFFLE/SAVE, Your Sound
@@ -113,16 +115,18 @@ Slice 6 — F23 Wire closure (this checkpoint, `2026-12-20 13:34 UTC`):
       failures and busy row locking). All catch sites rethrow `CancellationException`; no
       stubs or RNG.
 
-Still OPEN — precise unmet sub-items (no claim of full F21/F26 fidelity):
+Remaining boundaries — no unmet `:feature:ai` F21/F26 sub-item:
 
 - [x] F21: listening clock 24 bars (orange h≥22||h<5 / acid, 3px floor, 64px band, labels every
       6h), explicit "never emptier than before" legacy maturity check, session-memory resume with
       resolved-count toasts, and decade-radio brain-off/thin/undated/resolved toasts now ship as
-      pure helpers + orchestration seams in `:feature:ai` (see §7). App :app wiring of those seams
-      remains the runner's integration concern; the shipped `:core:mindbeat` ladder/resume logic is
-      consumed, never reimplemented.
-- [ ] F26: pan/zoom gestures and per-genre art probing are caller-owned; the screen renders the
-      deterministic map at zoom 1 and reports taps through the seam.
+      pure helpers + orchestration seams in `:feature:ai` (see §7). App `:app` wiring of those
+      seams remains the runner's integration concern; the shipped `:core:mindbeat` ladder/resume
+      logic is consumed, never reimplemented.
+- [x] F26: pan/zoom/tap gestures, one-per-run art probe cached incl. misses, and tap → clean
+      search + resolved-count toast with busy guard now ship in `GenreMap.kt`,
+      `GenreExplorerScreen.kt` + `GenreInteractions.kt` (see §8). App wiring of the
+      `GenrePlaySource`/`GenreArtSource`/`GenreImageLoader` seams belongs to the runner.
 - [ ] App navigation/wiring into `:app` belongs to the runner/integration lane; this lane only
       ships the `:feature:ai` library.
 
@@ -219,11 +223,11 @@ Still OPEN — precise unmet sub-items (no claim of full F21/F26 fidelity):
 
 ## 5. Next bounded task (single coherent slice)
 
-The F21 presentation slice (§7) is complete. Next bounded task: nothing new in this wave's
-ui-ai scope unless the runner opens a fresh lane issue — the remaining F21/F26 sub-items are
-already documented as caller-owned (§2). Any future work must stay inside
-`native/feature/ai/` + this handoff: e.g. app-level wiring of the `StatsInteractions` seams in
-`:app` belongs to the runner, not this lane. Re-run the gate before any further checkpoint.
+The F21 presentation slice (§7) and F26 GenreExplorer closure (§8) are complete. Next bounded
+task: nothing new in this wave's ui-ai scope unless the runner opens a fresh lane issue — the
+only remaining items are app-level wiring of the existing `:feature:ai` seams in `:app` and
+the other lanes' invariants, both outside this lane. Any future work must stay inside
+`native/feature/ai/` + this handoff. Re-run the gate before any further checkpoint.
 
 ## 6. P0 #14 re-closure (this run, 13:45 UTC)
 
@@ -298,3 +302,75 @@ Behavior source of truth: `src/screens/StatsScreen.tsx`, `src/ai/mindbeat.ts` (`
 - Self-audit of `:feature:ai` main sources: no `TODO(`/`FIXME`/`NotImplementedError`, no empty or
   comment-only catch, no `Boolean = false` stub, no RNG; both new catch sites rethrow
   `CancellationException` before returning an honest toast.
+
+## 8. F26 GenreExplorer closure + F22 display fidelity (this checkpoint, 2026-12-20 14:22 UTC)
+
+Behavior source of truth: `src/screens/GenreExplorer.tsx`, `src/ai/genreExplorer.ts`,
+`tests/wave5_genre_locks.test.ts`, `tests/fix_d_locks.test.ts`, `src/screens/TasteScreen.tsx`.
+
+- [x] **Map gesture tracker** (`GenreMap.kt`): `GenreMapGesture` mirrors the PanResponder
+      contract with shared `mapToScreen`: grant snapshots the pan base; single-pointer moves
+      are `base + cumulative delta · 0.15` clamped ±260dp per axis; two-finger pinch arms on
+      the first pair distance, scales by `dist / prev` clamped [0.6, 3.0], re-arms after a
+      finger drops or a degenerate (0/NaN) distance (no divide-by-zero/NaN); final lift
+      classifies a tap only when travel ≤6dp AND elapsed ≤500ms, then nearest-centre hit test
+      within radius through the same transform. Invalid input falls back honestly (G8).
+- [x] **Compose gestures** (`GenreExplorerScreen.kt`): viewport owns raw pointer input
+      (`awaitEachGesture`); drags pan, pinches zoom, taps hit-test and route to the tapped
+      genre. Bubbles render with the same `mapToScreen` transform, 2dp ink border, energy
+      opacity, uppercase label, semantics button/onClick; back button/instructions/footer copy
+      preserved. New optional defaulted seams keep existing callers source-compatible.
+- [x] **One-per-run art probe** (`GenreMap.kt` + `GenreExplorerScreen.kt`): deterministic
+      per-genre seed `genre.length * 7919` and `3 + floor(rand()·2)` rows; probes after
+      composition only for bubbles ≥44dp and only when uncached; search artwork → artist
+      fallback on empty; completed hit OR miss (`''`) cached; cache is module-level per app
+      run; cancellation rethrown before any store (never cached as a miss); search throw skips
+      the artist fallback (TS outer catch parity) while an artist fallback throw is swallowed
+      inside; injected `GenreImageLoader`/`GenreArtSource` seams (no bundled bitmap loader).
+- [x] **Tap → clean search + resolved-count toasts** (`GenreInteractions.kt` +
+      `GenreExplorerScreen.kt`): `GenrePlaySource` clean-search/queue seam; `playGenreSelection`
+      queries `"$genre songs"` with limit 16 (`ROWS_PER_GENRE`), empty rows →
+      `NO <GENRE> ROWS IN THE CATALOG YET` (never queues), `playQueue(rows, 0)`, ≤0 resolved →
+      `COULD NOT START <GENRE> — NOTHING RESOLVED`, else `<GENRE> · N SONGS` with RESOLVED
+      count; failures → `THE MAP IS QUIET RIGHT NOW — TRY AGAIN`; cancellation rethrown.
+      Screen busy guard is a ref-like remembered flag + `loadingGenre` state, so concurrent
+      taps during an in-flight search/queue are ignored and a loading ring shows
+      (`genre-loading-<genre>`); when `playSource == null` the legacy `onGenreTap(genre)` seam
+      still runs so the existing shell test stays green.
+- [x] **F22 Taste display fidelity** (`TasteLogic.kt` + `TasteScreen.kt`):
+      `explorationPercent` mirrors JS `Math.round(epsilon * 100)` (finite else 0);
+      `titleCaseDisplay` uses the JS word-boundary regex semantics; artist rows show
+      title-cased names with a distinct `taste-muted-<name>` MUTED tag instead of gluing it
+      to the name. No API contract change.
+- [x] **Tests**: `GenreMapTest` +7 F26 locks (clamp/pan/pinch math, tap gate boundaries,
+      hit-test transform/nearest, gesture state machine, TS seed/row vectors, probe
+      orchestration incl. cancellation); `GenreInteractionsTest` 4 locks (copy, resolved count,
+      empty/unresolved, failures/cancellation); `GenreExplorerScreenTest` 8 Robolectric Compose
+      tests (raw tap, damped drag, long hold, pinch zoom, full play flow, in-flight busy lock +
+      loading + recovery, quiet-map failure toast, art probe once/cache misses/44dp gate);
+      `TasteLogicTest` +1 and `TasteScreenTest` +1 for percent rounding + titlecase/MUTED.
+
+**Verification (real output):**
+- `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL**,
+  **101 / 101 tests passed, 0 failed, 0 skipped** (`GenreMapTest` 12,
+  `GenreInteractionsTest` 4, `GenreExplorerScreenTest` 8, `TasteLogicTest` 6,
+  `TasteScreenTest` 3, plus unchanged suites).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → **BUILD SUCCESSFUL**,
+  **335 actionable tasks**, debug APK assembled (exit 0).
+- `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified
+  (`F:27/32`), **738 passed / 738 total**, 0 failed/0 skipped across 118 XML reports,
+  `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: no `TODO(`/`FIXME`/`NotImplementedError`/forbidden RNG/fake stubs in
+  `:feature:ai` main sources; every catch rethrows `CancellationException` first, then
+  returns an honest toast/cache miss/null; no catch is empty. TDD fixes were test
+  expectation/harness issues only (raw JUnit `assertEquals` arg order, clipped centered
+  bubble at 2× zoom, Robolectric text assertions need `ignoreCase` because design-system
+  `Text` uppercases display text).
+
+**Blockers:** none in-lane. App navigation + real catalog/queue/image-loader wiring into
+`:app` remains the runner/integration lane's concern; shared files and other lanes untouched.
+
+**Next bounded task:** none open in lane `ui-ai`; await a fresh lane issue. If the runner
+requests it, the next bounded seam would be app-level wiring of `GenrePlaySource` /
+`GenreArtSource` / `LocalGenreImageLoader` in `:app`, which is outside this lane's allowed
+paths.
