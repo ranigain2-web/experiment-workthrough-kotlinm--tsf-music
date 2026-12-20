@@ -35,6 +35,7 @@ class StatsPresentationTest {
         onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
         onOpenTaste: () -> Unit = {},
+        onBack: () -> Unit = {},
     ) {
         StatsScreen(
             audit = StatsAudit(10, 10, 10, 2, 0.1, 1),
@@ -51,7 +52,17 @@ class StatsPresentationTest {
             onResumeSessionById = onResumeSessionById,
             decadeYear = decadeYear,
             decadeBusy = decadeBusy,
+            onBack = onBack,
         )
+    }
+
+    @Test
+    fun topBarBackWiresAndShowsAuditLabel() {
+        var backs = 0
+        compose.setContent { PulseTheme { UnderTest(onBack = { backs += 1 }) } }
+        compose.onNodeWithText("THE 30-DAY AUDIT").assertExists()
+        compose.onNodeWithTag("stats-back").performClick()
+        assertEquals(1, backs)
     }
 
     @Test

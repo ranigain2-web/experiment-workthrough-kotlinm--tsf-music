@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.tsf.music.core.designsystem.Brutal
@@ -85,6 +88,7 @@ fun TasteScreen(
     var pastedCode by remember { mutableStateOf("") }
     var blending by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
+    var resetPrompt by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val startAction: (suspend () -> Unit) -> Unit = { action ->
         actionBusy = true
@@ -250,10 +254,47 @@ fun TasteScreen(
                 title = "Reset taste model",
                 sub = "Forgets everything learned. Playlists, likes and downloads stay.",
                 on = null,
-                onClick = { startAction { actions.onResetAsync() } },
+                onClick = { resetPrompt = true },
             )
             Spacer(Modifier.height(80.dp))
         }
+    }
+    if (resetPrompt) {
+        AlertDialog(
+            onDismissRequest = { resetPrompt = false },
+            title = {
+                Text("Reset taste model?", style = PulseTypeStyles.title, color = PulseColors.ink)
+            },
+            text = {
+                Text(
+                    "TSF AI forgets every artist, mood and daypart it learned. Your downloads, playlists and liked songs stay. Onboarding runs again on next launch.",
+                    style = PulseTypeStyles.body,
+                    color = PulseColors.ink60,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        resetPrompt = false
+                        startAction { actions.onResetAsync() }
+                    },
+                    modifier = Modifier.testTag("taste-reset-confirm"),
+                ) {
+                    Text("Reset", style = PulseTypeStyles.subhead, color = PulseColors.orange)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { resetPrompt = false },
+                    modifier = Modifier.testTag("taste-reset-cancel"),
+                ) {
+                    Text("Cancel", style = PulseTypeStyles.subhead, color = PulseColors.ink60)
+                }
+            },
+            modifier = Modifier.testTag("taste-reset-dialog"),
+            shape = RectangleShape,
+            containerColor = PulseColors.paper,
+        )
     }
 }
 

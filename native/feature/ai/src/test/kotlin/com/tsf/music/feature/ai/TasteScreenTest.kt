@@ -110,12 +110,78 @@ class TasteScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("taste-reset").performScrollTo().performClick()
         compose.waitForIdle()
+        assertEquals(
+            "reset waits for confirmation before firing",
+            listOf("back", "share", "boost:arijit singh", "mute:arijit singh:true", "recs", "saver", "export"),
+            events.filterNot { it == "blend" },
+        )
+        compose.onNodeWithText("Reset taste model?").assertExists()
+        compose.onNodeWithTag("taste-reset-confirm").performClick()
+        compose.waitForIdle()
 
         assertEquals(
             listOf("back", "share", "boost:arijit singh", "mute:arijit singh:true", "recs", "saver", "export", "reset"),
             events.filterNot { it == "blend" },
         )
         assertTrue("create-blend callback fired", "blend" in events)
+    }
+
+    @Test
+    fun resetShowsExactTsAlertCopyAndCancelLeavesModelAlone() {
+        val events = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = { events += "reset" },
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-reset").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-reset-dialog").assertExists()
+        compose.onNodeWithText("Reset taste model?").assertExists()
+        compose.onNodeWithText(
+            "TSF AI forgets every artist, mood and daypart it learned. Your downloads, playlists and liked songs stay. Onboarding runs again on next launch.",
+        ).assertExists()
+        compose.onNodeWithTag("taste-reset-cancel").assertExists()
+        compose.onNodeWithTag("taste-reset-confirm").assertExists()
+        assertEquals("opening the alert must not reset anything", emptyList<String>(), events)
+
+        compose.onNodeWithTag("taste-reset-cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-reset-dialog").assertDoesNotExist()
+        compose.onNodeWithText("Reset taste model?").assertDoesNotExist()
+        assertEquals("Cancel dismisses without resetting", emptyList<String>(), events)
+    }
+
+    @Test
+    fun resetConfirmAwaitsAsyncSeamAndSharesBusy() {
+        val gate = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+            onResetAsync = {
+                gate.await()
+                events += "reset"
+            },
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-reset").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-reset-confirm").performClick()
+        compose.waitForIdle()
+        // TS `act(...)` sets `busy` while reset runs; artist actions lock until done.
+        compose.onNodeWithTag("taste-reset-dialog").assertDoesNotExist()
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().assertIsNotEnabled()
+        assertEquals(emptyList<String>(), events)
+
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-boost-arijit singh").assertIsEnabled()
+        assertEquals(listOf("reset"), events)
     }
 
     @Test

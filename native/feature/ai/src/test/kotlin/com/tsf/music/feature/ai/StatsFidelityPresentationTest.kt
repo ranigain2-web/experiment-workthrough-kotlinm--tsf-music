@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,7 @@ import com.tsf.music.core.model.TrackSource
 import java.util.Calendar
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,6 +103,7 @@ class StatsFidelityPresentationTest {
         onShareRewindAsync: suspend (String) -> Unit = { onShareRewind(it) },
         timeMachine: HistoricalDay? = null,
         timeMachineLoading: Boolean = false,
+        onBack: () -> Unit = {},
     ) {
         StatsScreen(
             audit = audit,
@@ -124,7 +127,29 @@ class StatsFidelityPresentationTest {
             onShareRewindAsync = onShareRewindAsync,
             timeMachine = timeMachine,
             timeMachineLoading = timeMachineLoading,
+            onBack = onBack,
         )
+    }
+
+    @Test
+    fun listeningClockSitsAfterTopArtistsAndBeforeTopSongs() {
+        val byHour = IntArray(24).also { it[2] = 3; it[12] = 8 }.toList()
+        compose.setContent {
+            PulseTheme {
+                screen(
+                    byHour = byHour,
+                    topArtists = listOf(ArtistPlay("Arijit Singh", 12)),
+                    topTracks = listOf(
+                        StatsTopTrack(fidelityTrack("t1", "Kesariya", "Arijit Singh"), 9),
+                    ),
+                )
+            }
+        }
+        val artistTop = compose.onNodeWithTag("stats-artist-0").getUnclippedBoundsInRoot().top
+        val clockTop = compose.onNodeWithTag("stats-clock").getUnclippedBoundsInRoot().top
+        val songsTop = compose.onNodeWithTag("stats-track-0").getUnclippedBoundsInRoot().top
+        assertTrue("TS order: Top artists before the listening clock", clockTop > artistTop)
+        assertTrue("TS order: listening clock before Top songs", songsTop > clockTop)
     }
 
     @Test
