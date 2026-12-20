@@ -436,4 +436,95 @@ class AudioControllerTest {
         assertEquals(0, result)
         assertTrue(engine.q.isEmpty())
     }
+
+    @Test
+    fun next_falls_back_to_plain_skip_when_active_index_read_fails() = runBlocking {
+        val engine = FakeAudioEngine().apply {
+            q.add(audioTrack("a"))
+            idx = 0
+            getActiveIndexFailure = IllegalStateException("index dead")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, deps(bridge = bridge))
+        c.next()
+        assertTrue(engine.log.contains("next"))
+        assertFalse(bridge.events.contains("pendingSkip"))
+    }
+
+    @Test
+    fun next_falls_back_to_plain_skip_when_queue_read_fails() = runBlocking {
+        val engine = FakeAudioEngine().apply {
+            q.add(audioTrack("a"))
+            idx = 0
+            getQueueFailure = IllegalStateException("queue dead")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, deps(bridge = bridge))
+        c.next()
+        assertTrue(engine.log.contains("next"))
+        assertFalse(bridge.events.contains("pendingSkip"))
+    }
+
+    @Test
+    fun next_falls_back_to_plain_skip_when_mark_pending_skip_fails() = runBlocking {
+        val engine = FakeAudioEngine().apply {
+            q.add(audioTrack("a"))
+            idx = 0
+        }
+        val bridge = FakeBridge().apply {
+            markPendingSkipFailure = IllegalStateException("ledger dead")
+        }
+        val c = PlayerControllerCore(engine, deps(bridge = bridge))
+        c.handleActiveTrackChange(audioTrack("a"), "active")
+        c.next()
+        c.handleActiveTrackChange(audioTrack("b"), "active")
+        assertTrue(engine.log.contains("next"))
+        assertFalse(bridge.events.contains("pendingSkip"))
+        assertTrue(bridge.events.contains("finished:false:jump"))
+        assertFalse(bridge.events.contains("finished:true:skip"))
+    }
+
+    @Test
+    fun next_marks_pending_skip_even_when_active_row_is_missing() = runBlocking {
+        val engine = FakeAudioEngine().apply { idx = 3 } // non-null index, empty queue
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, deps(bridge = bridge))
+        c.handleActiveTrackChange(audioTrack("a"), "active")
+        c.next()
+        c.handleActiveTrackChange(audioTrack("b"), "active")
+        assertTrue(engine.log.contains("next"))
+        assertTrue(bridge.events.contains("pendingSkip"))
+        assertTrue(bridge.events.contains("finished:true:skip"))
+    }
+
+    @Test
+    fun next_recommended_skip_failure_attempts_only_one_skip_and_returns() = runBlocking {
+        val store = testStore().apply { setSmartShuffle(true) }
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("rec", recommended = true), audioTrack("b")))
+            idx = 0
+            skipToNextFailure = IllegalStateException("skip dead")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, deps(store = store, bridge = bridge))
+        c.next()
+        assertEquals(1, engine.skipToNextCalls)
+        assertFalse(engine.log.contains("next"))
+        assertTrue(bridge.events.contains("pendingSkip"))
+        assertTrue(bridge.events.contains("finished:true:skip"))
+        assertTrue(bridge.events.any { it.startsWith("shuffleRecs:") })
+    }
+
+    @Test
+    fun seek_records_zero_origin_evidence_when_position_read_fails() = runBlocking {
+        val engine = FakeAudioEngine().apply {
+            pos = 9_000L
+            getPositionFailure = IllegalStateException("position dead")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, deps(bridge = bridge))
+        c.seek(4_321L)
+        assertEquals("seek:4321", engine.log.last())
+        assertTrue(bridge.events.contains("seek:0:4321"))
+    }
 }

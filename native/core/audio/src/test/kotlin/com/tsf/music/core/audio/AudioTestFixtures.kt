@@ -63,6 +63,12 @@ class FakeAudioEngine : AudioEngine {
     var setupFailure: Throwable? = null
     /** Optional next-call failure for setRate (proves headless init stays retryable). */
     var setRateFailure: Throwable? = null
+    /** One-shot failure hooks proving best-effort fallthroughs stay retryable. */
+    var getQueueFailure: Throwable? = null
+    var getActiveIndexFailure: Throwable? = null
+    var getPositionFailure: Throwable? = null
+    var skipToNextFailure: Throwable? = null
+    var skipToNextCalls: Int = 0
     val log = ArrayList<String>()
 
     override suspend fun setup() {
@@ -76,10 +82,28 @@ class FakeAudioEngine : AudioEngine {
             throw it
         }
     }
-    override suspend fun getQueue(): List<Track> = q.toList()
-    override suspend fun getActiveIndex(): Int? = idx
+    override suspend fun getQueue(): List<Track> {
+        getQueueFailure?.let {
+            getQueueFailure = null
+            throw it
+        }
+        return q.toList()
+    }
+    override suspend fun getActiveIndex(): Int? {
+        getActiveIndexFailure?.let {
+            getActiveIndexFailure = null
+            throw it
+        }
+        return idx
+    }
     override suspend fun isPlaying(): Boolean = playing
-    override suspend fun getPositionMs(): Long = pos
+    override suspend fun getPositionMs(): Long {
+        getPositionFailure?.let {
+            getPositionFailure = null
+            throw it
+        }
+        return pos
+    }
     override suspend fun getDurationMs(): Long = dur
     override suspend fun reset() {
         log.add("reset")
@@ -100,6 +124,11 @@ class FakeAudioEngine : AudioEngine {
         idx = index
     }
     override suspend fun skipToNext() {
+        skipToNextCalls += 1
+        skipToNextFailure?.let {
+            skipToNextFailure = null
+            throw it
+        }
         log.add("next")
         if (idx != null) idx = minOf(q.size - 1, idx!! + 1)
     }
@@ -145,8 +174,13 @@ class FakeBridge : PlayerMindbeatBridge {
     /** One-shot suspend failures proving cancellation propagates through bridge calls. */
     var shuffleFailure: Throwable? = null
     var radioFailure: Throwable? = null
+    var markPendingSkipFailure: Throwable? = null
 
     override fun markPendingSkip() {
+        markPendingSkipFailure?.let {
+            markPendingSkipFailure = null
+            throw it
+        }
         events.add("pendingSkip")
     }
     override suspend fun trackStarted(track: Track, surface: SourceSurface, wasRecommended: Boolean) {

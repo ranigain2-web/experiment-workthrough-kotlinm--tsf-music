@@ -192,11 +192,9 @@ class PlaybackServiceCore(
             AudioLog.warn("service.tick.smartVolume", t)
         }
         try {
-            if (ReplayGainCore.isSingleAlbumQueue(track, queue)) {
-                ReplayGainCore.applyAlbumGainForTracks(queue.map { BakedAudioLookup.loudness(it) })
-            } else {
-                ReplayGainCore.applyReplayGainForTrack(BakedAudioLookup.loudness(track))
-            }
+            // TS service.ts applies per-track ReplayGain on headless transitions;
+            // album mode lives only in the foreground PlayerProvider effect.
+            ReplayGainCore.applyReplayGainForTrack(BakedAudioLookup.loudness(track))
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {

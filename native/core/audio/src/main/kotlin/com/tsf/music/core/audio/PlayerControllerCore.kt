@@ -732,19 +732,22 @@ class PlayerControllerCore(
 
     suspend fun seek(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
-        try {
-            val current = engine.getPositionMs()
-            try {
-                deps.bridge.seek(current, target)
-            } catch (t: CancellationException) {
-                throw t
-            } catch (t: Throwable) {
-                AudioLog.warn("controller.seek.evidence", t)
-            }
+        // TS parity: a failed position read defaults the evidence origin to 0
+        // and still records mindbeat.seek(0, target) before seeking.
+        val current = try {
+            engine.getPositionMs()
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.seek.read", t)
+            0L
+        }
+        try {
+            deps.bridge.seek(current, target)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.seek.evidence", t)
         }
         try {
             engine.seekTo(target)
@@ -758,12 +761,13 @@ class PlayerControllerCore(
     suspend fun next() {
         try {
             val idx = engine.getActiveIndex()
-            val q = engine.getQueue()
-            val current = if (idx != null && idx in q.indices) q[idx] else null
-            if (current != null && idx != null) {
+            if (idx != null) {
+                val current = engine.getQueue().getOrNull(idx)
+                // TS parity: pending-skip evidence is recorded for any
+                // non-null active index, even when getTrack/queue row is null.
                 deps.bridge.markPendingSkip()
                 pendingSkip = true
-                if (current.isRecommended && _ui.value.smartShuffle) {
+                if (current != null && current.isRecommended && _ui.value.smartShuffle) {
                     try {
                         deps.bridge.trackFinished(true, "skip")
                     } catch (t: CancellationException) {
@@ -772,18 +776,34 @@ class PlayerControllerCore(
                         AudioLog.warn("controller.next.skipEvidence", t)
                     }
                     injectRecommendations(idx, current)
-                    engine.skipToNext()
+                    // TS parity: the recommended branch swallows skip failure
+                    // and returns without falling through to a second skip.
+                    try {
+                        engine.skipToNext()
+                    } catch (t: CancellationException) {
+                        throw t
+                    } catch (t: Throwable) {
+                        AudioLog.warn("controller.next.recommendedSkip", t)
+                    }
                     refreshQueue()
                     return
                 }
             }
-            engine.skipToNext()
-            refreshQueue()
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.next", t)
         }
+        // TS parity: any failure before the recommended branch (index read,
+        // queue read, markPendingSkip) falls through to a plain skip.
+        try {
+            engine.skipToNext()
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.next.plainSkip", t)
+        }
+        refreshQueue()
     }
 
     // ── D10 — playNext / addToQueue / removeFromQueue / vibe shift ───
