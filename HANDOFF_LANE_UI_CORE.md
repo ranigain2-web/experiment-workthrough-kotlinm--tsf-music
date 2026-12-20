@@ -375,3 +375,53 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     seam; (4) `PseudoVisualizer` behind art belongs to the D28 real-FFT
     visualizer wave (other lane). Integration provider still must back
     `intelligenceEnabled()` and the four shuffle/repeat env members.
+
+- 2026-12-20T13:18Z — **Seventh adversarial audit — F24 Player top bar, 24dp
+  scroll gutters, striped progress spacing and 42dp control chrome parity
+  (Red→Green proven).**
+  - **Defects found vs `src/screens/PlayerScreen.tsx` lines 948–1110 and
+    1709–1864 (`topRow`, `chevBtn`, `scroll`, `artWrap`, `progressSection`,
+    `times`, `controls`, `smlBtn`, `smlOn`, `lyricsCard`):**
+    (a) top bar was a 36dp paper2 pill header with no rule and a fully ink60
+    kicker — now full-bleed `player-top-row` (10dp top inset, 18dp side
+    padding, 10dp bottom padding, 2dp ink bottom rule, 18dp gap under the
+    row), 38dp paper `player-dismiss`/`player-queue-btn` with 2dp ink border
+    16sp glyphs, and a 9sp bold ink60 letterSpacing 2.2 centered kicker with
+    an orange `TSF MUSIC` span;
+    (b) main scroll rows used mixed 18dp gutters and 4–10dp section padding —
+    now artwork stays centered outside a 24dp-gutter content column
+    (`scroll.paddingHorizontal: 24`), title block keeps marginTop 22 + 2dp
+    ink divider + 14 paddingBottom, progress section marginTop 18 with 7dp
+    times row, controls marginTop 14, and lyrics card marginTop 16/marginBottom
+    8 + 2dp ink border + 13dp padding (testTag moved onto the outer card
+    bounds);
+    (c) player controls were padded text pills (1.5dp border, no fixed hit
+    square) — now `PlayerControlButton` 42dp squares with 2dp transparent
+    border (ink border + acid fill when selected), 19/22sp glyphs, 66dp ink
+    `player-toggle` with 4dp shadow and 7dp repeat-one dot, preserving
+    selected semantics and tags.
+  - **Red→Green proof:** added `F24_player_topBarScrollPaddingAndControlsChrome`
+    first; pre-implementation it failed at missing `player-top-row`. Post-
+    implementation it passes, locking full-bleed top bar/dismiss/queue bounds
+    (38dp, 18dp inset), kicker `GetTextLayoutResult` style + orange span,
+    24dp gutter bounds on progress and lyrics card, and 42/66dp control
+    bounds; all existing `PlayerScreenTest` cases stay green.
+  - **Verification (real output):** lane
+    `./gradlew :feature:core:testDebugUnitTest --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL (13 XML / **128 tests**, 0 failed, 0 skipped); full
+    `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL; `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, JUnit **459 passed / 459 total**
+    (0 failed, 0 skipped, 73 XML reports), F `21/32`, total `146/220`.
+  - **Residual / next bounded task:** (1) next UI-only F24 slice: lyrics card
+    state typography (excerpt 14.5 semibold/21 marginTop 6, placeholder/
+    metadata rows for synced/plain/miss/fetching), Song Story orange left
+    rule + italic 12.5/18 ink78, memory chip margins (10/8x4) + memory list
+    ink left rule/gap, tag editor 2dp border/10 padding, and foot bar
+    (`borderTop 2dp ink`, 24dp horizontal / 12dp top / 14dp bottom padding,
+    ink60 8.5sp labels with 17dp icons); (2) queue-sheet SMART VOL / HAPTICS
+    / GENRE pills + smartShuffle/autoplay persistence need provider contract
+    extension; (3) VIBE strip needs `sessionReadout`/`vibeShift` provider
+    seam; (4) `PseudoVisualizer` behind art belongs to the D28 real-FFT
+    visualizer wave (other lane). Integration provider still must back
+    `intelligenceEnabled()` and the four shuffle/repeat env members.

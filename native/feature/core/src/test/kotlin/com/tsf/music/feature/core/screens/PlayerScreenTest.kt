@@ -1198,4 +1198,67 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("player-artwork-stamp", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("TSF\n96\nSAVER", useUnmergedTree = true).assertExists()
     }
+
+    @Test
+    fun F24_player_topBarScrollPaddingAndControlsChrome() {
+        val env = playerEnv(track = fixtureTrack("t1", title = "Song One", artist = "Artist One"))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val rootW = (root.right - root.left).value
+
+        // Top bar is full-bleed (scroll padding 24 cancelled by -24 margins),
+        // 18dp inner padding, 38dp paper chev/list buttons.
+        val top = compose.onNodeWithTag("player-top-row").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, top.left.value, 0.5f)
+        assertEquals(root.right.value, top.right.value, 0.5f)
+        val dismiss = compose.onNodeWithTag("player-dismiss").getUnclippedBoundsInRoot()
+        assertEquals(38f, (dismiss.right - dismiss.left).value, 0.5f)
+        assertEquals(38f, (dismiss.bottom - dismiss.top).value, 0.5f)
+        assertEquals(root.left.value + 18f, dismiss.left.value, 0.5f)
+        val queueBtn = compose.onNodeWithTag("player-queue-btn").getUnclippedBoundsInRoot()
+        assertEquals(38f, (queueBtn.right - queueBtn.left).value, 0.5f)
+        assertEquals(38f, (queueBtn.bottom - queueBtn.top).value, 0.5f)
+        assertEquals(root.right.value - 18f, queueBtn.right.value, 0.5f)
+
+        // Kicker: 9sp bold ink60 letterSpacing 2.2 with nested orange TSF MUSIC.
+        val kickerLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("NOW PLAYING \u00B7 TSF MUSIC").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(kickerLayouts)
+        }
+        val kicker = kickerLayouts.single()
+        val kickerStyle = kicker.layoutInput.style
+        assertEquals(9f, kickerStyle.fontSize.value, 0.01f)
+        assertEquals(2.2f, kickerStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, kickerStyle.color)
+        val kickerText = kicker.layoutInput.text
+        assertTrue(
+            "expected orange TSF MUSIC span, spans=${kickerText.spanStyles}",
+            kickerText.spanStyles.any { span ->
+                kickerText.text.substring(span.start, span.end) == "TSF MUSIC" &&
+                    span.item.color == PulseColors.orange
+            },
+        )
+
+        // Main scroll content sits inside 24dp horizontal gutters.
+        val progress = compose.onNodeWithTag("progress-bar").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 24f, progress.left.value, 0.5f)
+        assertEquals(root.right.value - 24f, progress.right.value, 0.5f)
+        assertEquals(rootW - 48f, (progress.right - progress.left).value, 0.5f)
+        val lyrics = compose.onNodeWithTag("lyrics-card").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 24f, lyrics.left.value, 0.5f)
+        assertEquals(root.right.value - 24f, lyrics.right.value, 0.5f)
+
+        // Controls are 42dp square chrome around a 66dp ink play button.
+        listOf("player-shuffle", "player-prev", "player-next", "player-repeat").forEach { tag ->
+            val b = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertEquals(tag, 42f, (b.right - b.left).value, 0.5f)
+            assertEquals(tag, 42f, (b.bottom - b.top).value, 0.5f)
+        }
+        val toggle = compose.onNodeWithTag("player-toggle").getUnclippedBoundsInRoot()
+        assertEquals(66f, (toggle.right - toggle.left).value, 0.5f)
+        assertEquals(66f, (toggle.bottom - toggle.top).value, 0.5f)
+    }
 }

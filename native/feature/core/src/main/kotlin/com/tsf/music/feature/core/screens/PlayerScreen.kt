@@ -61,10 +61,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.Brutal
@@ -692,47 +696,70 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 150.dp),
+                    .padding(top = 10.dp, bottom = 150.dp),
             ) {
+                // F24 top bar: full-bleed (scroll gutters are 24 with -24
+                // margins in TS), 2dp ink bottom rule, 38dp paper buttons,
+                // ink60 kicker with nested orange TSF MUSIC.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("player-top-row")
+                        .drawBehind {
+                            val stroke = 2.dp.toPx()
+                            val y = size.height - stroke / 2f
+                            drawLine(
+                                color = PulseColors.ink,
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = stroke,
+                            )
+                        }
+                        .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .background(PulseColors.paper2)
+                            .size(38.dp)
+                            .background(PulseColors.paper)
                             .border(2.dp, PulseColors.ink)
                             .clickable(onClick = onDismiss)
                             .testTag("player-dismiss")
                             .semantics { contentDescription = "Dismiss player" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("\u2304", color = PulseColors.ink, fontSize = 20.sp)
+                        Text("\u2304", color = PulseColors.ink, fontSize = 16.sp)
                     }
-                    MonoText(
-                        "NOW PLAYING \u00B7 TSF MUSIC",
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = PulseColors.ink60)) { append("NOW PLAYING \u00B7 ") }
+                            withStyle(SpanStyle(color = PulseColors.orange)) { append("TSF MUSIC") }
+                        },
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                        size = 9.sp,
                         color = PulseColors.ink60,
-                        bold = true,
+                        fontFamily = PulseFonts.spaceMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
                         letterSpacing = 2.2.sp,
                         maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .background(PulseColors.paper2)
+                            .size(38.dp)
+                            .background(PulseColors.paper)
                             .border(2.dp, PulseColors.ink)
                             .clickable { showQueue = true }
                             .testTag("player-queue-btn")
                             .semantics { contentDescription = "Queue" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("\u2261", color = PulseColors.ink, fontSize = 18.sp)
+                        Text("\u2261", color = PulseColors.ink, fontSize = 16.sp)
                     }
                 }
+                Spacer(Modifier.height(18.dp))
 
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -821,10 +848,10 @@ fun PlayerScreen(
                     }
                 }
 
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
                         .padding(top = PlayerArtworkSpec.TITLE_SECTION_MARGIN_TOP_DP.dp)
                         .drawBehind {
                             val stroke = 2.dp.toPx()
@@ -884,7 +911,7 @@ fun PlayerScreen(
                 val duration = maxOf(1L, state.durationMs)
                 val shownMs = if (scrubbing) scrubMs else state.positionMs
                 val progress = (shownMs.toDouble() / duration.toDouble()).coerceIn(0.0, 1.0)
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1044,20 +1071,25 @@ fun PlayerScreen(
                     }
                 }
 
+                // F24 controls row: 14dp gap above, 42dp square side keys
+                // (transparent border until active -> acid fill + ink border),
+                // 66dp ink play button with 4dp shadow.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    PulseActionButton(
+                    PlayerControlButton(
                         label = "\u21C4",
                         testId = "player-shuffle",
                         active = shuffleOn,
+                        iconSize = 19.sp,
                         onClick = { scope.launch { env.setShuffle(!shuffleOn) } },
                     )
-                    PulseActionButton(
+                    PlayerControlButton(
                         label = "\u23EE",
                         testId = "player-prev",
+                        iconSize = 22.sp,
                         onClick = { scope.launch { env.controller.skipPrevious() } },
                     )
                     Brutal(
@@ -1073,20 +1105,27 @@ fun PlayerScreen(
                             if (loading) {
                                 Text("\u25CC", color = PulseColors.acid, fontSize = 22.sp)
                             } else {
-                                Text(if (state.isPlaying) "\u275A\u275A" else "\u25B6", color = PulseColors.acid, fontSize = 26.sp)
+                                Text(
+                                    if (state.isPlaying) "\u275A\u275A" else "\u25B6",
+                                    modifier = Modifier.padding(start = if (state.isPlaying) 0.dp else 3.dp),
+                                    color = PulseColors.acid,
+                                    fontSize = 26.sp,
+                                )
                             }
                         }
                     }
-                    PulseActionButton(
+                    PlayerControlButton(
                         label = "\u23ED",
                         testId = "player-next",
+                        iconSize = 22.sp,
                         onClick = { scope.launch { env.controller.skipNext() } },
                     )
-                    PulseActionButton(
+                    PlayerControlButton(
                         label = "\u21BB",
                         testId = "player-repeat",
                         active = repeatMode != PulseRepeatMode.OFF,
                         repeatOne = repeatMode == PulseRepeatMode.TRACK,
+                        iconSize = 19.sp,
                         onClick = { scope.launch { env.cycleRepeat() } },
                     )
                 }
@@ -1095,11 +1134,11 @@ fun PlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                        .padding(top = 16.dp, bottom = 8.dp)
                         .background(PulseColors.paper2)
-                        .border(1.5.dp, PulseColors.ink)
-                        .padding(12.dp)
-                        .testTag("lyrics-card"),
+                        .border(2.dp, PulseColors.ink)
+                        .testTag("lyrics-card")
+                        .padding(13.dp),
                 ) {
                     MonoText(
                         if (singalongOn) "SING ALONG" else "LYRICS \u00B7 VIA LRCLIB",
@@ -1311,6 +1350,7 @@ fun PlayerScreen(
                             MonoText("TAG THIS MOMENT", size = 8.sp, color = PulseColors.ink40, letterSpacing = 1.4.sp)
                         }
                     }
+                }
                 }
             }
         }
@@ -1680,6 +1720,42 @@ fun PlayerScreen(
         }
 
         ToastHost(controller = toastController)
+    }
+}
+
+@Composable
+private fun PlayerControlButton(
+    label: String,
+    testId: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    repeatOne: Boolean = false,
+    iconSize: TextUnit = 19.sp,
+) {
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .background(if (active) PulseColors.acid else Color.Transparent)
+            .border(2.dp, if (active) PulseColors.ink else Color.Transparent)
+            .clickable(onClick = onClick)
+            .testTag(testId)
+            .semantics {
+                contentDescription = label
+                selected = active
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = PulseColors.ink, fontSize = iconSize)
+        if (repeatOne) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 5.dp, y = 3.dp)
+                    .size(7.dp)
+                    .background(PulseColors.orange)
+                    .testTag("player-repeat-one"),
+            )
+        }
     }
 }
 
