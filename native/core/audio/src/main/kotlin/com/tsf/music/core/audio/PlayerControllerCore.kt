@@ -1,6 +1,7 @@
 package com.tsf.music.core.audio
 
 import com.tsf.music.core.database.TsfStore
+import com.tsf.music.core.mindbeat.estimateFeatures
 import com.tsf.music.core.mindbeat.seededRandom
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
@@ -928,12 +929,22 @@ class PlayerControllerCore(
             val current = q[currentIdx]
             val upcoming = q.filterIndexed { i, _ -> i != currentIdx }
             if (upcoming.size < QueueVibeConfig.MIN_TRACKS) return VibeSortResult(0, 0.0, true)
+            // TS mindbeat.featuresForTrack(t): baked row when present, else
+            // the estimator (prior + title/album rules) — never omit a track
+            // so the walk never falls back to a fabricated 0.5 energy.
             val features = HashMap<String, Double>()
             for (t in upcoming) {
-                val e = BakedAudioLookup.energy(t)
-                if (e != null) features[t.id] = e
+                features[t.id] = estimateFeatures(
+                    artist = t.artist,
+                    title = t.title,
+                    album = t.album,
+                ).energy
             }
-            val seedEnergy = BakedAudioLookup.energy(current)
+            val seedEnergy = estimateFeatures(
+                artist = current.artist,
+                title = current.title,
+                album = current.album,
+            ).energy
             val pinned = upcoming.filter { pinnedIds.contains(it.id) }.map { it.id }
             val result = QueueOptimizerCore.optimize(upcoming, features, pinned, seedEnergy) { it.id }
             pinnedIds.clear()
