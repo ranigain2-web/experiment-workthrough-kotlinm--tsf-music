@@ -1,149 +1,194 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-20T15:30:29Z (UTC)
+**Updated:** 2026-12-20T16:12:10Z (UTC)
 **Branch:** `lane/audio` (local commits only; no push performed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
 ## Current topology (verified UTC)
 
-- Checkpoint base (`lane/audio` HEAD at start): `c42267e` ("docs(audio): verify P0 #15
-  clean fast-forward, record integration gap and green gates"); this checkpoint's code, tests and
-  handoff are in a local child commit on top of `c42267e`.
-- `native-kotlin-compose` == `origin/native-kotlin-compose` == `db0aa51` (parent of `c42267e`).
-  `git merge-base --is-ancestor native-kotlin-compose HEAD` and
-  `git merge-base --is-ancestor origin/native-kotlin-compose HEAD` both exit `0`.
-  The integration gap recorded in the previous handoff is resolved locally.
-- `origin/lane/audio` == `2bd08ff`; it is **not** an ancestor of HEAD
-  (`origin/lane/audio...HEAD` is 4 commits behind / 45 ahead). Do **not** push, rewind or
-  force-push this ref from the lane; publication/integration is runner-owned.
-- No open `lane:audio` issues (`gh issue list --state open --label "lane:audio"` returns `[]`).
+- Local checkpoint base: `19dbee4` ("fix(audio): close TS parity gaps in next/seek and
+  headless ReplayGain"), which is the previous integrated audio checkpoint.
+- Local code commits created in this session:
+  - `a2e0e6c` — `fix(audio): use mindbeat estimator for vibe queue ordering (D11 parity)`
+  - `1e2da1e` — `fix(audio): serialize debounced queue saver and await in-flight writes (#32)`
+  - This handoff update is a local docs child commit on top of `1e2da1e`.
+- `origin/lane/audio` == `19dbee4` (does **not** yet contain the three local child commits;
+  the runner rebases and publishes after its own gate — never push manually from the lane).
+- `origin/native-kotlin-compose` == `c2495c4` (fetched this session). It contains `19dbee4` via
+  `775c714 merge(audio): integrate verified lane`; `19dbee4` is an ancestor of
+  `origin/native-kotlin-compose`. The new local commits are not rebased onto `c2495c4` yet;
+  the runner performs that rebase after the worker exits.
+- Open `lane:audio` issues: **none** (`gh issue list --state open --label "lane:audio"` = `[]`).
+  - **#32** (`P1-bug`, saver flush/race) verified fixed and closed 2026-12-20T16:11:53Z.
+  - **#35** (`P0-blocker`, audio lane integration gate) closed 2026-12-20T16:11:55Z as
+    transient/out-of-lane after exact-candidate reproduction passed (details below).
+  - Earlier audio issues (#3, #15, etc.) remain closed.
 
 ## Spec Lock (acceptance checklist)
 
-- [x] Recover WIP `wip/lane-audio-50604875301` in-lane files (no verified work rewritten).
-- [x] P0 #3 root cause fixed: `NO_SILENT_CATCH` at `HiddenPoWebViewHost.kt` (JS shim); asset
-  `send()` failures route to `AndroidPoBridge.reportBridgeError(String(e))`.
-- [x] D1–D44 each backed by a named, passing JUnit lock test in `:core:audio` (verifier `D:44/44`).
-- [x] A33 hidden WebView host implemented + tested; verifier now counts A33 (`A:47/47`;
-  `REVERTED_IDS = {"G8"}` only).
-- [x] P0 #15 add/add conflict root cause gone: local HEAD sits directly atop
-  `native-kotlin-compose` / `origin/native-kotlin-compose` `db0aa51`.
-- [x] `./gradlew testDebugUnitTest assembleDebug` green; `verify_invariants.py` exit 0.
-- [x] No open `lane:audio` issues remain.
+- [x] P1 #32 fixed with real concurrency/flush durability in `QueuePersistence.kt`; red/green
+  tests added; cancellation semantics defined and verified.
+- [x] D11 parity gap fixed: `optimizeQueueByVibe` uses `estimateFeatures` for all energies
+  (baked → prior → title/album rules), matching TS `mindbeat.featuresForTrack`; no fabricated
+  `0.5` missing-energy fallback for unbaked tracks.
+- [x] P0 #35 triaged: exact candidate fresh full gate + invariants pass; no audio test ran in
+  the failed gate; root cause is a transient/out-of-lane flake (likely the observed
+  `LrclibCacheTest` A19 flake); no out-of-lane file edited.
+- [x] `:core:audio` green at **101/101** across 12 XML reports (0 failed/errors/skipped).
+- [x] Full gate green with fresh `--rerun-tasks` (335 executed) and final incremental gate;
+  APK `native/app/build/outputs/apk/debug/app-debug.apk` = `17,059,662` bytes.
+- [x] `verify_invariants.py` exit 0: **208/220**, `A:47/47 · B:27/27 · C:50/50 · D:44/44 ·
+  E:12/12 · F:27/32 · G:1/8`, **762/762** tests across 118 XML, `PASS (0 stubs, 0 forbidden RNG)`.
+- [x] Only `native/core/audio/` + `HANDOFF_LANE_AUDIO.md` touched; no stubs/TODOs/forbidden RNG;
+  every `CancellationException` rethrown; no silent catches.
 
-## This checkpoint — TS parity fixes (red/green TDD)
+## This checkpoint — fixes (red/green TDD)
 
-Adversarial parity audit against shipped `src/player/PlayerProvider.tsx` and
-`src/player/service.ts` found and fixed three confirmed gaps, locked by 10 new tests
-(85 → 95 in `:core:audio`):
+### 1. D11 vibe-queue estimator parity (`a2e0e6c`)
 
-- **`PlayerControllerCore.next()` (TS `PlayerProvider.tsx` ~716–737):**
-  - Pending-skip evidence (`bridge.markPendingSkip()` + internal `pendingSkip = true`) is now
-    recorded whenever the active index is non-null, even when the active queue row is missing
-    (TS calls `markPendingSkip` whenever `idx != null`, regardless of `getTrack(idx)` result).
-  - Failures reading the active index, reading the queue, or marking pending skip now fall
-    through to a plain `engine.skipToNext()` (TS outer `catch` fallthrough), instead of being
-    swallowed without any skip attempt.
-  - The recommended-track branch still swallows a non-cancellation skip failure and returns
-    without a second skip attempt, and cancellation continues to propagate at every layer.
-  - 5 controller tests: fallthrough on active-index failure, queue failure, markPendingSkip
-    failure; pendingSkip recorded when queue row is missing; recommended skip failure performs
-    exactly one skip attempt (a structural guard for the refactor; the other 4 failed red).
-- **`PlayerControllerCore.seek()` (TS `PlayerProvider.tsx` ~752–760):**
-  - A failed `engine.getPositionMs()` now defaults the evidence origin to `0L` and still records
-    `bridge.seek(0, target)` before attempting `engine.seekTo(target)` (TS
-    `getProgress().catch(() => null)?.position ?? 0` then `mindbeat.seek(...)`), with
-    `CancellationException` still propagating immediately.
-  - 1 controller test (of the 6 controller tests above):
-    `seek_records_zero_origin_evidence_when_position_read_fails`.
-- **`PlaybackServiceCore.applyHeadlessTrack()` (TS `service.ts`):**
-  - Headless transitions now apply **per-track** ReplayGain
-    (`applyReplayGainForTrack(BakedAudioLookup.loudness(track))`), matching `service.ts`.
-    The album-mode branch belongs only to the foreground `PlayerProvider.tsx` effect
-    (added in TS `d49a245`) and was incorrectly duplicated in the headless path.
-  - 1 service test using a synthetic `MapFeatureTable` proves a single-album queue with
-    divergent baked loudness (`-10`/`-20` LUFS) applies the active track's `-4 dB` factor
-    rather than the album mean's `+1 dB` factor.
-- **Cancellation guards:** 3 tests in `AudioCancellationTest` lock propagation through
-  `next()` active-index cancellation (no fallback skip), `seek()` position-read cancellation
-  (no evidence/seek), and recommended-branch skip cancellation (no double skip). Test fixture
-  `FakeAudioEngine`/`FakeBridge` gained one-shot failure-injection hooks plus
-  `skipToNextCalls`.
+`PlayerControllerCore.optimizeQueueByVibe` previously passed only `BakedAudioLookup.energy(t)`
+values into `QueueOptimizerCore`, so unbaked tracks (and an unbaked seed) hit
+`MISSING_ENERGY = 0.5`. TS `src/ai/mindbeat.ts` resolves energies through
+`mindbeat.featuresForTrack` → `estimateFeatures({artist,title,album})`:
+
+- **Fix:** every upcoming track and the seed track now supply
+  `com.tsf.music.core.mindbeat.estimateFeatures(artist, title, album).energy` to
+  `QueueOptimizerCore.optimize`. Baked rows still win through the estimator's priority chain;
+  unbaked rows use prior/title/album rules. `applyTrackAudio` Smart Volume / ReplayGain remains
+  baked-only (`BakedAudioLookup`), matching TS `bakedEnergyFor`/`bakedLoudnessFor`.
+- **Tests added in `AudioControllerTest`:**
+  - `D11_optimize_vibe_uses_estimator_features_for_unbaked_tracks` (red before fix: greedy
+    order/count/largestStep/honest flag and UI queue now use title-rule energies, not 0.5).
+  - `D11_optimize_vibe_prefers_baked_energy_over_title_rules` (synthetic `MapFeatureTable`
+    baked energies 0.70/0.20/0.80 vs unbaked rule values .32/.35; asserts estimator values,
+    order `["cur","p2","p4","p3","p1"]`, count 4, largestStep 0.45, honest=false).
+  - Both reset the global feature table in `finally`.
+
+### 2. P1 #32 — `DebouncedQueueSaver` flush/cancel durability (`1e2da1e`)
+
+Root cause: timer callback cleared `handle`/`pending` then launched `QueuePersistenceCore.save`
+asynchronously, so `flush()` could return before the fired write completed; plain `pending`/
+`handle` fields raced across caller, `tsf-queue-persist` executor and coroutine threads.
+
+- **Fix (`QueuePersistence.kt`):**
+  - One private `lock` confines `handle`, `pending`, `inFlight`, `seq`, `generation` across
+    `save()`, timer callbacks (`onTimerFired`) and completion callbacks. Timer arming uses a
+    unique token (`ArmedTimer`) so a `save()` racing with timer fire always arms a fresh fuse
+    and the newest snapshot wins.
+  - Every write is tracked as a `Job` in `inFlight` and records a monotonic snapshot `seq`;
+    `writeMutex` serializes writes and `snap.seq <= lastWrittenSeq` skips stale snapshots so
+    an old snapshot can never overwrite a newer one.
+  - `flush()` clears the fuse, takes `pending`, awaits all in-flight writes, writes its pending
+    snapshot via a tracked child job, and awaits in-flight work again before returning.
+    Cancellation rethrows and re-queues only a same-generation snapshot when no newer pending
+    exists; non-cancellation errors log via `AudioLog.warn`.
+  - `cancel()` bumps the generation, clears fuse/pending, cooperatively cancels in-flight
+    writes, suppresses requeue and leaves the saver reusable for later saves.
+- **Tests added in `AudioQueuePersistenceTest`:**
+  - `D30_flush_awaits_already_fired_debounced_write` (write latched on `deps.setRaw`; flush
+    must not return until released).
+  - `D30_concurrent_flush_awaits_in_flight_flush_write` (second flush waits for first flush's
+    latched write).
+  - `D30_save_during_in_flight_debounced_write_is_not_dropped` (save during in-flight fired
+    write arms a new fuse, serializes behind the first write, persists newest queue/activeId).
+  - `D30_cancel_drops_in_flight_debounced_write_without_requeue` (cancel cancels latched write,
+    no requeue, saver still works afterwards).
+
+### 3. P0 #35 triage — no lane defect; transient/out-of-lane flake
+
+- Failed gate merged base `9a8ba85` + `origin/lane/audio` `19dbee4`. Its telemetry
+  (`359 passed / 360 total`, 64 XML, `D:0/44`, `C:49/50`) shows only seven modules completed:
+  `app`, `database`, `designsystem`, `model`, `mindbeat`, `network`, `testing`.
+  `:core:audio`, `:core:search`, `:feature:core`, `:feature:ai` were skipped, so audio tests did
+  not run in that gate. The issue tail contained only Gradle internal stack lines, no test name.
+- **Exact-candidate reproduction** in clean detached worktree (`9a8ba85` merged with
+  `origin/lane/audio` `19dbee4`):
+  - `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` → **BUILD SUCCESSFUL
+    in 2m 41s**, 335 actionable tasks: **335 executed**, `EXIT=0`, **792/792** tests passed
+    (0 failed/skipped across 120 XML). Log: `/tmp/opencode/p0-candidate-fresh.log`.
+  - `verify_invariants.py` → exit 0, **208/220**, **792/792** across 120 XML, `PASS`.
+    Log: `/tmp/opencode/p0-candidate-invariants.log`.
+- Earlier in this session a full gate hit a flaky out-of-lane network test:
+  `LrclibCacheTest > A19: concurrent identical lookups share one in-flight fetch and clear the
+  slot` failed at `LrclibCacheTest.kt:281`, then passed on re-runs. `core/network` is outside
+  this lane's allowed paths and was not edited. `origin/native-kotlin-compose` later integrated
+  `19dbee4` via `775c714`. No lane-owned P0 remains.
 
 ## Prior checkpoints (in tree, verified)
 
+- **`19dbee4` (previous checkpoint):** fixed `PlayerControllerCore.next()` pending-skip
+  evidence/fallthrough and `seek()` zero-origin evidence on failed position reads; fixed
+  headless `PlaybackServiceCore.applyHeadlessTrack()` to apply per-track ReplayGain (not
+  album-mode); added controller/service/cancellation tests (85 → 95 audio tests).
 - **Wave 5 implementation:** Android `:core:audio` library with Media3 1.9.4 dual-ExoPlayer
   engine (`Media3AudioEngine.kt`), `MediaSessionService`-delegating service core
-  (`PlaybackServiceCore.kt`), controller core (`PlayerControllerCore.kt`), real
-  `BaseAudioProcessor` DSP gain+limiter + 2048-point FFT 24-band visualizer
-  (`DspAudioProcessors.kt`), offline downloads + stale-URL `ResolvingDataSource`
-  (`AudioStorageAndDownloads.kt`), queue persistence (`QueuePersistence.kt`), prewarm/rescue/
-  timers/karaoke/cinema/haptics/ownership/spread-shuffle pure cores, and the A33 hidden 1×1
-  WebView PO-token host (`HiddenPoWebViewHost.kt` + `yt_po_page_engine.js`).
-- **P0 #3:** JS bridge shim silent catch replaced with real `reportBridgeError(...)` reporter;
-  asset `send()` routes failures to the same reporter. Fixing commit `e1da6e3`; issue #3 closed.
-- **Cancellation hardening:** every `catch (Throwable)` in audio main sources is preceded by a
-  `CancellationException` rethrow guard (or `onMainSuspend` forwards via
-  `resumeWithException`); cancellation tests prove retryable/unlatched state across controller,
-  service, prewarm, rescue, persistence, saver flush, focus and playback-rate boot.
-- **Build wiring:** added `alias(libs.plugins.kotlin.serialization)` to
-  `native/core/audio/build.gradle.kts` so `PersistedQueue` actually serializes.
-- **Earlier parity hardening:** coherent `VolumeBus` `stream × dsp == effective` split and
-  Smart Volume `>1.05×` lift; dual-player crossfade uses non-crossfade base so incoming tail is
-  never dropped; per-player `GainLimiterAudioProcessor`/`FftVisualizerAudioProcessor`;
-  `EngineSessionPlayer` forwards to live active slot; rate reapplied after engine reset;
-  headless `heartbeat(positionMs)` per tick and pre-skip `lastTrackId`; sleep-timer/FFT/PO host
-  fixes; optimistic-plant 8000 ms TTL timer with id/generation guards.
+  (`PlaybackServiceCore.kt`), controller core (`PlayerControllerCore.kt`), DSP gain+limiter +
+  2048-point FFT visualizer (`DspAudioProcessors.kt`), offline downloads + stale-URL
+  `ResolvingDataSource` (`AudioStorageAndDownloads.kt`), queue persistence (`QueuePersistence.kt`),
+  prewarm/rescue/timers/karaoke/cinema/haptics/ownership/spread-shuffle pure cores, and A33
+  hidden 1×1 WebView PO-token host (`HiddenPoWebViewHost.kt` + `yt_po_page_engine.js`).
+- **Earlier fixes:** P0 #3 JS bridge silent catch replaced with real `reportBridgeError(...)`
+  reporter; cancellation hardening across audio catches; build wiring for Kotlin serialization;
+  coherent `VolumeBus` split / Smart Volume lift; dual-player crossfade; per-player DSP
+  processors; engine session forwarding; rate reapplication after reset; headless heartbeat/
+  pre-skip fixes; sleep-timer/FFT/PO host fixes; optimistic-plant 8000 ms TTL timer.
 - **Retained audit decisions:** non-YT `buildPlayable` keeps download/localUri → prewarmed URL
-  → row `streamUrl` → fresh resolve per frozen invariant D5 (frozen lane contract wins over
-  TS code omission); foreground controller album-mode ReplayGain remains intact for TS parity.
+  → row `streamUrl` → fresh resolve per frozen invariant D5; foreground controller album-mode
+  ReplayGain remains intact for TS parity.
 
-## Verified evidence (UTC, fresh this run)
+## Verified evidence (UTC, fresh this session)
 
-- **Red (before fixes):** `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon
-  --stacktrace` → `EXIT=1`, Failing tests = `6` (4 `next()` parity tests, the `seek()` evidence
-  test, and the service headless ReplayGain test). Log: `/tmp/opencode/audio-red-test.log`.
-- **Green (`:core:audio`):** same command after fixes → **BUILD SUCCESSFUL in 30s**,
-  `EXIT=0`; **95 passed / 95 total**, 0 failed, 0 errors, 0 skipped across 12 XML reports:
-  `AudioCancellationTest 22`, `AudioControllerTest 24`, `AudioGainVolumeTest 11`,
-  `AudioPrewarmTest 5`, `AudioQueuePersistenceTest 5`, `AudioServiceTest 6`,
-  `AudioCinemaHapticsTest 4`, `AudioQueueOptimizerTest 4`, `AudioVisualizerFftTest 4`,
-  `HiddenPoWebViewHostTest 4`, `AudioSingalongTest 3`, `AudioTimersTest 3`.
-  Log: `/tmp/opencode/audio-green-test.log`.
-- **Full gate:** `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
-  --stacktrace` → **BUILD SUCCESSFUL in 2m 26s**, `EXIT=0` (335 actionable tasks: 267
-  executed, 68 up-to-date); debug APK present at
-  `native/app/build/outputs/apk/debug/app-debug.apk` (`17,059,662` bytes).
-  Log: `/tmp/opencode/audio-full-test.log`. (Two pre-existing `Unnecessary safe call`
-  warnings remain at `PlayerControllerCore.kt:347` and `:426`; unrelated to this change.)
-- **Invariant gate:** `python3 .github/scripts/verify_invariants.py` → **exit 0**;
-  `PASS (0 stubs, 0 forbidden RNG)`; **208 / 220** verified
-  (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`);
-  **753 passed / 753 total**, 0 failed, 0 skipped across 118 XML reports
-  (deduped across `test` + `testDebugUnitTest`). Log:
-  `/tmp/opencode/audio-verify-invariants.log`.
+- **P1 #32 red (old `QueuePersistence.kt`, new tests):**
+  `/tmp/opencode/audio-p1-red-final.log` → `9 tests completed, 4 failed`:
+  `D30_flush_awaits_already_fired_debounced_write` (failed),
+  `D30_concurrent_flush_awaits_in_flight_flush_write` (failed),
+  `D30_save_during_in_flight_debounced_write_is_not_dropped` (failed),
+  `D30_cancel_drops_in_flight_debounced_write_without_requeue` (failed).
+- **D11 green:** `/tmp/opencode/audio-d11-green.log` (first green after fix);
+  `/tmp/opencode/audio-module-final.log` (97-test intermediate module run).
+- **Final `:core:audio` green (after final cleanup):**
+  `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon --stacktrace` →
+  **BUILD SUCCESSFUL in 22s**, `EXIT=0`; **101 passed / 101 total** across 12 XML reports
+  (0 failed/errors/skipped): `AudioControllerTest 26`, `AudioCancellationTest 22`,
+  `AudioGainVolumeTest 11`, `AudioQueuePersistenceTest 9`, `AudioServiceTest 6`,
+  `AudioPrewarmTest 5`, `AudioCinemaHapticsTest 4`, `AudioQueueOptimizerTest 4`,
+  `AudioVisualizerFftTest 4`, `HiddenPoWebViewHostTest 4`, `AudioSingalongTest 3`,
+  `AudioTimersTest 3`. Log: `/tmp/opencode/audio-module-final3.log`.
+- **Full fresh gate (`--rerun-tasks`) for #32 implementation:**
+  `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace --rerun-tasks`
+  → **BUILD SUCCESSFUL in 2m 11s**, `EXIT=0`, 335 actionable tasks: **335 executed**;
+  **762 passed / 762 total** across 118 XML reports; APK
+  `native/app/build/outputs/apk/debug/app-debug.apk` = `17,059,662` bytes.
+  Log: `/tmp/opencode/audio-full-rerun.log`.
+- **Final full gate after no-behavior cleanup (`ownJob` tracking):**
+  `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+  **BUILD SUCCESSFUL in 13s**, `EXIT=0`; 335 actionable tasks: 3 executed, 332 up-to-date.
+  Log: `/tmp/opencode/audio-full-final3.log`.
+- **Invariant gate (final):** `python3 .github/scripts/verify_invariants.py` → **exit 0**;
+  **208/220** (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`);
+  **762 passed / 762 total** across 118 XML reports, 0 failed/skipped; `PASS (0 stubs, 0
+  forbidden RNG)`. Log: `/tmp/opencode/audio-verify-invariants-final3.log`.
+- **P0 #35 candidate reproduction:** `/tmp/opencode/p0-candidate-fresh.log` (2m 41s, 335 tasks
+  executed, 792/792 tests across 120 XML, exit 0) and
+  `/tmp/opencode/p0-candidate-invariants.log` (208/220, 792/792, exit 0). Temporary detached
+  worktree was removed after evidence capture.
 
 ## Unresolved blockers
 
-- **Lane-owned blockers: none.** No open `lane:audio` issues; no confirmed remaining parity
-  gap inside `native/core/audio/` after this checkpoint. `HANDOFF_LANE_AUDIO.md` statements
-  from the previous checkpoint (old tips `5029b0b` / `abc6ef4`, unresolved integration gap,
-  A33 excluded from `REVERTED_IDS`) were stale and are corrected here.
-- **Factory/shared gaps (outside lane ownership):** verifier is **208/220** with
-  `REVERTED_IDS = {"G8"}`; G8 remains genuinely absent, and `F:27/32` / `G:1/8` are owned by
-  other lanes. Do not edit `.github/*`, `WHATS_NOT_BUILT.md`, or other lanes from this lane.
-- **Publication nuance (runner-owned):** `origin/lane/audio` is still `2bd08ff` and diverged
-  from local HEAD (no push/rewind allowed here). Local `lane/audio` already contains the
-  integrated `native-kotlin-compose` base `db0aa51`; publication/integration of the local child
-  commit must be handled by the runner per policy, never by cherry-picking a subset or
-  rewinding the remote ref.
+- **Lane-owned blockers: none.** No open `lane:audio` issues; #32 and #35 closed with verified
+  evidence above. No pending code change inside `native/core/audio/`.
+- **Out-of-lane / shared gaps (do not edit from this lane):** verifier is **208/220** with
+  `REVERTED_IDS = {"G8"}`; F:27/32 and G:1/8 belong to other lanes. The observed flaky
+  `LrclibCacheTest` A19 is in `:core:network` (out of lane, unchanged). `origin/lane/audio`
+  publication of local commits is runner-owned; never push/rebase/rewind from the lane.
+- **Publication nuance:** the runner fetches `origin/native-kotlin-compose`, rebases local
+  `lane/audio` commits onto it, re-runs full gates and pushes `lane/audio` with lease. Local
+  commits `a2e0e6c` + `1e2da1e` + this handoff commit sit on `19dbee4` until that happens.
 
 ## Next bounded task
 
-1. **Lane-side:** idle unless a new `lane:audio` issue or a verified parity regression appears;
-   if one appears, fix it in-lane with red/green TDD before any expansion. No code change is
-   currently pending in `:core:audio`.
-2. **Runner/factory (outside lane):** publish/integrate the local `lane/audio` child of
-   `c42267e` per runner policy (do not rewind `origin/lane/audio` or cherry-pick subsets), and
-   close remaining F/G/G8 gaps from their owning lanes. Keep shared tracker/verifier edits out
-   of this lane.
+1. **Lane-side:** idle unless a new `lane:audio` issue or confirmed parity regression appears;
+   fix in-lane with red/green TDD and rerun module + full gates + verifier before committing.
+2. **Runner/shared (outside lane):** rebase/publish `lane/audio` checkpoints `a2e0e6c` and
+   `1e2da1e` onto `origin/native-kotlin-compose` (`c2495c4`), integrate via the normal gate, and
+   address remaining F/G/G8 and flaky `:core:network` A19 gaps in their owning lanes.

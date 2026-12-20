@@ -1,6 +1,12 @@
 package com.tsf.music.core.audio
 
 import com.tsf.music.core.database.TsfStore
+import com.tsf.music.core.mindbeat.BakedFeatures
+import com.tsf.music.core.mindbeat.MapFeatureTable
+import com.tsf.music.core.mindbeat.estimateFeatures
+import com.tsf.music.core.mindbeat.recordingKeyOf
+import com.tsf.music.core.mindbeat.resetFeatureTableForTests
+import com.tsf.music.core.mindbeat.setFeatureTableForTests
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
@@ -526,5 +532,76 @@ class AudioControllerTest {
         c.seek(4_321L)
         assertEquals("seek:4321", engine.log.last())
         assertTrue(bridge.events.contains("seek:0:4321"))
+    }
+
+    @Test
+    fun D11_optimize_vibe_uses_estimator_features_for_unbaked_tracks() = runBlocking {
+        resetFeatureTableForTests()
+        try {
+            // No baked table ⇒ TS mindbeat.featuresForTrack falls back to the
+            // estimator (prior + title rules), NOT the 0.5 missing-energy default.
+            val current = audioTrack("cur").copy(title = "Sleep Instrumental") // 0.50 - 0.15 = 0.35
+            val p1 = audioTrack("p1").copy(title = "Club Remix") // 0.50 + 0.18 = 0.68
+            val p2 = audioTrack("p2").copy(title = "Sad Lullaby") // 0.50 - 0.05 - 0.15 = 0.30
+            val p3 = audioTrack("p3").copy(title = "Party Anthem") // 0.50 + 0.15 + 0.12 = 0.77
+            val p4 = audioTrack("p4").copy(title = "Acoustic Slowed") // 0.50 - 0.18 = 0.32
+            val engine = FakeAudioEngine().apply {
+                q.addAll(listOf(current, p1, p2, p3, p4))
+                idx = 0
+            }
+            val c = PlayerControllerCore(engine, deps())
+            val result = c.optimizeQueueByVibe()
+
+            // Greedy nearest-neighbor from seed 0.35: p4 (0.32), p2 (0.30),
+            // p1 (0.68, forced miss), p3 (0.77). largestStep = 0.38.
+            assertEquals(listOf("cur", "p4", "p2", "p1", "p3"), engine.q.map { it.id })
+            assertEquals(4, result.count)
+            assertEquals(0.38, result.largestStep, 1e-9)
+            assertFalse(result.honest)
+            assertEquals(listOf("cur", "p4", "p2", "p1", "p3"), c.ui.value.queue.map { it.id })
+        } finally {
+            resetFeatureTableForTests()
+        }
+    }
+
+    @Test
+    fun D11_optimize_vibe_prefers_baked_energy_over_title_rules() = runBlocking {
+        resetFeatureTableForTests()
+        try {
+            // Baked rows win over title heuristics through the same estimator
+            // surface TS uses (mindbeat.featuresForTrack → lookupBakedFeatures).
+            val current = audioTrack("cur").copy(title = "Party Anthem") // baked 0.70 (title rule 0.77)
+            val p1 = audioTrack("p1").copy(title = "Club Remix") // baked 0.20 (title rule 0.68)
+            val p2 = audioTrack("p2").copy(title = "Sad Lullaby") // baked 0.80 (title rule 0.30)
+            val p3 = audioTrack("p3").copy(title = "Acoustic Slowed") // unbaked estimator 0.32
+            val p4 = audioTrack("p4").copy(title = "Sleep Instrumental") // unbaked estimator 0.35
+            val rows = mapOf(
+                recordingKeyOf(current.title, current.artist) to BakedFeatures(e = 0.70, v = 0.5, d = 0.5),
+                recordingKeyOf(p1.title, p1.artist) to BakedFeatures(e = 0.20, v = 0.5, d = 0.5),
+                recordingKeyOf(p2.title, p2.artist) to BakedFeatures(e = 0.80, v = 0.5, d = 0.5),
+            )
+            setFeatureTableForTests(MapFeatureTable("test", "2026-12-20", rows))
+            assertEquals(0.70, estimateFeatures(artist = current.artist, title = current.title).energy, 1e-9)
+            assertEquals(0.20, estimateFeatures(artist = p1.artist, title = p1.title).energy, 1e-9)
+            assertEquals(0.80, estimateFeatures(artist = p2.artist, title = p2.title).energy, 1e-9)
+            assertEquals(0.32, estimateFeatures(artist = p3.artist, title = p3.title).energy, 1e-9)
+            assertEquals(0.35, estimateFeatures(artist = p4.artist, title = p4.title).energy, 1e-9)
+            val engine = FakeAudioEngine().apply {
+                q.addAll(listOf(current, p1, p2, p3, p4))
+                idx = 0
+            }
+            val c = PlayerControllerCore(engine, deps())
+            val result = c.optimizeQueueByVibe()
+
+            // Seed 0.70 → p2 (0.80, step .10), then no candidate within 0.25
+            // → p4 (0.35, step .45), p3 (0.32, step .03), p1 (0.20, step .12).
+            assertEquals(4, result.count)
+            assertEquals(listOf("cur", "p2", "p4", "p3", "p1"), engine.q.map { it.id })
+            assertEquals(0.45, result.largestStep, 1e-9)
+            assertFalse(result.honest)
+            assertEquals(listOf("cur", "p2", "p4", "p3", "p1"), c.ui.value.queue.map { it.id })
+        } finally {
+            resetFeatureTableForTests()
+        }
     }
 }
