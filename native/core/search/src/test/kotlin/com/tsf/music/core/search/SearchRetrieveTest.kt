@@ -84,6 +84,48 @@ class SearchRetrieveTest {
     }
 
     @Test
+    @DisplayName("B9 (#48): concurrent cold retrieve calls share a single probe fan-out")
+    fun b9ConcurrentColdRetrieveSharesProbeFanOut() = runBlocking {
+        val plan = planSearch("arijit singh")
+        repeat(20) { round ->
+            clearSearchCaches()
+            val searchCalls = AtomicInteger()
+            val gate = CompletableDeferred<Unit>()
+            NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+                when {
+                    url.contains("search.getResults") -> {
+                        searchCalls.incrementAndGet()
+                        gate.await()
+                        FetchResponse(200, saavnResultsBody())
+                    }
+                    url.contains("autocomplete.get") -> FetchResponse(200, """{"data":{}}""")
+                    url.contains("itunes.apple.com") -> FetchResponse(200, """{"results":[]}""")
+                    else -> FetchResponse(200, "{}")
+                }
+            }
+            val start = CompletableDeferred<Unit>()
+            val jobs = (0 until 16).map {
+                async(Dispatchers.Default) {
+                    start.await()
+                    retrieve(plan)
+                }
+            }
+            start.complete(Unit)
+            withTimeout(5_000) {
+                while (searchCalls.get() < 2) delay(5)
+            }
+            delay(25)
+            gate.complete(Unit)
+            jobs.forEach { it.await() }
+            assertEquals(
+                2, searchCalls.get(),
+                "round $round: concurrent cold retrieve duplicated the search fan-out",
+            )
+        }
+        NetworkRuntime.fetchImpl = FetchFn { _, _, _ -> FetchResponse(200, "{}") }
+    }
+
+    @Test
     @DisplayName("B9: corrected typo rides as extra probe, never auto-applied")
     fun b9CorrectedProbe() = runBlocking {
         val plan = planSearch("arjit sing tum hi ho")

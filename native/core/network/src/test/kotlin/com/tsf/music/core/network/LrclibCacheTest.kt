@@ -4,6 +4,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.jupiter.api.AfterEach
@@ -304,6 +307,30 @@ class LrclibCacheTest {
             assertEquals("[00:01.00] shared synced $round", b.await())
             assertEquals(1, calls, "round $round: one catalog call served both shapes")
         }
+    }
+
+    @Test
+    @DisplayName("A19 (#46): cancelling one waiter keeps the shared in-flight slot until the fetch settles")
+    fun a19CancelledWaiterKeepsSharedInFlightSlot() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        NetworkRuntime.fetchImpl = FetchFn { _, _, _ ->
+            calls.incrementAndGet()
+            entered.complete(Unit)
+            release.await()
+            FetchResponse(200, "[${lrclibRow(plain = "shared stay", synced = "[00:01.00] shared stay")}]")
+        }
+        val first = launch(Dispatchers.Default) { fetchPlainLyrics("Cancel Waiter", "Artist") }
+        entered.await()
+        first.cancelAndJoin()
+
+        val second = async(Dispatchers.Default) { fetchPlainLyrics("Cancel Waiter", "Artist") }
+        delay(80)
+        assertEquals(1, calls.get(), "cancelled waiter cleared in-flight slot and started duplicate fetch")
+        release.complete(Unit)
+        assertEquals("shared stay", second.await())
+        assertEquals(1, calls.get())
     }
 
     @Test

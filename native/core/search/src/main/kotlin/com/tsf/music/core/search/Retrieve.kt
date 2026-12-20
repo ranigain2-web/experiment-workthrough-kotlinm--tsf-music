@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +45,7 @@ private data class CacheEntry(
 
 private val resultCache = LinkedHashMap<String, CacheEntry>()
 private val inFlight = ConcurrentHashMap<String, Deferred<List<List<Track>>>>()
+private val claimLock = Any()
 private val searchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 private fun cacheGet(key: String): CacheEntry? = synchronized(resultCache) {
@@ -119,20 +121,58 @@ suspend fun retrieve(
     limit: Int = 30,
     signal: AbortSignal? = null,
 ): RetrievalResult {
-    val cached = cacheGet(plan.cacheKey)
-    if (cached != null) {
+    var cached: CacheEntry? = null
+    var existing: Deferred<List<List<Track>>>? = null
+    var job: Deferred<List<List<Track>>>? = null
+    var allProbes: List<String> = emptyList()
+    val jobProbes: List<String>
+    synchronized(claimLock) {
+        cached = cacheGet(plan.cacheKey)
+        if (cached == null) {
+            existing = inFlight[plan.cacheKey]
+            if (existing == null) {
+                val probeStrings = probesFor(plan)
+                val corrected = correctedQuery(plan)
+                allProbes = if (corrected != null && corrected != plan.normalized) {
+                    probeStrings + corrected
+                } else {
+                    probeStrings
+                }
+                val probes = allProbes.take(4)
+                val created = searchScope.async(start = CoroutineStart.LAZY) {
+                    coroutineScope {
+                        probes.map { q ->
+                            async {
+                                try {
+                                    searchSaavn(q, limit, signal)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    NetworkRuntime.bestEffortFailure("search.retrieve.probe", t)
+                                    emptyList<Track>()
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                inFlight[plan.cacheKey] = created
+                created.invokeOnCompletion { inFlight.remove(plan.cacheKey, created) }
+                job = created
+            }
+        }
+    }
+    cached?.let { hit ->
         return RetrievalResult(
-            pools = listOf(Pool("cache", cached.tracks)),
+            pools = listOf(Pool("cache", hit.tracks)),
             cacheHit = true,
             probes = emptyList(),
-            sigState = cached.sigState,
-            partialArtists = cached.partialArtists,
+            sigState = hit.sigState,
+            partialArtists = hit.partialArtists,
         )
     }
-    val existing = inFlight[plan.cacheKey]
-    if (existing != null) {
+    existing?.let { shared ->
         val tracks = try {
-            existing.await().flatten()
+            shared.await().flatten()
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -145,34 +185,9 @@ suspend fun retrieve(
             probes = emptyList(),
         )
     }
-
-    val probeStrings = probesFor(plan)
-    val corrected = correctedQuery(plan)
-    val allProbes = if (corrected != null && corrected != plan.normalized) {
-        probeStrings + corrected
-    } else {
-        probeStrings
-    }
-    val jobProbes = allProbes.take(4)
-
-    val job = searchScope.async {
-        coroutineScope {
-            jobProbes.map { q ->
-                async {
-                    try {
-                        searchSaavn(q, limit, signal)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        NetworkRuntime.bestEffortFailure("search.retrieve.probe", t)
-                        emptyList<Track>()
-                    }
-                }
-            }.awaitAll()
-        }
-    }
-    inFlight[plan.cacheKey] = job
-    job.invokeOnCompletion { inFlight.remove(plan.cacheKey, job) }
+    val owned = job!!
+    jobProbes = allProbes.take(4)
+    owned.start()
 
     // autocomplete + topquery resolve concurrently with the search probes
     val topQueryJob = searchScope.async {
@@ -200,7 +215,7 @@ suspend fun retrieve(
     }
 
     val poolsRaw = try {
-        job.await()
+        owned.await()
     } catch (e: CancellationException) {
         throw e
     } catch (t: Throwable) {
@@ -282,6 +297,8 @@ fun cacheSize(): Int = synchronized(resultCache) { resultCache.size }
 
 /** Test/eval hook — drain the result cache + in-flight map. */
 fun clearSearchCaches() {
-    synchronized(resultCache) { resultCache.clear() }
-    inFlight.clear()
+    synchronized(claimLock) {
+        synchronized(resultCache) { resultCache.clear() }
+        inFlight.clear()
+    }
 }

@@ -145,7 +145,17 @@ private suspend fun resolveBoth(
             val entry = fetchBoth(title, artist, signal)
             if (signal?.aborted != true) lruSet(key, entry)
             entry
-        }.also { inFlight[key] = it }
+        }.also { shared ->
+            inFlight[key] = shared
+            // Clear the slot only when the shared fetch settles, never from an
+            // individual cancelled waiter (#46) — otherwise a later caller can
+            // launch a duplicate upstream request while the first is running.
+            shared.invokeOnCompletion {
+                synchronized(inFlightLock) {
+                    if (inFlight[key] === shared) inFlight.remove(key)
+                }
+            }
+        }
     }
     try {
         return deferred.await()
@@ -153,10 +163,6 @@ private suspend fun resolveBoth(
         throw e
     } catch (_: Throwable) {
         return LyricsEntry(NetworkRuntime.nowMs(), null, null)
-    } finally {
-        synchronized(inFlightLock) {
-            if (inFlight[key] === deferred) inFlight.remove(key)
-        }
     }
 }
 

@@ -1,16 +1,20 @@
 package com.tsf.music.core.network
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * P1 #36 — YouTube stream resolution is called from a 4-worker audio pool and
@@ -37,6 +41,46 @@ class YtConcurrencyTest {
         setPoTokenProvider(null)
         setYtFetch(null)
         NetworkRuntime.resetForTests()
+    }
+
+    @Test
+    @DisplayName("#47: cold concurrent calls send exactly one /visitor_id POST")
+    fun coldConcurrentCallsShareOneVisitorSession() = runBlocking {
+        NetworkRuntime.now = { 1_700_000_000_000L }
+        repeat(30) { round ->
+            resetYtSession()
+            resetYtKillSwitch()
+            clearYtCaches()
+            val visitorCalls = AtomicInteger()
+            NetworkRuntime.fetchImpl = FetchFn { url, init, _ ->
+                when {
+                    url.contains("/visitor_id") -> {
+                        visitorCalls.incrementAndGet()
+                        Thread.yield()
+                        FetchResponse(200, visitorBody)
+                    }
+                    url.contains("/player") -> {
+                        val id = videoIdOf(init)
+                        FetchResponse(200, ytPlayerBody("OK", audioUrl = "https://media.example/$id.m4a"))
+                    }
+                    else -> FetchResponse(200, "{}")
+                }
+            }
+            val start = CompletableDeferred<Unit>()
+            val outcomes = coroutineScope {
+                (0 until 16).map { worker ->
+                    async(Dispatchers.Default) {
+                        start.await()
+                        ytResolveStream("cold-$round-$worker")
+                    }
+                }.also { start.complete(Unit) }.awaitAll()
+            }
+            assertEquals(
+                1, visitorCalls.get(),
+                "round $round: cold concurrent callers duplicated /visitor_id POSTs",
+            )
+            assertTrue(outcomes.all { it.ok && it.audio != null }, "round $round: resolve failed")
+        }
     }
 
     @Test

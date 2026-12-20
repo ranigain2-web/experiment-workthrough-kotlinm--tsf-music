@@ -111,71 +111,88 @@ fun setPoTokenProvider(fn: (suspend () -> YtPoTokenPair?)?) {
 @Volatile private var sessionVisitorAt: Long = 0L
 private const val SESSION_TTL_MS = 3L * 60L * 60L * 1000L
 private val netScope = CoroutineScope(Dispatchers.Default)
+private val sessionLock = Any()
 @Volatile private var sessionInFlight: Deferred<String>? = null
 
 private suspend fun ensureSession(): String {
     val now = NetworkRuntime.nowMs()
-    val current = sessionVisitorData
-    if (!current.isNullOrEmpty() && now - sessionVisitorAt < SESSION_TTL_MS) return current
-    sessionInFlight?.let { return it.await() }
-    val deferred = netScope.async {
-        try {
-            val body = buildJsonObject {
-                put(
-                    "context",
-                    buildJsonObject {
-                        val client = linkedMapOf<String, JsonElement>()
-                        client["clientName"] = JsonPrimitive(YT_CLIENTS[0].clientName)
-                        client["clientVersion"] = JsonPrimitive(YT_CLIENTS[0].clientVersion)
-                        client["hl"] = JsonPrimitive(HL)
-                        client["gl"] = JsonPrimitive(GL)
-                        YT_CLIENTS[0].extraContext?.forEach { (k, v) -> client[k] = v }
-                        put("client", JsonObject(client))
-                    },
-                )
+    var ready: String? = null
+    val deferred = synchronized(sessionLock) {
+        val current = sessionVisitorData
+        if (!current.isNullOrEmpty() && now - sessionVisitorAt < SESSION_TTL_MS) {
+            ready = current
+            null
+        } else {
+            sessionInFlight ?: netScope.async {
+                try {
+                    val body = buildJsonObject {
+                        put(
+                            "context",
+                            buildJsonObject {
+                                val client = linkedMapOf<String, JsonElement>()
+                                client["clientName"] = JsonPrimitive(YT_CLIENTS[0].clientName)
+                                client["clientVersion"] = JsonPrimitive(YT_CLIENTS[0].clientVersion)
+                                client["hl"] = JsonPrimitive(HL)
+                                client["gl"] = JsonPrimitive(GL)
+                                YT_CLIENTS[0].extraContext?.forEach { (k, v) -> client[k] = v }
+                                put("client", JsonObject(client))
+                            },
+                        )
+                    }
+                    val res = fetchWithTimeout(
+                        "${NetworkRuntime.youtubeiBase}/visitor_id?prettyPrint=false",
+                        FetchInit(
+                            method = "POST",
+                            headers = mapOf(
+                                "Content-Type" to "application/json",
+                                "User-Agent" to YT_CLIENTS[0].userAgent,
+                                "X-Goog-Api-Format-Version" to "2",
+                            ),
+                            body = body.toString(),
+                        ),
+                        FetchWithTimeoutOptions(fetchImpl = ytFetch()),
+                    )
+                    val j = res.json() as? JsonObject
+                    val v = j?.obj("responseContext")?.str("visitorData") ?: ""
+                    if (v.isNotEmpty()) {
+                        synchronized(sessionLock) {
+                            sessionVisitorData = v
+                            sessionVisitorAt = now
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    // Offline: proceed without a visitor; rungs handle it, but the
+                    // failure is reported rather than silently swallowed (G8).
+                    NetworkRuntime.bestEffortFailure("youtube.visitor", t)
+                }
+                sessionVisitorData ?: ""
+            }.also { created ->
+                sessionInFlight = created
+                created.invokeOnCompletion {
+                    synchronized(sessionLock) {
+                        if (sessionInFlight === created) sessionInFlight = null
+                    }
+                }
             }
-            val res = fetchWithTimeout(
-                "${NetworkRuntime.youtubeiBase}/visitor_id?prettyPrint=false",
-                FetchInit(
-                    method = "POST",
-                    headers = mapOf(
-                        "Content-Type" to "application/json",
-                        "User-Agent" to YT_CLIENTS[0].userAgent,
-                        "X-Goog-Api-Format-Version" to "2",
-                    ),
-                    body = body.toString(),
-                ),
-                FetchWithTimeoutOptions(fetchImpl = ytFetch()),
-            )
-            val j = res.json() as? JsonObject
-            val v = j?.obj("responseContext")?.str("visitorData") ?: ""
-            if (v.isNotEmpty()) {
-                sessionVisitorData = v
-                sessionVisitorAt = now
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            // Offline: proceed without a visitor; rungs handle it, but the
-            // failure is reported rather than silently swallowed (G8).
-            NetworkRuntime.bestEffortFailure("youtube.visitor", t)
         }
-        sessionVisitorData ?: ""
     }
-    sessionInFlight = deferred
-    deferred.invokeOnCompletion {
-        if (sessionInFlight === deferred) sessionInFlight = null
-    }
-    return deferred.await()
+    ready?.let { return it }
+    return deferred!!.await()
 }
 
 fun peekYtVisitorData(): String = sessionVisitorData ?: ""
 
 fun resetYtSession() {
-    sessionVisitorData = null
-    sessionVisitorAt = 0L
-    sessionInFlight?.cancel()
-    sessionInFlight = null
+    val inflight = synchronized(sessionLock) {
+        val previous = sessionInFlight
+        sessionVisitorData = null
+        sessionVisitorAt = 0L
+        sessionInFlight = null
+        previous
+    }
+    inflight?.cancel()
 }
 
 // ── kill switch ──
