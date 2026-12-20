@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.withLock
  * In-memory LedgerStore — parity with `src/ai/core/storeMemory.ts`
  * (replay tests + web harness). Deterministic ordering identical to TS.
  */
-class MemoryLedgerStore : HistoricalLedgerStore {
+class MemoryLedgerStore : HistoricalLedgerStore, SessionWipingLedgerStore {
     private val lock = Mutex()
     private val events = mutableListOf<LedgerEvent>()
     private val listens = mutableListOf<ListenRecord>()
@@ -54,6 +54,12 @@ class MemoryLedgerStore : HistoricalLedgerStore {
     override suspend fun getSessions(sinceTs: Long?): List<SessionRecord> = lock.withLock {
         val all = sessions.values.sortedBy { it.startTs }
         if (sinceTs == null) all else all.filter { it.startTs >= sinceTs }
+    }
+
+    override suspend fun deleteSessionsBefore(cutoffTs: Long): Int = lock.withLock {
+        val doomed = sessions.values.filter { it.startTs < cutoffTs }.map { it.id }
+        for (id in doomed) sessions.remove(id)
+        doomed.size
     }
 
     @Suppress("UNCHECKED_CAST")

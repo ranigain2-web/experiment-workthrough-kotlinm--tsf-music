@@ -168,6 +168,11 @@ class LyricMoodCache(
 
     fun snapshot(): Map<String, Double> = LinkedHashMap(entries)
 
+    /** Drop every in-memory entry (profile reset / C48 cache wipe). */
+    fun clear() {
+        entries.clear()
+    }
+
     suspend fun hydrate() {
         if (hydrated) return
         hydrated = true

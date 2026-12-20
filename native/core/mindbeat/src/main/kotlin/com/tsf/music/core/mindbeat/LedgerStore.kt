@@ -36,6 +36,15 @@ interface LedgerStore {
 }
 
 /**
+ * Optional capability for a full profile reset (C48): drop every session
+ * row before the cutoff. Stores without it fall back to zeroing session
+ * aggregates via [LedgerStore.upsertSession].
+ */
+interface SessionWipingLedgerStore : LedgerStore {
+    suspend fun deleteSessionsBefore(cutoffTs: Long): Int
+}
+
+/**
  * F9 · historical_summary (OPTIONAL capabilities): implementations that
  * predate F9 simply implement plain [LedgerStore] and the ledger skips the
  * fold (honest degradation — L1/L4).
