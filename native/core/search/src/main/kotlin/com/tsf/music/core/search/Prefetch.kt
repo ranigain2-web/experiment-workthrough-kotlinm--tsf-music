@@ -4,6 +4,7 @@ import com.tsf.music.core.network.AbortController
 import com.tsf.music.core.network.NetworkRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -71,17 +72,18 @@ private var injectedEngine: SearchEngine? = null // tests only
 fun prefetchSearch(query: String, realDeps: EngineDeps? = null) {
     val q = query.trim()
     if (!shouldPrefetch(q)) return
+    var staleCtrl: AbortController? = null
+    var staleJob: Job? = null
+    var freshJob: Job? = null
     synchronized(prefetchLock) {
         if (q == lastQuery && ctrl != null) return // same query already flying
-    }
-    cancelPrefetch()
-    val myCtrl = AbortController()
-    val engine = injectedEngine ?: ::searchMusicV2
-    val deps = prefetchDeps(realDeps)
-    synchronized(prefetchLock) {
-        lastQuery = q
-        ctrl = myCtrl
-        val myJob = prefetchScope.launch {
+        // Check, replace-old, and install are ONE critical section so
+        // concurrent same-query callers single-flight and cancelPrefetch()
+        // can never be overwritten by a half-finished install (P2 #50).
+        val engine = injectedEngine ?: ::searchMusicV2
+        val deps = prefetchDeps(realDeps)
+        val myCtrl = AbortController()
+        val myJob = prefetchScope.launch(start = CoroutineStart.LAZY) {
             try {
                 engine(q, SearchV2Options(signal = myCtrl.signal, deps = deps))
             } catch (e: CancellationException) {
@@ -97,8 +99,19 @@ fun prefetchSearch(query: String, realDeps: EngineDeps? = null) {
                 }
             }
         }
+        staleCtrl = ctrl
+        staleJob = job
+        lastQuery = q
+        ctrl = myCtrl
         job = myJob
+        freshJob = myJob
     }
+    // Abort/cancel outside the lock: listener callbacks can never re-enter
+    // prefetchSearch under the lock, and a racing cancelPrefetch() wins
+    // because the fresh lazy job is cancelled before start() becomes a no-op.
+    staleCtrl?.abort()
+    staleJob?.cancel()
+    freshJob?.start()
 }
 
 /** Cancel on empty/clear/unmount — the generation dies, nothing lands. */

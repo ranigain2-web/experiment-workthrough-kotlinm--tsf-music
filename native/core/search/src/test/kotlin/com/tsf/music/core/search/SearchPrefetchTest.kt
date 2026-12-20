@@ -20,6 +20,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** B25 prefetch gate / deps / generation discipline / <50ms cache-hit bar. */
@@ -293,5 +296,47 @@ class SearchPrefetchTest {
         assertEquals(listOf(SNAPSHOT_KEY), deps.kvSetKeys.toList())
         assertTrue((deps.kv[SNAPSHOT_KEY] as? String).orEmpty().isNotEmpty())
         assertTrue(deps.eventsSinceCalls.get() >= 1, "user search must perform S5 learning")
+    }
+
+    @Test
+    @DisplayName("#50: concurrent same-query prefetch calls fire the engine once")
+    fun p2_50ConcurrentSameQueryPrefetchSingleFlight() {
+        val calls = AtomicInteger(0)
+        val release = CompletableDeferred<Unit>()
+        setSearchEngineForTests { _, _ ->
+            calls.incrementAndGet()
+            release.await()
+            SearchV2Result(tracks = emptyList())
+        }
+        val threads = 24
+        repeat(5) { round ->
+            cancelPrefetch()
+            calls.set(0)
+            val ready = CountDownLatch(threads)
+            val go = CountDownLatch(1)
+            val done = CountDownLatch(threads)
+            val pool = Executors.newFixedThreadPool(threads)
+            repeat(threads) {
+                pool.execute {
+                    ready.countDown()
+                    go.await()
+                    try {
+                        prefetchSearch("tere bin")
+                    } finally {
+                        done.countDown()
+                    }
+                }
+            }
+            assertTrue(ready.await(2, TimeUnit.SECONDS))
+            go.countDown()
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            pool.shutdownNow()
+            waitUntil(1500) { calls.get() >= 1 }
+            Thread.sleep(80)
+            assertEquals(1, calls.get(), "round $round: same-query concurrent prefetch must fire once")
+            assertTrue(prefetchInFlight(), "the shared in-flight controller must stay tracked")
+        }
+        release.complete(Unit)
+        cancelPrefetch()
     }
 }

@@ -1,7 +1,14 @@
 package com.tsf.music.core.mindbeat
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -39,11 +46,18 @@ private const val BANDIT_KV_KEY = "banditArms"
 class BanditStore(
     private val kv: BanditKV,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val flushDebounceMs: Int = Bandit.FLUSH_DEBOUNCE_MS,
 ) {
     private val arms = LinkedHashMap<String, Arm>()
     private val pending = mutableListOf<ListenRecord>()
     private val seedQueue = mutableListOf<String>()
     private var dirty = false
+
+    private val hydrateMutex = Mutex()
+    private val flushMutex = Mutex()
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val flushLock = Any()
+    private var flushJob: Job? = null
 
     var hydrated: Boolean = false
         private set
@@ -54,7 +68,12 @@ class BanditStore(
 
     /** Lazy hydration — called AFTER first frame (never on cold start). */
     suspend fun hydrate() {
-        if (hydrated) return
+        hydrateMutex.withLock {
+            if (!hydrated) hydrateLocked()
+        }
+    }
+
+    private suspend fun hydrateLocked() {
         hydrated = true
         val now = clock()
         try {
@@ -73,6 +92,10 @@ class BanditStore(
             for (artist in seedQueue) seedArtistNow(artist)
             seedQueue.clear()
         } catch (e: CancellationException) {
+            // Structured cancellation must propagate, but the vault latch and
+            // pre-hydration queues stay intact so a later hydrate() retries
+            // and drains the stranded observations/seeds (P1 #51).
+            hydrated = false
             throw e
         } catch (_: Exception) {
             // Cold/corrupt kv — keep fresh arms (drain queues below).
@@ -82,6 +105,9 @@ class BanditStore(
         // Drain updates that arrived pre-hydration (bounded queue).
         for (record in pending) observeNow(record)
         pending.clear()
+        // Parity with src/ai/core/bandit.ts:202 — pre-hydration seeds or
+        // observations leave the store dirty, so start the debounced flush.
+        if (dirty) scheduleFlushAsync()
     }
 
     /**
@@ -172,38 +198,70 @@ class BanditStore(
     val seedQueueSize: Int get() = seedQueue.size
 
     /**
+     * Schedule a debounced flush in the store's own scope. A newer schedule
+     * cancels the pending timer and restarts the window (coalescing, parity
+     * with TS `scheduleFlush`), so at most one write lands per quiet window.
+     */
+    fun scheduleFlushAsync() {
+        scheduleFlushInternal()
+    }
+
+    /**
      * Debounced flush: waits one debounce window then persists. Callers in
-     * coroutine scopes launch this; the immediate [flushNow] hook is used by
-     * lifecycle boundaries and tests.
+     * coroutine scopes can await this; the immediate [flushNow] hook is used
+     * by lifecycle boundaries and tests.
      */
     suspend fun scheduleFlush() {
-        delay(Bandit.FLUSH_DEBOUNCE_MS.toLong())
-        flushNow()
+        scheduleFlushInternal().await()
+    }
+
+    private fun scheduleFlushInternal(): CompletableDeferred<Unit> {
+        val done = CompletableDeferred<Unit>()
+        val job = storeScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                delay(flushDebounceMs.toLong())
+                synchronized(flushLock) {
+                    if (flushJob === coroutineContext[Job]) flushJob = null
+                }
+                flushNow()
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
+        job.invokeOnCompletion { done.complete(Unit) }
+        synchronized(flushLock) {
+            flushJob?.cancel()
+            flushJob = job
+            job.start()
+        }
+        return done
     }
 
     /** Immediate flush (idempotent when clean). */
     suspend fun flushNow() {
-        if (!dirty) return
-        dirty = false
-        evictIfNeeded()
-        // Persisted arms decay to the moment of the write.
-        val now = clock()
-        decayArms(now)
-        try {
-            val out = LinkedHashMap<String, Arm>()
-            for ((key, arm) in arms) {
-                out[key] = Arm(
-                    alpha = Math.round(arm.alpha * 100.0) / 100.0,
-                    beta = Math.round(arm.beta * 100.0) / 100.0,
-                    ts = arm.ts,
-                )
+        flushMutex.withLock {
+            if (!dirty) return@withLock
+            dirty = false
+            evictIfNeeded()
+            // Persisted arms decay to the moment of the write.
+            val now = clock()
+            decayArms(now)
+            try {
+                val out = LinkedHashMap<String, Arm>()
+                for ((key, arm) in arms) {
+                    out[key] = Arm(
+                        alpha = Math.round(arm.alpha * 100.0) / 100.0,
+                        beta = Math.round(arm.beta * 100.0) / 100.0,
+                        ts = arm.ts,
+                    )
+                }
+                kv.set(BANDIT_KV_KEY, out)
+            } catch (e: CancellationException) {
+                dirty = true
+                throw e
+            } catch (_: Exception) {
+                dirty = true // retry on the next flush
             }
-            kv.set(BANDIT_KV_KEY, out)
-        } catch (e: CancellationException) {
-            dirty = true
-            throw e
-        } catch (_: Exception) {
-            dirty = true // retry on the next flush
         }
     }
 
@@ -217,6 +275,10 @@ class BanditStore(
 
     /** Kill switch: drop pending pre-hydration work + unsaved dirtiness. */
     fun cancelPendingWrites() {
+        synchronized(flushLock) {
+            flushJob?.cancel()
+            flushJob = null
+        }
         pending.clear()
         seedQueue.clear()
         dirty = false
@@ -224,6 +286,10 @@ class BanditStore(
 
     /** Test/lab hook — drop all state. */
     fun resetForTests() {
+        synchronized(flushLock) {
+            flushJob?.cancel()
+            flushJob = null
+        }
         arms.clear()
         pending.clear()
         seedQueue.clear()

@@ -68,55 +68,63 @@ class YtAppendController(
     private val ports: YtAppendPorts,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
+    private val lock = Any()
     private var inFlight: Pair<Int, Deferred<Unit>>? = null
 
     /** Walk one continuation page. `silent` suppresses the busy spinner. */
     fun append(gen: Int, silent: Boolean = false): Deferred<Unit> {
-        val existing = inFlight
-        if (existing != null && existing.first == gen) return existing.second // same-gen single-flight
-        val cont = ports.getCont() ?: return completedUnit()
-        if (!silent) ports.setBusy?.invoke(true)
-        var slot: Deferred<Unit>? = null
-        val deferred = scope.async(start = CoroutineStart.LAZY) {
-            try {
-                val page = ports.fetchMore(cont, ports.getSignal())
-                if (!ports.isCurrentGen(gen)) return@async // stale — no writes
-                if (page.error) {
-                    // transport failure — keep the token, stay retryable
-                    ports.publishState(YtAppendState(hasMore = true, endNote = YT_RETRY_NOTE))
-                    return@async
-                }
-                if (page.tracks.isNotEmpty()) {
-                    val merged = mergeUniqueTracks(ports.getRows(), page.tracks)
-                    ports.publishRows(merged)
-                }
-                ports.setCont(page.continuation)
-                ports.publishState(
-                    if (page.continuation != null) {
-                        YtAppendState(hasMore = true, endNote = null) // clears a stale retry note
-                    } else {
-                        YtAppendState(hasMore = false, endNote = YT_END_NOTE)
-                    },
-                )
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                // fetchMore resolves (never rejects) — a throw here is ours
-                // and is treated exactly like a transport failure
-                if (ports.isCurrentGen(gen)) {
-                    ports.publishState(YtAppendState(hasMore = true, endNote = YT_RETRY_NOTE))
-                }
-                NetworkRuntime.bestEffortFailure("search.ytAppend.append", t)
-            } finally {
-                if (inFlight?.second === slot) inFlight = null // a newer gen took the slot
-                if (!silent && ports.isCurrentGen(gen)) {
-                    ports.setBusy?.invoke(false)
+        var reserved: Deferred<Unit>? = null
+        synchronized(lock) {
+            val existing = inFlight
+            if (existing != null && existing.first == gen) return existing.second // same-gen single-flight
+            val cont = ports.getCont() ?: return completedUnit()
+            if (!silent) ports.setBusy?.invoke(true)
+            var slot: Deferred<Unit>? = null
+            val deferred = scope.async(start = CoroutineStart.LAZY) {
+                try {
+                    val page = ports.fetchMore(cont, ports.getSignal())
+                    if (!ports.isCurrentGen(gen)) return@async // stale — no writes
+                    if (page.error) {
+                        // transport failure — keep the token, stay retryable
+                        ports.publishState(YtAppendState(hasMore = true, endNote = YT_RETRY_NOTE))
+                        return@async
+                    }
+                    if (page.tracks.isNotEmpty()) {
+                        val merged = mergeUniqueTracks(ports.getRows(), page.tracks)
+                        ports.publishRows(merged)
+                    }
+                    ports.setCont(page.continuation)
+                    ports.publishState(
+                        if (page.continuation != null) {
+                            YtAppendState(hasMore = true, endNote = null) // clears a stale retry note
+                        } else {
+                            YtAppendState(hasMore = false, endNote = YT_END_NOTE)
+                        },
+                    )
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    // fetchMore resolves (never rejects) — a throw here is ours
+                    // and is treated exactly like a transport failure
+                    if (ports.isCurrentGen(gen)) {
+                        ports.publishState(YtAppendState(hasMore = true, endNote = YT_RETRY_NOTE))
+                    }
+                    NetworkRuntime.bestEffortFailure("search.ytAppend.append", t)
+                } finally {
+                    synchronized(lock) {
+                        if (inFlight?.second === slot) inFlight = null // a newer gen took the slot
+                    }
+                    if (!silent && ports.isCurrentGen(gen)) {
+                        ports.setBusy?.invoke(false)
+                    }
                 }
             }
+            slot = deferred
+            // Check + reserve + publish happen atomically under `lock` (P2 #49).
+            inFlight = gen to deferred
+            deferred.start()
+            reserved = deferred
         }
-        slot = deferred
-        inFlight = gen to deferred
-        deferred.start()
-        return deferred
+        return reserved!!
     }
 
     private fun completedUnit(): Deferred<Unit> =

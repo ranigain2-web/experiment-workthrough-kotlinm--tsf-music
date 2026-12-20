@@ -5,6 +5,7 @@ import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.network.AbortSignal
 import com.tsf.music.core.network.NetworkRuntime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +14,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** B26 ytAppend controller single-flight/retry/end/stale-gen locks (R8-P3). */
 class SearchYtAppendTest {
@@ -172,5 +177,70 @@ class SearchYtAppendTest {
         doomed.await()
         assertEquals(listOf("r1", "p9"), h.curRows.map { it.id })
         assertEquals("CONT_3", h.curCont)
+    }
+
+    @Test
+    @DisplayName("#49: concurrent same-gen append() atomically reserves the slot and shares one fetchMore")
+    fun p2_49ConcurrentSameGenAppendSingleFlight() = runBlocking {
+        val fetches = AtomicInteger(0)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<YtAppendPage>()
+        val ports = object : YtAppendPorts {
+            var curCont: String? = "CONT_1"
+            var curRows: List<Track> = listOf(mkTrack("r1", "Row One", "A"))
+            var curState: YtAppendState = YtAppendState(hasMore = true, endNote = null)
+            var curGen: Int = 1
+            override suspend fun fetchMore(cont: String, signal: AbortSignal?): YtAppendPage {
+                fetches.incrementAndGet()
+                started.complete(Unit)
+                return release.await()
+            }
+
+            override fun getCont(): String? {
+                Thread.sleep(80) // widen the original check-then-install window
+                return curCont
+            }
+
+            override fun setCont(c: String?) {
+                curCont = c
+            }
+
+            override fun getRows(): List<Track> = curRows
+            override fun publishRows(rows: List<Track>) {
+                curRows = rows
+            }
+
+            override fun publishState(s: YtAppendState) {
+                curState = s
+            }
+
+            override fun isCurrentGen(gen: Int): Boolean = gen == curGen
+            override fun getSignal(): AbortSignal? = null
+            override var setBusy: ((Boolean) -> Unit)? = null
+        }
+        val ctrl = YtAppendController(ports)
+        val threads = 8
+        val ready = CountDownLatch(threads)
+        val go = CountDownLatch(1)
+        val results = Collections.synchronizedList(ArrayList<Deferred<Unit>>())
+        val workers = (0 until threads).map {
+            Thread {
+                ready.countDown()
+                go.await()
+                results.add(ctrl.append(1))
+            }.apply { start() }
+        }
+        assertTrue(ready.await(2, TimeUnit.SECONDS))
+        go.countDown()
+        workers.forEach { it.join(5_000) }
+        started.await()
+        Thread.sleep(120)
+        assertEquals(1, fetches.get(), "same-gen concurrent append must share ONE fetchMore")
+        assertEquals(threads, results.size, "every caller must receive the shared completion")
+        release.complete(YtAppendPage(listOf(pageTrack(2)), continuation = "CONT_2"))
+        results.forEach { it.await() }
+        assertEquals(listOf("r1", "p2"), ports.curRows.map { it.id })
+        assertEquals("CONT_2", ports.curCont)
+        assertEquals(YtAppendState(hasMore = true, endNote = null), ports.curState)
     }
 }

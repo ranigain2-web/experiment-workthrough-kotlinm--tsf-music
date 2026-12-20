@@ -3,7 +3,13 @@ package com.tsf.music.core.mindbeat
 import com.tsf.music.core.model.GradeWeights
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.SourceSurface
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -12,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 /**
@@ -455,5 +462,92 @@ class MindbeatBanditTest {
         runBlocking { m2.hydrate() }
         assertEquals(3.0, m2.artistArm("memory artist")!!.alpha, 1e-12)
         assertEquals(1.0, m2.artistArm("memory artist")!!.beta, 1e-12)
+    }
+
+    // ── P1 #51 / P2 #52 lifecycle regression locks ───────────────────────
+
+    @Test
+    @DisplayName("#51: cancelled hydrate resets the latch and a retry drains pending observations + seeds")
+    fun p1_51CancelledHydrateDoesNotPoisonLatch() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Map<String, Arm>?>()
+        val kv = object : BanditKV {
+            override suspend fun get(key: String): Map<String, Arm>? {
+                started.complete(Unit)
+                return gate.await()
+            }
+
+            override suspend fun set(key: String, value: Map<String, Arm>) {}
+        }
+        val store = BanditStore(kv, { now }, flushDebounceMs = 60_000)
+        store.seedArtist("Queued Artist")
+        store.observe(listenOf(ListenGrade.COMPLETED, "t-queued", "Queued Artist"))
+        assertEquals(1, store.seedQueueSize)
+        assertEquals(1, store.pendingSize)
+
+        val job = launch(Dispatchers.Default) { store.hydrate() }
+        started.await()
+        assertTrue(store.hydrated, "latch is taken while the KV read is suspended")
+        job.cancelAndJoin()
+
+        assertFalse(store.hydrated, "cancelled hydrate must reset the latch")
+        assertEquals(1, store.pendingSize, "cancellation must not strand/drop pending observations")
+        assertEquals(1, store.seedQueueSize, "cancellation must not strand/drop the seed queue")
+        assertEquals(0, store.size)
+
+        gate.complete(null)
+        store.hydrate()
+
+        assertTrue(store.hydrated)
+        assertEquals(0, store.pendingSize)
+        assertEquals(0, store.seedQueueSize)
+        // Seed α=3 lands first, then the queued COMPLETED (+2) adds on top.
+        assertEquals(3.0 + GradeWeights.COMPLETED, store.artistArm("queued artist")!!.alpha, 1e-12)
+        assertEquals(1.0, store.artistArm("queued artist")!!.beta, 1e-12)
+        assertEquals(1.0 + GradeWeights.COMPLETED, store.trackArm("t-queued")!!.alpha, 1e-12)
+    }
+
+    @Test
+    @DisplayName("#52: hydrate auto-schedules a debounced coalesced flush; kill switch cancels pending timer")
+    fun p2_52HydrateAutoSchedulesFlush() = runBlocking {
+        val sets = AtomicInteger(0)
+        val written = CompletableDeferred<Map<String, Arm>>()
+        val kv = object : BanditKV {
+            override suspend fun get(key: String): Map<String, Arm>? = null
+            override suspend fun set(key: String, value: Map<String, Arm>) {
+                sets.incrementAndGet()
+                written.complete(value)
+            }
+        }
+        val store = BanditStore(kv, { now }, flushDebounceMs = 120)
+        store.seedArtist("Seed Artist")
+        store.observe(listenOf(ListenGrade.COMPLETED, "t-auto", "Auto Artist"))
+        store.hydrate()
+        assertEquals(0, sets.get(), "hydrate must debounce, not write synchronously")
+        // A second schedule while the timer is pending coalesces into one flush.
+        store.scheduleFlushAsync()
+        val saved = withTimeout(3_000) { written.await() }
+        assertEquals(1, sets.get(), "coalesced timer must persist exactly once")
+        assertEquals(3.0, saved[artistArmKey("seed artist")]!!.alpha, 1e-9)
+        assertEquals(1.0 + GradeWeights.COMPLETED, saved[trackArmKey("t-auto")]!!.alpha, 1e-9)
+        assertTrue(saved.containsKey(artistArmKey("auto artist")))
+        store.flushNow()
+        assertEquals(1, sets.get(), "clean store must not re-write")
+
+        // A failed/skipped write leaves dirty; cancelPendingWrites kills the
+        // pending timer so a disabled intelligence layer never writes after death.
+        val sets2 = AtomicInteger(0)
+        val kv2 = object : BanditKV {
+            override suspend fun get(key: String): Map<String, Arm>? = null
+            override suspend fun set(key: String, value: Map<String, Arm>) {
+                sets2.incrementAndGet()
+            }
+        }
+        val killed = BanditStore(kv2, { now }, flushDebounceMs = 100)
+        killed.seedArtist("Killed Seed")
+        killed.hydrate()
+        killed.cancelPendingWrites()
+        delay(350)
+        assertEquals(0, sets2.get(), "cancelPendingWrites must cancel the scheduled flush")
     }
 }
