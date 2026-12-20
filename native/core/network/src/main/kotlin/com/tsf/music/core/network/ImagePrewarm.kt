@@ -51,6 +51,7 @@ fun queueFingerprintOf(queue: List<Track>): String {
     return "q${h.toUInt().toString(36)}"
 }
 
+private val prewarmLock = Any()
 private val done = LinkedHashMap<String, Long>()
 private var primedForId = ""
 private var primedFingerprint = ""
@@ -104,14 +105,41 @@ private val networkRefreshExecutor by lazy {
     }
 }
 
+/**
+ * Image prefetch is fired void on its own worker: TS parity — "never blocks
+ * anything" (src/player/imagePrewarm.ts). The playback service tick and
+ * controller never await artwork network I/O.
+ */
+private val prefetchExecutor by lazy {
+    Executors.newSingleThreadExecutor { r ->
+        Thread(r, "tsf-image-prewarm").apply { isDaemon = true }
+    }
+}
+
 fun primeImagePrewarm(queue: List<Track>, activeIndex: Int, now: Long = NetworkRuntime.nowMs()) {
     val active = queue.getOrNull(activeIndex) ?: return
     val fingerprint = queueFingerprintOf(queue)
-    if (active.id == primedForId && fingerprint == primedFingerprint) return
-    val sameTrackNewQueue = active.id == primedForId && fingerprint != primedFingerprint
-    primedForId = active.id
-    primedFingerprint = fingerprint
-    if (sameTrackNewQueue) done.clear()
+    val (urisToPrefetch, prefetch) = synchronized(prewarmLock) {
+        if (active.id == primedForId && fingerprint == primedFingerprint) return
+        val sameTrackNewQueue = active.id == primedForId && fingerprint != primedFingerprint
+        primedForId = active.id
+        primedFingerprint = fingerprint
+        if (sameTrackNewQueue) done.clear()
+        val uris = imagePrefetchUris(queue, activeIndex, NetworkRuntime.dataSaverActive, currentNetworkKind())
+        val target = injectedPrefetcher ?: ImagePrefetcher { uri -> nativePrefetch(uri) }
+        val todo = ArrayList<String>()
+        for (uri in uris) {
+            val hit = done[uri]
+            if (hit != null) {
+                if (now - hit <= TTL_MS) continue
+                done.remove(uri)
+            }
+            evictIfNeeded()
+            done[uri] = now
+            todo.add(uri)
+        }
+        todo to target
+    }
     // Throttled; the cached kind gates this prime (A47 boot wiring calls the
     // explicit force=true refresh separately). Dispatch off the caller thread:
     // the player must never block on ConnectivityManager / provider I/O.
@@ -124,20 +152,14 @@ fun primeImagePrewarm(queue: List<Track>, activeIndex: Int, now: Long = NetworkR
             }
         }
     }
-    val uris = imagePrefetchUris(queue, activeIndex, NetworkRuntime.dataSaverActive, currentNetworkKind())
-    val prefetch = injectedPrefetcher ?: ImagePrefetcher { uri -> nativePrefetch(uri) }
-    for (uri in uris) {
-        val hit = done[uri]
-        if (hit != null) {
-            if (now - hit <= TTL_MS) continue
-            done.remove(uri)
-        }
-        evictIfNeeded()
-        done[uri] = now
-        try {
-            prefetch.prefetch(uri)
-        } catch (t: Throwable) {
-            NetworkRuntime.bestEffortFailure("image.prewarm", t)
+    if (urisToPrefetch.isEmpty()) return
+    prefetchExecutor.execute {
+        for (uri in urisToPrefetch) {
+            try {
+                prefetch.prefetch(uri)
+            } catch (t: Throwable) {
+                NetworkRuntime.bestEffortFailure("image.prewarm", t)
+            }
         }
     }
 }
@@ -192,17 +214,19 @@ suspend fun refreshNetworkKind(force: Boolean = false) {
     }
 }
 
-fun imagePrewarmSize(): Int = done.size
+fun imagePrewarmSize(): Int = synchronized(prewarmLock) { done.size }
 
 fun setNetworkKindForTests(kind: String?) {
     injectedNetworkKind = kind
 }
 
 fun resetImagePrewarmForTests() {
-    done.clear()
-    primedForId = ""
-    primedFingerprint = ""
-    injectedPrefetcher = null
+    synchronized(prewarmLock) {
+        done.clear()
+        primedForId = ""
+        primedFingerprint = ""
+        injectedPrefetcher = null
+    }
     injectedNetworkKind = null
     cachedNetworkKind = "unknown"
     networkModuleFailed = false

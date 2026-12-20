@@ -59,6 +59,8 @@ class BestEffortFailureTest {
 
         primeImagePrewarm(queue, 0, now = 1_000L)
 
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (seen.size < 2 && System.nanoTime() < deadline) Thread.sleep(5)
         assertEquals(listOf("image.prewarm", "image.prewarm"), seen)
         assertEquals(2, imagePrewarmSize())
     }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -38,7 +39,8 @@ data class LyricsEntry(
 private val cache = LinkedHashMap<String, LyricsEntry>()
 private val inFlight = HashMap<String, Deferred<LyricsEntry>>()
 private val inFlightLock = Any()
-private val netScope = CoroutineScope(Dispatchers.Default)
+// SupervisorJob: one failed lookup can never cancel the shared lyric scope.
+private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 private fun lruGet(key: String, now: Long): LyricsEntry? = synchronized(inFlightLock) {
     val hit = cache[key] ?: return@synchronized null

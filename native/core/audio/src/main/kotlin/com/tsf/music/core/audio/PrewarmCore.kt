@@ -8,6 +8,7 @@ import com.tsf.music.core.network.resolveStreamUrl
 import com.tsf.music.core.network.ytStreamUrlForTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,13 +31,16 @@ typealias PrewarmResolver = suspend (Track) -> PrewarmResult?
 object PrewarmCore {
     private data class Entry(val at: Long, val promise: Deferred<PrewarmResult?>)
 
+    // All mutable prewarm state is guarded by this single lock: prime/take/reset,
+    // the range-warm window, and the eviction loops all run on multiple threads
+    // (service tick, controller, range IO workers).
+    private val lock = Any()
     private val store = LinkedHashMap<String, Entry>()
     private var primedForId: String = ""
     private var injectedResolver: PrewarmResolver? = null
     private var injectedRangeFetcher: (suspend (String, Int) -> Unit)? = null
     private val rangeWarmed = LinkedHashMap<String, Long>()
 
-    @Volatile
     private var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val http: OkHttpClient by lazy { OkHttpClient.Builder().build() }
@@ -78,6 +82,13 @@ object PrewarmCore {
         }
     }
 
+    private fun evictRangeIfNeeded() {
+        while (rangeWarmed.size >= PrewarmConfig.RANGE_CAP) {
+            val oldest = rangeWarmed.keys.firstOrNull() ?: break
+            rangeWarmed.remove(oldest)
+        }
+    }
+
     private suspend fun defaultResolver(t: Track): PrewarmResult? {
         return try {
             if (t.source == TrackSource.YOUTUBE) {
@@ -104,35 +115,43 @@ object PrewarmCore {
         networkType: String = "unknown",
     ) {
         val active = queue.getOrNull(activeIndex) ?: return
-        if (active.id == primedForId) return
-        primedForId = active.id
-        val resolver = injectedResolver ?: ::defaultResolver
-        val ids = prewarmStrategy(queue, activeIndex, dataSaver, networkType)
-        for (id in ids) {
-            if (store.containsKey(id)) continue
-            val t = queue.firstOrNull { it.id == id } ?: continue
-            if (!needsPrewarm(t)) continue
-            evictIfNeeded()
-            val job = scope.async {
-                val res = try {
-                    resolver(t)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    AudioLog.warn("prewarm.resolver", e)
-                    null
-                }
-                if (!res?.url.isNullOrEmpty()) {
-                    rangePrewarmUrl(res!!.url, networkType = networkType, dataSaver = dataSaver, now = now)
-                }
-                res
-            }
-            store[id] = Entry(now, job)
+        val resolver = synchronized(lock) {
+            if (active.id == primedForId) return
+            primedForId = active.id
+            injectedResolver ?: ::defaultResolver
         }
+        val ids = prewarmStrategy(queue, activeIndex, dataSaver, networkType)
+        val candidates = ids.mapNotNull { id ->
+            queue.firstOrNull { it.id == id }?.takeIf { needsPrewarm(it) }
+        }
+        val toStart = ArrayList<Deferred<PrewarmResult?>>()
+        synchronized(lock) {
+            for (t in candidates) {
+                if (store.containsKey(t.id)) continue
+                evictIfNeeded()
+                val job = scope.async(start = CoroutineStart.LAZY) {
+                    val res = try {
+                        resolver(t)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        AudioLog.warn("prewarm.resolver", e)
+                        null
+                    }
+                    if (!res?.url.isNullOrEmpty()) {
+                        rangePrewarmUrl(res!!.url, networkType = networkType, dataSaver = dataSaver, now = now)
+                    }
+                    res
+                }
+                store[t.id] = Entry(now, job)
+                toStart.add(job)
+            }
+        }
+        toStart.forEach { it.start() }
     }
 
     fun takePrewarmed(id: String, now: Long = NetworkRuntime.nowMs()): Deferred<PrewarmResult?>? {
-        val entry = store.remove(id) ?: return null
+        val entry = synchronized(lock) { store.remove(id) } ?: return null
         if (now - entry.at > PrewarmConfig.TTL_MS) return null
         return entry.promise
     }
@@ -142,11 +161,13 @@ object PrewarmCore {
     }
 
     fun resetPrewarm() {
-        store.clear()
-        primedForId = ""
+        synchronized(lock) {
+            store.clear()
+            primedForId = ""
+        }
     }
 
-    fun prewarmSize(): Int = store.size
+    fun prewarmSize(): Int = synchronized(lock) { store.size }
 
     // ── D33 — Range prewarm ────────────────────────────────────────────
 
@@ -179,15 +200,14 @@ object PrewarmCore {
         if (networkType == "none") return false
         if (dataSaver) return false
         if (networkType != "wifi") return false
-        val prev = rangeWarmed[url]
-        if (prev != null && now - prev < PrewarmConfig.RANGE_TTL_MS) return false
-        while (rangeWarmed.size >= PrewarmConfig.RANGE_CAP) {
-            val oldest = rangeWarmed.keys.firstOrNull() ?: break
-            rangeWarmed.remove(oldest)
+        val (fetcher, targetScope) = synchronized(lock) {
+            val prev = rangeWarmed[url]
+            if (prev != null && now - prev < PrewarmConfig.RANGE_TTL_MS) return false
+            evictRangeIfNeeded()
+            rangeWarmed[url] = now
+            (injectedRangeFetcher ?: ::defaultRangeFetcher) to scope
         }
-        rangeWarmed[url] = now
-        val fetcher = injectedRangeFetcher ?: ::defaultRangeFetcher
-        scope.launch {
+        targetScope.launch {
             try {
                 fetcher(url, PrewarmConfig.RANGE_BYTES)
             } catch (e: CancellationException) {
@@ -199,27 +219,30 @@ object PrewarmCore {
         return true
     }
 
-    fun rangeWarmSize(): Int = rangeWarmed.size
+    fun rangeWarmSize(): Int = synchronized(lock) { rangeWarmed.size }
 
     // ── Test hooks ─────────────────────────────────────────────────────
 
     fun setPrewarmResolverForTests(fn: PrewarmResolver?) {
-        injectedResolver = fn
+        synchronized(lock) { injectedResolver = fn }
     }
 
     fun setRangeFetcherForTests(fn: (suspend (String, Int) -> Unit)?) {
-        injectedRangeFetcher = fn
+        synchronized(lock) { injectedRangeFetcher = fn }
     }
 
     fun setPrewarmScopeForTests(testScope: CoroutineScope) {
-        scope = testScope
+        synchronized(lock) { scope = testScope }
     }
 
     fun resetForTests() {
-        resetPrewarm()
-        injectedResolver = null
-        injectedRangeFetcher = null
-        rangeWarmed.clear()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        synchronized(lock) {
+            store.clear()
+            primedForId = ""
+            injectedResolver = null
+            injectedRangeFetcher = null
+            rangeWarmed.clear()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        }
     }
 }

@@ -12,6 +12,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resumeWithException
 
 /**
@@ -300,5 +304,53 @@ class LrclibCacheTest {
             assertEquals("[00:01.00] shared synced $round", b.await())
             assertEquals(1, calls, "round $round: one catalog call served both shapes")
         }
+    }
+
+    @Test
+    @DisplayName("A18/A19: concurrent lyric and origin lookups keep the shared scope alive and caches consistent")
+    fun a18A19ConcurrentCacheStress() = runBlocking {
+        val calls = AtomicInteger()
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            calls.incrementAndGet()
+            if (url.contains("q=")) {
+                val row = """{"trackName":"T","artistName":"A","plainLyrics":"hello world line"}"""
+                FetchResponse(200, "[$row]")
+            } else {
+                FetchResponse(200, "[${lrclibRow(plain = "stress plain", synced = "[00:01.00] stress")}]")
+            }
+        }
+        val threads = 8
+        val pool = Executors.newFixedThreadPool(threads)
+        val start = CountDownLatch(1)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val futures = (0 until threads).map { t ->
+            pool.submit {
+                start.await()
+                try {
+                    runBlocking {
+                        for (i in 0 until 60) {
+                            val title = "stress-$t-$i"
+                            assertEquals("stress plain", fetchPlainLyrics(title, "Artist"))
+                            assertEquals("[00:01.00] stress", fetchSyncedLyrics(title, "Artist"))
+                        }
+                        for (i in 0 until 20) {
+                            val origin = searchLyricByFragment("hello world $t $i")
+                            assertEquals("T", origin?.title)
+                            assertEquals("A", origin?.artist)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        }
+        start.countDown()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS), "concurrent LRCLIB calls did not finish")
+        futures.forEach { it.get(5, TimeUnit.SECONDS) }
+        assertTrue(errors.isEmpty(), "concurrent LRCLIB failures: ${errors.take(3)}")
+        // Every later lookup still succeeds — the shared scope was never cancelled.
+        assertEquals("stress plain", fetchPlainLyrics("after-stress", "Artist"))
+        assertTrue(calls.get() >= threads * 60)
     }
 }

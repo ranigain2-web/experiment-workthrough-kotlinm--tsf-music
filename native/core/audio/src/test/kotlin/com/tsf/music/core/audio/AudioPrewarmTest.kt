@@ -111,19 +111,114 @@ class AudioPrewarmTest {
         assertTrue(imagePrefetchUris(q, 0, true, "cellular").isEmpty())
         assertNotNull(queueFingerprintOf(q))
 
-        val prefetched = ArrayList<String>()
+        val prefetched = java.util.Collections.synchronizedList(ArrayList<String>())
         setNetworkKindForTests("wifi")
         setImagePrefetcherForTests { uri -> prefetched.add(uri); true }
         primeImagePrewarm(q, 0, now = 1_000L)
+        awaitPrefetchCount(prefetched, 5)
         assertEquals((1..5).map { "https://art/$it.png" }, prefetched)
         primeImagePrewarm(q, 0, now = 1_001L)
+        Thread.sleep(50)
         assertEquals(5, prefetched.size) // inside TTL + same fingerprint: no re-issue
 
         // fingerprint is over queue IDs: a real queue change under the same
         // active id invalidates the warmed set.
         val changed = listOf(q[0]) + q.drop(1).map { it.copy(id = "${it.id}-new") }
         primeImagePrewarm(changed, 0, now = 1_002L)
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (prefetched.size <= 5 && System.nanoTime() < deadline) Thread.sleep(5)
         assertTrue(prefetched.size > 5) // queue change under same active id invalidates the set
+    }
+
+    private fun awaitPrefetchCount(list: MutableList<String>, expected: Int) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (list.size < expected && System.nanoTime() < deadline) Thread.sleep(5)
+        assertEquals(expected, list.size)
+    }
+
+    @Test
+    fun G7_image_prewarm_returns_while_prefetcher_is_blocked() {
+        val q = (0..5).map { audioTrack("blk$it", artwork = "https://art/blk$it.png") }
+        setNetworkKindForTests("wifi")
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.CountDownLatch(2)
+        setImagePrefetcherForTests { _ ->
+            entered.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            finished.countDown()
+            true
+        }
+        val startNs = System.nanoTime()
+        primeImagePrewarm(q, 0, now = 1_000L)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue(elapsedMs < 1_000L, "primeImagePrewarm blocked caller for ${elapsedMs}ms")
+        assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "prefetch never started off-thread")
+        assertEquals(2L, finished.count) // latch untouched: prefetcher still blocked while caller returned
+        release.countDown()
+        assertTrue(finished.await(5, java.util.concurrent.TimeUnit.SECONDS), "queued prefetches never drained")
+    }
+
+    @Test
+    fun G7_prewarm_core_concurrent_range_warm_never_hangs_and_caps() {
+        PrewarmCore.setRangeFetcherForTests { _, _ -> }
+        PrewarmCore.setPrewarmScopeForTests(scope())
+        val threads = 8
+        val perThread = 200
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val accepted = java.util.concurrent.atomic.AtomicInteger()
+        val futures = (0 until threads).map { t ->
+            pool.submit {
+                start.await()
+                try {
+                    for (i in 0 until perThread) {
+                        if (PrewarmCore.rangePrewarmUrl("https://cdn/$t/$i", false, "wifi", 1_000L + i)) {
+                            accepted.incrementAndGet()
+                        }
+                    }
+                } catch (th: Throwable) {
+                    errors.add(th)
+                }
+            }
+        }
+        start.countDown()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(20, java.util.concurrent.TimeUnit.SECONDS), "concurrent range prewarm hung")
+        futures.forEach { it.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        assertTrue(errors.isEmpty(), "concurrent range prewarm errors: ${errors.take(3)}")
+        assertTrue(accepted.get() > 0)
+        assertTrue(PrewarmCore.rangeWarmSize() <= PrewarmConfig.RANGE_CAP)
+
+        // Concurrent prime/take stays bounded and race-free.
+        PrewarmCore.resetForTests()
+        PrewarmCore.setRangeFetcherForTests { _, _ -> }
+        PrewarmCore.setPrewarmResolverForTests { PrewarmResult("https://warm/${it.id}") }
+        PrewarmCore.setPrewarmScopeForTests(scope())
+        val queue = (0..9).map { audioTrack("c$it") }
+        val primePool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val primeStart = java.util.concurrent.CountDownLatch(1)
+        val primeFutures = (0 until 8).map { t ->
+            primePool.submit {
+                primeStart.await()
+                try {
+                    for (i in 0 until 100) {
+                        PrewarmCore.primePrewarm(queue, (t + i) % queue.size, now = 2_000L + i, dataSaver = false, networkType = "wifi")
+                        assertTrue(PrewarmCore.prewarmSize() <= PrewarmConfig.CAP)
+                        PrewarmCore.takePrewarmed("c${(t + i) % 3}", 2_000L + i)
+                    }
+                } catch (th: Throwable) {
+                    errors.add(th)
+                }
+            }
+        }
+        primeStart.countDown()
+        primePool.shutdown()
+        assertTrue(primePool.awaitTermination(20, java.util.concurrent.TimeUnit.SECONDS), "concurrent prime prewarm hung")
+        primeFutures.forEach { it.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        assertTrue(errors.isEmpty(), "concurrent prime prewarm errors: ${errors.take(3)}")
+        assertTrue(PrewarmCore.prewarmSize() <= PrewarmConfig.CAP)
     }
 
     @Test
