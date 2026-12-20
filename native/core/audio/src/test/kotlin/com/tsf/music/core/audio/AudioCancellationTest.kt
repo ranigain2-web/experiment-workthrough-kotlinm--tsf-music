@@ -541,4 +541,53 @@ class AudioCancellationTest {
         assertEquals(2.0, core.currentRate(), 0.0)
         assertEquals(2, reads)
     }
+
+    @Test
+    fun cancel_controller_next_index_read_cancellation_does_not_fall_back_to_skip() {
+        val engine = FakeAudioEngine().apply {
+            q.add(audioTrack("a"))
+            idx = 0
+            getActiveIndexFailure = CancellationException("index cancelled")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, controllerDeps(bridge = bridge))
+        assertThrows(CancellationException::class.java) {
+            runBlocking { c.next() }
+        }
+        assertEquals(0, engine.skipToNextCalls)
+        assertTrue(engine.log.isEmpty())
+        assertTrue(bridge.events.isEmpty())
+    }
+
+    @Test
+    fun cancel_controller_seek_position_read_cancellation_blocks_evidence_and_seek() {
+        val engine = FakeAudioEngine().apply {
+            getPositionFailure = CancellationException("position cancelled")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, controllerDeps(bridge = bridge))
+        assertThrows(CancellationException::class.java) {
+            runBlocking { c.seek(1_234L) }
+        }
+        assertTrue(engine.log.isEmpty())
+        assertTrue(bridge.events.isEmpty())
+    }
+
+    @Test
+    fun cancel_controller_next_recommended_skip_cancellation_does_not_fall_through() {
+        val store = testStore().apply { setSmartShuffle(true) }
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("rec", recommended = true), audioTrack("b")))
+            idx = 0
+            skipToNextFailure = CancellationException("skip cancelled")
+        }
+        val bridge = FakeBridge()
+        val c = PlayerControllerCore(engine, controllerDeps(store = store, bridge = bridge))
+        assertThrows(CancellationException::class.java) {
+            runBlocking { c.next() }
+        }
+        assertEquals(1, engine.skipToNextCalls)
+        assertTrue(engine.log.none { it == "next" })
+        assertTrue(bridge.events.contains("pendingSkip"))
+    }
 }

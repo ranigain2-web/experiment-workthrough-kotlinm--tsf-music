@@ -1,10 +1,16 @@
 package com.tsf.music.core.audio
 
 import com.tsf.music.core.database.TsfStore
+import com.tsf.music.core.mindbeat.BakedFeatures
+import com.tsf.music.core.mindbeat.MapFeatureTable
+import com.tsf.music.core.mindbeat.recordingKeyOf
+import com.tsf.music.core.mindbeat.resetFeatureTableForTests
+import com.tsf.music.core.mindbeat.setFeatureTableForTests
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -18,6 +24,12 @@ class AudioServiceTest {
         VolumeBus.resetForTests()
         PrewarmCore.resetForTests()
         AudioLog.resetForTests()
+        resetFeatureTableForTests()
+    }
+
+    @AfterEach
+    fun resetAfter() {
+        resetFeatureTableForTests()
     }
 
     private fun deps(
@@ -155,6 +167,32 @@ class AudioServiceTest {
         deadSvc.onPlaybackError()
         assertTrue(deadEngine.log.contains("next"))
         assertFalse(deadSvc.refreshing)
+    }
+
+    @Test
+    fun D17_headless_transition_uses_per_track_replay_gain_like_service_ts() = runBlocking {
+        val rows = mapOf(
+            recordingKeyOf("Song a", "Artist-a") to BakedFeatures(e = 0.5, v = 0.5, d = 0.5, l = -10.0),
+            recordingKeyOf("Song b", "Artist-b") to BakedFeatures(e = 0.5, v = 0.5, d = 0.5, l = -20.0),
+        )
+        setFeatureTableForTests(MapFeatureTable("test", "2026-12-20", rows))
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("a", album = "Record"), audioTrack("b", album = "Record")))
+            idx = 0
+            dur = 200_000L
+        }
+        assertTrue(ReplayGainCore.isSingleAlbumQueue(engine.q[0], engine.q))
+        val svc = PlaybackServiceCore(engine, deps(appState = "background"))
+        svc.onTick(1_000L, 200_000L)
+        assertEquals(
+            ReplayGainCore.replayGainFactor(-10.0),
+            VolumeBus.currentReplayGainFactor(),
+            1e-12,
+        )
+        val albumFactor = ReplayGainCore.gainToLinear(
+            ReplayGainCore.computeAlbumGain(listOf(-10.0, -20.0)),
+        )
+        assertTrue(kotlin.math.abs(albumFactor - VolumeBus.currentReplayGainFactor()) > 0.1)
     }
 
     @Test
