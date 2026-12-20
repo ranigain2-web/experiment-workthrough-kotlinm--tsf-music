@@ -1130,3 +1130,106 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     PlayerScreen tests (or, if share capture needs native host contracts,
     document that seam and take the next in-lane visual parity slice). No push
     performed (runner owns publication).
+
+- 2026-12-20T20:21Z — **Nineteenth slice — Player SHARE parity: PULSE
+  share card spec, off-screen card, 2s artwork-settle capture seam and exact
+  text fallback (Red→Green proven; local checkpoint).**
+  - **Behavior (`share/ShareCardSpec.kt`, `share/Share.kt`,
+    `share/ShareCard.kt`, `components/Artwork.kt`, `screens/PlayerScreen.kt`):**
+    added the pure share contract mirroring `src/share/cardSpec.ts` —
+    `PulseSharePlatform` (`NATIVE`/`WEB`), `PulseShareMode`
+    (`CARD`/`TEXT`), `ShareCardSpec.shareMode`, `fitTitleSize` (18/30/44
+    boundaries → 44/36/28/24), `sanitizeLyricLine` (LRC/meta tags stripped,
+    whitespace collapsed, Latin/Devanagari letters required so instrumentals
+    and bare stamps → null, 96-char cap with `…`), byte-identical
+    `shareText("{title} — {artist}\nPlaying on TSF Music")`, plus capture
+    constants (1080px PNG, `tsf-share-card`, `image/png`, `TSF MUSIC`) and
+    the 2s/120ms artwork-settle timing. Added `shareNowPlaying(active,
+    lyricLine, host, waitArtwork)` parity with `src/share/share.ts`:
+    `PulseShareHost` seam (`platform`, `captureCard(PulseShareCardData)`,
+    `shareImage(PulseImageShareRequest)`, `shareText(text)`),
+    `PulseImageShareResult` (`SHARED`/`UNAVAILABLE`/`CANCELLED`) and
+    `PulseShareOutcome` (`CARD`/`TEXT`/`CANCEL`); web/text skips capture,
+    missing active cancels, null/blank artwork wait or capture failure or
+    unavailable image sheet falls back to exact text, a sheet already shown
+    (cancel/ordinary share exception) never stacks text, and
+    `CancellationException` propagates from wait/capture/image/text stages.
+    Added Compose `ShareCard` matching `src/share/ShareCard.tsx` (off-screen
+    540×540 paper card, 3dp ink border + 8dp ink hard shadow, 24dp padding
+    inside border-box, acid brand square + `TSF MUSIC` / `NOW PLAYING`
+    masthead, bordered artwork window with `♪` placeholder, sanitized
+    `THE LINE RIGHT NOW` strip, fitted display title/lineHeight, mono artist,
+    2dp foot rule + `SHARED FROM TSF MUSIC`). `PulseImageLoader` gained a
+    defaulted `RenderSettled(uri, …, onSettled)` hook so a production image
+    loader can report load/error; the default delegates to `Render` and never
+    reports, so capture times out honestly instead of shipping a placeholder.
+    `PlayerScreen` now mounts `ShareCard` off-screen (`x = -9999dp`) with the
+    active track and current synced lyric line (>=4 timed lines, matching TS
+    `syncedLines`), resets artwork-settle state on artwork change, adds the
+    defaulted `shareHost: PulseShareHost? = null` screen seam (default =
+    text-only host over `onShare`, preserving the v4.0.5 contract), and foot
+    SHARE waits up to 2s for artwork settle (120ms poll), captures/shares via
+    the host, falls back to exact text on failure/no artwork/timeout, locks
+    against stacked shares while busy, propagates cancellation and always
+    releases the lock. Foot SHARE no longer sends the old `NOW PLAYING · …`
+    string; with no host it sends `"{title} — {artist}\nPlaying on TSF Music"`
+    through `onShare` (concert share untouched).
+  - **Tests:** added `share/ShareCardTest.kt` (7 pure tests:
+    `F24_shareSpecPlatformModeLyricSanitizeFitTitleAndText`,
+    `F24_shareNowPlayingNativeCapturesCardAndHandsOffPng`,
+    `F24_shareNowPlayingTextModeSkipsCaptureAndUsesExactFallback`,
+    `F24_shareNowPlayingArtworkTimeoutCaptureFailureAndUnavailableFallBackToText`,
+    `F24_shareNowPlayingDismissCancelNeverStacksTextFallback`,
+    `F24_shareNowPlayingTextShareFailureIsHonestCancel`,
+    `F24_shareNowPlayingCancellationPropagatesFromEveryStage`) and
+    `share/ShareCardComposeTest.kt` (3 Compose tests:
+    `F24_shareCardVisualSpecSizeBorderAndTypography`,
+    `F24_shareCardLongTitleStepsDownAndInstrumentalHidesLyricStrip`,
+    `F24_shareCardArtworkSettleReportedThroughLoader`). Added 6
+    `PlayerScreenTest` cases (`F24_player_shareCardMountsOffScreenWithCurrentSyncedLyric`,
+    `F24_player_shareWaitsForArtworkThenHandsCardToNativeHost`,
+    `F24_player_shareArtworkTimeoutAndCaptureFailureFallBackToExactText`,
+    `F24_player_shareNoArtworkFallsBackToExactText`,
+    `F24_player_shareCaptureFailureFallsBackToExactText`,
+    `F24_player_shareBusyLockPreventsStackedSharesAndCancellationClearsIt`),
+    updated the existing foot test to the exact v4.0.5 share text and the
+    backdrop test to count the off-screen share-card artwork image. Red
+    proof before implementation: `ShareCardTest` failed to compile with
+    unresolved `ShareCardSpec`/`shareNowPlaying`; after adding the pure
+    share seam, the new PlayerScreen tests failed to compile with
+    `'RenderSettled' overrides nothing` and `No parameter with name
+    'shareHost' found`; targeted `PlayerScreenTest.F24_player_share*` +
+    foot test rerun → BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (16 XML / **187 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**876 passed / 876
+      total**, 0 failed, 0 errors, 0 skipped, 128 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 17,076,046 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 20:20 UTC`).
+  - **Native capture seam / residual blockers:** the app integration layer
+    must inject a real `PulseShareHost` (capture the off-screen `ShareCard`
+    to a 1080×1080 PNG named `tsf-share-card`, share with mime `image/png`
+    and dialog title `TSF MUSIC`, text share fallback) and override
+    `PulseImageLoader.RenderSettled` so Coil reports load/error; until then
+    PlayerScreen uses the default text-only host and never ships a
+    placeholder card. Player SAVE still toggles favorite and is NOT yet TS
+    `TrackMenu` parity. All earlier residuals remain: Collection/Home/Search/
+    Playlist row active/favorite wiring + TrackMenu long-press; provider
+    wiring for `lookupArtistPhoto`, `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()` and queue-sheet settings; Player SAVE→TrackMenu;
+    `PseudoVisualizer` D28 real-FFT wave; MiniPlayer vertical hitSlop
+    approximation; TS `applyMetaOverride`/`armFlight` seams; F7/F10/F29/F30/
+    F32 are `:app`/integration-level.
+  - **Next bounded task:** wire Player SAVE→TS `TrackMenu` parity (replace
+    the favorite toggle with a bottom-sheet TrackMenu: uppercase title/artist
+    header; extra Go to song radio + Share; Edit info; Add/Edit memory;
+    bookmarks list; Not for me; Boost/Mute artist (split ` feat`); Play next;
+    Add to queue; Add to playlist picker/create; Download/Downloaded or
+    YouTube streams only) through in-lane defaulted env/screen callbacks,
+    with TS copy/order/toasts and focused Red→Green Compose tests. No push
+    performed (runner owns publication).

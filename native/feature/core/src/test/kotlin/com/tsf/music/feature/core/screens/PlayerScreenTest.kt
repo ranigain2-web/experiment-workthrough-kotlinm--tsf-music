@@ -6,9 +6,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.longClick
@@ -50,8 +52,14 @@ import com.tsf.music.feature.core.library.memoryTagId
 import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.player.bookmarkIdOf
 import com.tsf.music.feature.core.player.BookmarksStore
+import com.tsf.music.feature.core.share.PulseImageShareRequest
+import com.tsf.music.feature.core.share.PulseImageShareResult
+import com.tsf.music.feature.core.share.PulseShareCardData
+import com.tsf.music.feature.core.share.PulseShareHost
+import com.tsf.music.feature.core.share.PulseSharePlatform
 import com.tsf.music.feature.core.theme.PaletteMath
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -94,6 +102,65 @@ class PlayerScreenTest : PulseComposeBase() {
     }
 
     private fun memoryService(): MemoryTagsService = MemoryTagsService(FakeMemoryStore())
+
+    private class TestShareHost(
+        override val platform: PulseSharePlatform = PulseSharePlatform.NATIVE,
+        var captureResult: String? = "file:///cache/tsf-share-card.png",
+        var captureError: Exception? = null,
+        var captureGate: CompletableDeferred<Unit>? = null,
+        var imageResult: PulseImageShareResult = PulseImageShareResult.SHARED,
+        var imageError: Exception? = null,
+        var textResult: Boolean = true,
+        var textError: Exception? = null,
+    ) : PulseShareHost {
+        var captureCalls = 0
+        val cards = mutableListOf<PulseShareCardData>()
+        val images = mutableListOf<PulseImageShareRequest>()
+        val texts = mutableListOf<String>()
+
+        override suspend fun captureCard(card: PulseShareCardData): String? {
+            captureCalls += 1
+            cards += card
+            captureGate?.await()
+            captureError?.let { throw it }
+            return captureResult
+        }
+
+        override suspend fun shareImage(request: PulseImageShareRequest): PulseImageShareResult {
+            images += request
+            imageError?.let { throw it }
+            return imageResult
+        }
+
+        override suspend fun shareText(text: String): Boolean {
+            texts += text
+            textError?.let { throw it }
+            return textResult
+        }
+    }
+
+    private fun settledLoader(settleDelayMs: Long? = 0L): PulseImageLoader = object : PulseImageLoader {
+        @androidx.compose.runtime.Composable
+        override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+            Box(modifier.fillMaxSize().testTag("img-node"))
+        }
+
+        @androidx.compose.runtime.Composable
+        override fun RenderSettled(
+            uri: String,
+            contentDescription: String?,
+            modifier: Modifier,
+            onSettled: (Boolean) -> Unit,
+        ) {
+            Box(modifier.fillMaxSize().testTag("img-node"))
+            if (settleDelayMs != null) {
+                LaunchedEffect(uri) {
+                    if (settleDelayMs > 0L) delay(settleDelayMs)
+                    onSettled(true)
+                }
+            }
+        }
+    }
 
     @Test
     fun F24_player_controlsProgressBookmarkDoubleTapShareAndDismiss() {
@@ -207,7 +274,7 @@ class PlayerScreenTest : PulseComposeBase() {
 
         compose.onNodeWithTag("player-share-btn").performClick()
         settle()
-        assertEquals(listOf("NOW PLAYING \u00B7 Song One \u2014 Artist One"), shares)
+        assertEquals(listOf("Song One \u2014 Artist One\nPlaying on TSF Music"), shares)
         compose.onNodeWithTag("player-cast-btn").performClick()
         settle()
         compose.onNodeWithText("NO CAST DEVICES NEARBY").assertExists()
@@ -1564,10 +1631,11 @@ class PlayerScreenTest : PulseComposeBase() {
         assertEquals(rootW, (wash.right - wash.left).value, 0.5f)
         assertEquals(rootH, (wash.bottom - wash.top).value, 0.5f)
         val imgs = compose.onAllNodesWithTag("img-node", useUnmergedTree = true).fetchSemanticsNodes()
-        assertEquals(2, imgs.size)
+        // Off-screen share card art + hero artwork + full-screen wash.
+        assertEquals(3, imgs.size)
         val heights = imgs.map { it.boundsInRoot.height }
         assertTrue("expected full-screen wash image, heights=$heights", heights.max() > heights.min() * 2f)
-        assertEquals(listOf(active.artwork, active.artwork), rendered)
+        assertEquals(listOf(active.artwork, active.artwork, active.artwork), rendered)
 
         // Full-screen [paper, wash, paper] gradient layer exists at 0/0.45/1.
         compose.onNodeWithTag("player-gradient").assertExists()
@@ -2215,5 +2283,222 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("focus-sheet-close").performClick()
         settle()
         compose.onNodeWithTag("focus-sheet").assertDoesNotExist()
+    }
+
+    @Test
+    fun F24_player_shareCardMountsOffScreenWithCurrentSyncedLyric() {
+        val track = fixtureTrack("sc1", title = "Kesariya", artist = "Arijit Singh", artwork = "https://art/sc1.jpg")
+        val synced = "[00:01.00] Pehli line\n" +
+            "[00:15.00] Teri Aankhon Mein\n" +
+            "[00:45.00] Teesri line\n" +
+            "[01:00.00] Chauthi line"
+        val env = playerEnv(
+            track = track,
+            positionMs = 30_000L,
+            lyricsPayload = LyricsPayload(synced = synced),
+        )
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val card = compose.onNodeWithTag("share-card").getUnclippedBoundsInRoot()
+        assertEquals(540f, (card.right - card.left).value, 0.5f)
+        assertEquals(540f, (card.bottom - card.top).value, 0.5f)
+        assertTrue("share card must sit off-screen, card=$card root=$root", card.right <= root.left)
+
+        compose.onNodeWithTag("share-card-brand", useUnmergedTree = true).assertTextEquals("TSF MUSIC")
+        compose.onNodeWithTag("share-card-state", useUnmergedTree = true).assertTextEquals("NOW PLAYING")
+        compose.onNodeWithTag("share-card-lyric-kicker", useUnmergedTree = true)
+            .assertTextEquals("THE LINE RIGHT NOW")
+        compose.onNodeWithTag("share-card-lyric", useUnmergedTree = true)
+            .assertTextEquals("Teri Aankhon Mein")
+        compose.onNodeWithTag("share-card-title", useUnmergedTree = true).assertTextEquals("Kesariya")
+        compose.onNodeWithTag("share-card-artist", useUnmergedTree = true).assertTextEquals("Arijit Singh")
+        compose.onNodeWithTag("share-card-foot", useUnmergedTree = true)
+            .assertTextEquals("SHARED FROM TSF MUSIC")
+    }
+
+    @Test
+    fun F24_player_shareWaitsForArtworkThenHandsCardToNativeHost() {
+        val track = fixtureTrack("sc2", title = "Kesariya", artist = "Arijit Singh", artwork = "https://art/sc2.jpg")
+        val synced = "[00:01.00] Pehli line\n" +
+            "[00:15.00] Teri Aankhon Mein\n" +
+            "[00:45.00] Teesri line\n" +
+            "[01:00.00] Chauthi line"
+        val env = playerEnv(
+            track = track,
+            positionMs = 30_000L,
+            lyricsPayload = LyricsPayload(synced = synced),
+        )
+        val host = TestShareHost()
+        val textShares = mutableListOf<String>()
+        setPulseContent {
+            ProvidePulseImageLoader(settledLoader(settleDelayMs = 240L)) {
+                PlayerScreen(
+                    env = env,
+                    memoryService = memoryService(),
+                    onDismiss = {},
+                    onShare = { textShares += it },
+                    shareHost = host,
+                )
+            }
+        }
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        // Artwork has not settled yet: no capture, no text fallback.
+        assertEquals(0, host.captureCalls)
+        assertTrue(host.texts.isEmpty())
+        assertTrue(textShares.isEmpty())
+
+        advance(480)
+        settle()
+        assertEquals(1, host.captureCalls)
+        assertEquals(
+            PulseShareCardData(
+                title = "Kesariya",
+                artist = "Arijit Singh",
+                artwork = "https://art/sc2.jpg",
+                lyricLine = "Teri Aankhon Mein",
+            ),
+            host.cards.single(),
+        )
+        assertEquals(
+            listOf(PulseImageShareRequest("file:///cache/tsf-share-card.png")),
+            host.images,
+        )
+        assertTrue(host.texts.isEmpty())
+        assertTrue(textShares.isEmpty())
+    }
+
+    @Test
+    fun F24_player_shareArtworkTimeoutAndCaptureFailureFallBackToExactText() {
+        val track = fixtureTrack("sc3", title = "Song One", artist = "Artist One", artwork = "https://art/sc3.jpg")
+        val env = playerEnv(track = track)
+        val host = TestShareHost()
+        val textShares = mutableListOf<String>()
+        setPulseContent {
+            ProvidePulseImageLoader(settledLoader(settleDelayMs = null)) {
+                PlayerScreen(
+                    env = env,
+                    memoryService = memoryService(),
+                    onDismiss = {},
+                    onShare = { textShares += it },
+                    shareHost = host,
+                )
+            }
+        }
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        // Artwork never settles: wait up to 2s then fall back to text.
+        advance(1_900)
+        assertEquals(0, host.captureCalls)
+        assertTrue(host.texts.isEmpty())
+        advance(300)
+        settle()
+        assertEquals(0, host.captureCalls)
+        assertTrue(host.images.isEmpty())
+        assertEquals(listOf("Song One \u2014 Artist One\nPlaying on TSF Music"), host.texts)
+        assertTrue(textShares.isEmpty())
+    }
+
+    @Test
+    fun F24_player_shareNoArtworkFallsBackToExactText() {
+        val plain = fixtureTrack("sc4", title = "Plain Song", artist = "Plain Artist")
+        val env = playerEnv(track = plain)
+        val host = TestShareHost()
+        setPulseContent {
+            ProvidePulseImageLoader(settledLoader(settleDelayMs = 0L)) {
+                PlayerScreen(
+                    env = env,
+                    memoryService = memoryService(),
+                    onDismiss = {},
+                    shareHost = host,
+                )
+            }
+        }
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        settle()
+        assertEquals(0, host.captureCalls)
+        assertEquals(listOf("Plain Song \u2014 Plain Artist\nPlaying on TSF Music"), host.texts)
+    }
+
+    @Test
+    fun F24_player_shareCaptureFailureFallsBackToExactText() {
+        val artTrack = fixtureTrack("sc5", title = "Art Song", artist = "Art Artist", artwork = "https://art/sc5.jpg")
+        val env = playerEnv(track = artTrack)
+        val failingHost = TestShareHost(captureError = IllegalStateException("view-shot failed"))
+        setPulseContent {
+            ProvidePulseImageLoader(settledLoader(settleDelayMs = 0L)) {
+                PlayerScreen(
+                    env = env,
+                    memoryService = memoryService(),
+                    onDismiss = {},
+                    shareHost = failingHost,
+                )
+            }
+        }
+        settle()
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, failingHost.captureCalls)
+        assertTrue(failingHost.images.isEmpty())
+        assertEquals(listOf("Art Song \u2014 Art Artist\nPlaying on TSF Music"), failingHost.texts)
+    }
+
+    @Test
+    fun F24_player_shareBusyLockPreventsStackedSharesAndCancellationClearsIt() {
+        val track = fixtureTrack("sc6", title = "Busy Song", artist = "Busy Artist", artwork = "https://art/sc6.jpg")
+        val env = playerEnv(track = track)
+        val gate = CompletableDeferred<Unit>()
+        val host = TestShareHost(captureGate = gate)
+        setPulseContent {
+            ProvidePulseImageLoader(settledLoader(settleDelayMs = 0L)) {
+                PlayerScreen(
+                    env = env,
+                    memoryService = memoryService(),
+                    onDismiss = {},
+                    shareHost = host,
+                )
+            }
+        }
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        assertEquals(1, host.captureCalls)
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        assertEquals(1, host.captureCalls)
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(1, host.captureCalls)
+        assertEquals(1, host.images.size)
+
+        // A cancelled host share propagates cancellation, never stacks the
+        // text fallback and always releases the busy lock.
+        host.captureGate = null
+        host.captureError = kotlinx.coroutines.CancellationException("cancelled")
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        settle()
+        assertEquals(2, host.captureCalls)
+        assertEquals(1, host.images.size)
+        assertTrue(host.texts.isEmpty())
+
+        host.captureError = null
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        settle()
+        assertEquals(3, host.captureCalls)
+        assertEquals(2, host.images.size)
     }
 }

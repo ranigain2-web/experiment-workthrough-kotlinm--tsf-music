@@ -121,12 +121,21 @@ import com.tsf.music.feature.core.player.SingAlong
 import com.tsf.music.feature.core.player.SleepTimerEngine
 import com.tsf.music.feature.core.player.SleepTimerSpec
 import com.tsf.music.feature.core.player.SleepTimerState
+import com.tsf.music.feature.core.player.activeLrcIndex
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
 import com.tsf.music.feature.core.player.classifyPress
 import com.tsf.music.feature.core.player.isDoubleTap
 import com.tsf.music.feature.core.player.optimizeQueueByVibe
 import com.tsf.music.feature.core.player.parseLrc
 import com.tsf.music.feature.core.player.stepWithinBound
+import com.tsf.music.feature.core.share.PulseImageShareRequest
+import com.tsf.music.feature.core.share.PulseImageShareResult
+import com.tsf.music.feature.core.share.PulseShareCardData
+import com.tsf.music.feature.core.share.PulseShareHost
+import com.tsf.music.feature.core.share.PulseSharePlatform
+import com.tsf.music.feature.core.share.ShareCard
+import com.tsf.music.feature.core.share.ShareCardSpec
+import com.tsf.music.feature.core.share.shareNowPlaying
 import com.tsf.music.feature.core.theme.AuraVisualizer
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
@@ -321,6 +330,7 @@ fun PlayerScreen(
     story: String? = null,
     toast: ToastController? = null,
     onShare: (String) -> Unit = {},
+    shareHost: PulseShareHost? = null,
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
@@ -363,6 +373,24 @@ fun PlayerScreen(
     val burstProgress = remember { Animatable(0f) }
     var surpriseBusy by remember { mutableStateOf(false) }
     var intelOff by remember { mutableStateOf(false) }
+    var shareBusy by remember { mutableStateOf(false) }
+    var artSettled by remember { mutableStateOf(false) }
+
+    // Default share host: text-only through the legacy onShare callback so
+    // the button never regresses below the v4.0.5 text contract. The app
+    // layer injects a native capture/share host to ship the card PNG.
+    val effectiveShareHost = remember(shareHost, onShare) {
+        shareHost ?: object : PulseShareHost {
+            override val platform: PulseSharePlatform = PulseSharePlatform.WEB
+            override suspend fun captureCard(card: PulseShareCardData): String? = null
+            override suspend fun shareImage(request: PulseImageShareRequest): PulseImageShareResult =
+                PulseImageShareResult.UNAVAILABLE
+            override suspend fun shareText(text: String): Boolean {
+                onShare(text)
+                return true
+            }
+        }
+    }
 
     val currentNow by rememberUpdatedState(now)
     val sleepEngine = remember {
@@ -515,6 +543,16 @@ fun PlayerScreen(
         parseLrc(lyricPayload?.synced)
     }
     val singalongOn = syncedLines.size >= 4
+    // WAVE 6a — the exact synced line playing right now (TS gates on
+    // `syncedLines` being a real timeline, i.e. >=4 timed lines).
+    val activeLyricLine: String? = if (singalongOn && syncedLines.isNotEmpty()) {
+        val idx = activeLrcIndex(syncedLines, state.positionMs)
+        if (idx in syncedLines.indices) syncedLines[idx].text else null
+    } else null
+    // Track change → the settle state belongs to the new image, not the old one.
+    LaunchedEffect(active?.artwork) {
+        artSettled = false
+    }
     val excerpt: String? = remember(lyricPayload?.plain, syncedLines) {
         if (singalongOn) null else {
             val raw = lyricPayload?.plain?.trim().orEmpty()
@@ -691,6 +729,40 @@ fun PlayerScreen(
         }
     }
 
+    // WAVE 6a SHARE — capture the PULSE card (artwork + the synced line we
+    // are standing in) through the platform seam. Artwork must be real
+    // (wait ≤2s); any capture-layer failure falls back to the exact text
+    // share. A busy lock prevents stacked share sheets.
+    fun startShare() {
+        val track = active ?: return
+        if (shareBusy) return
+        shareBusy = true
+        val host = effectiveShareHost
+        val line = activeLyricLine
+        scope.launch {
+            try {
+                shareNowPlaying(track, line, host) {
+                    if (track.artwork.isBlank()) {
+                        false
+                    } else {
+                        var waited = 0L
+                        while (!artSettled && waited < ShareCardSpec.ARTWORK_WAIT_TIMEOUT_MS) {
+                            delay(ShareCardSpec.ARTWORK_POLL_MS)
+                            waited += ShareCardSpec.ARTWORK_POLL_MS
+                        }
+                        artSettled
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                toastController.show("COULD NOT SHARE", "alert-outline")
+            } finally {
+                shareBusy = false
+            }
+        }
+    }
+
     val sleepArmed = sleepState.endAt != null && sleepState.endAt!! > now()
     val focusArmed = focusState.phase != null && focusState.endAt != null
     val focusClock = run {
@@ -709,6 +781,14 @@ fun PlayerScreen(
             .testTag("player-screen"),
     ) {
         val artSize = Windowing.playerArtSize(maxWidth.value, maxHeight.value).dp
+        // WAVE 6a — the share card lives off-screen; SHARE captures it into
+        // a real 1080px image. Never visible, never focusable, never hittable.
+        ShareCard(
+            active = active,
+            lyricLine = activeLyricLine,
+            modifier = Modifier.offset(x = (-9999).dp),
+            onArtworkSettled = { ok -> artSettled = ok },
+        )
         // F24 backdrop — 14% artwork wash, full-height paper/wash gradient,
         // and ONE screen-level Aura layer behind all content.
         PlayerArtWash(active?.artwork.orEmpty())
@@ -1615,12 +1695,7 @@ fun PlayerScreen(
                 toastController.show("NO CAST DEVICES NEARBY", "desktop-outline")
             }
             FootButton("SHARE", "player-share-btn", "\u2197") {
-                val track = active
-                if (track != null) {
-                    onShare("NOW PLAYING \u00B7 ${track.title} \u2014 ${track.artist}")
-                } else {
-                    toastController.show("NOTHING PLAYING TO SHARE", "information-circle-outline")
-                }
+                startShare()
             }
             FootButton("SAVE", "player-save-btn", "\u2193") {
                 val track = active
