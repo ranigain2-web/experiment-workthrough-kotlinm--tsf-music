@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 14:34 UTC`
+- **Last updated (UTC):** `2026-12-20 14:51 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -407,3 +407,65 @@ Behavior source of truth: `src/ai/mindbeat.ts` `stats()` (`1592-1648`) and
 
 **Blockers:** none in-lane. App navigation/wiring into `:app` remains runner/integration.
 **Next bounded task:** none open in lane `ui-ai`; await a fresh lane issue.
+
+## 10. F21 Stats visual-fidelity closure (2026-12-20 14:51 UTC)
+
+Local commit: `b56a3cbea2a612d94cc1cd27aed38ba1c7b4ed63` (`F21: finish Stats presentation fidelity`).
+Behavior source of truth: `src/screens/StatsScreen.tsx`, `src/components/RadarChart.tsx`,
+`src/components/RewindCards.tsx`, `src/share/cardSpec.ts`, `src/components/Artwork.tsx`.
+
+- [x] **Rewind card spec + share** (`Wrapped.kt`): `WrappedCardSpec`, `wrappedCardLines`,
+      `wrappedShareText` port the closed five-card sequence byte-for-byte — en-US grouped
+      numbers, `MMM d` local dates, aura `_`→space label, honest `nothing filed yet` /
+      `SLEEP IS SACRED` / `no 12–4am listening on file` / `no active-day streak` fallbacks,
+      optional share lines, and the same deterministic text for every card.
+- [x] **Stats display helpers** (`StatsLogic.kt`): `formatStatsMinutes` (`N min` under 60,
+      `Xh Ym` / `Xh`), JS `Math.round` skip percent with non-finite guard,
+      singular/plural `statsStreamsLabel`, ASCII word-initials `statsInitials` (two word
+      starts, non-ASCII names fall back to the music glyph), Time Machine year/long-date
+      title/sub/top-3 track line and decade-button labels (`DIALING THE DECADE…` /
+      `PLAY THE SOUND OF <year>` / `PLAY THE SOUND OF A DECADE`).
+- [x] **Radar render** (`Radar.kt` + `StatsScreen.kt`): `RADAR_AXIS_LABELS`,
+      `radarAxisValues`, `radarChartGeometry`, `radarLabelPlacement`; the screen now renders
+      the real six-spoke frame, data polygon edges/dots and pinned axis labels through the
+      locked `radarGeometry`, wires SHARE to `radarShareText`, and keeps unavailable/all-zero
+      states caption-only (no fake chart).
+- [x] **StatsScreen fidelity** (`StatsScreen.kt`, all additions defaulted so existing callers
+      and test tags stay source-compatible): five rewind cards with per-card SHARE and exact
+      three-state copy; top artists with rank, 44dp initials artwork, pluralized plays,
+      trophy only on rank 1 and empty-profile copy; top songs section (hidden when empty)
+      with rank/title/artist·plays rows and `onPlayTopTracks(queue, index)` full-queue seam;
+      Time Machine card with year/date, rounded minutes, top-3 tracks, decade radio busy lock,
+      honest null-history copy and loading-hidden state; audit minutes/skip-percent use the
+      new helpers.
+- [x] **Tests**: new `StatsFidelityTest` (7 JUnit5 purity locks) and
+      `StatsFidelityPresentationTest` (14 Robolectric Compose tests covering radar geometry/
+      labels/share, unavailable/zero chart, rewind 5 cards/share/empty vs unavailable,
+      audit formatting, top artists rank/initials/plays/trophy/empty, top songs rows/callback,
+      Time Machine data/empty/loading and busy decade lock).
+- [x] **Red/Green TDD**: targeted Red run initially failed to compile on missing new symbols
+      and `@Composable` test helper, then failed assertions until implementation was added;
+      three initial test expectations were corrected after re-reading TS truth (word initials
+      `Arijit Singh & Pritam` → `AS`, radar center is `size/2 = 120`, label placement uses
+      actual frame vertices) — no production code was bent to wrong expectations.
+
+**Verification (real output):**
+- Targeted Green: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.StatsFidelityTest" --tests "com.tsf.music.feature.ai.StatsFidelityPresentationTest" --no-daemon` → BUILD SUCCESSFUL.
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → BUILD SUCCESSFUL, **123 / 123 tests, 0 failed, 0 skipped** across 18 XML reports (was 102).
+- Full gate: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → BUILD SUCCESSFUL, **335 actionable tasks**, EXIT 0, debug APK assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **764 passed / 764 total**, 0 failed / 0 skipped across 120 XML reports, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` + this handoff; no new catches, `TODO`/`FIXME`, `NotImplementedError`, RNG, or stubs; `git diff --check` clean. No shared files or other lanes touched.
+
+**Blockers:** none in-lane. App navigation/wiring into `:app` remains runner/integration.
+
+**Known remaining gaps (next bounded audit, not claimed complete here):**
+- `TasteScreen.kt`: TS `BLENDING…` busy label / double-submit guard for blend creation and
+  unconditional genre/language section headings were not reconciled in this slice.
+- `WireScreen.kt`: wire dispatch result track rows and photo/hatch artwork parity were not
+  reconciled in this slice.
+- Adaptive layout: only Taste/Premium currently use `AiResponsive`; remaining screens'
+  WindowSizeClass adaptation still needs audit against F12.
+
+**Next bounded task:** close the TasteScreen busy-state/copy and ai-screen adaptive gaps
+above with Red/Green tests, then audit WireScreen dispatch result artwork/rows; keep all
+changes inside `native/feature/ai/` and update this handoff.
