@@ -12,6 +12,7 @@ import java.util.logging.Handler
 import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
+import kotlinx.coroutines.runBlocking
 
 /**
  * G8 — defensive, observable failure handling. Best-effort provider work
@@ -60,6 +61,28 @@ class BestEffortFailureTest {
 
         assertEquals(listOf("image.prewarm", "image.prewarm"), seen)
         assertEquals(2, imagePrewarmSize())
+    }
+
+    @Test
+    @DisplayName("G8: artist autocomplete fallback reports stage and keeps the honest empty result")
+    fun g8ArtistAutocompleteFailureReported() = runBlocking {
+        clearArtistCachesForTests()
+        val seen = ArrayList<Pair<String, Throwable>>()
+        NetworkRuntime.onBestEffortFailure = { stage, cause -> seen.add(stage to cause) }
+        val boom = IllegalStateException("autocomplete down")
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            if (url.contains("autocomplete.get")) throw boom
+            FetchResponse(200, """{"results":[]}""")
+        }
+        try {
+            assertEquals("", lookupArtistPhoto("Zz G8 No Photo Artist"))
+            assertEquals(1, seen.size)
+            assertEquals("artist.autocompleteImage", seen[0].first)
+            assertEquals(IllegalStateException::class.java, seen[0].second::class.java)
+            assertEquals(boom.message, seen[0].second.message)
+        } finally {
+            clearArtistCachesForTests()
+        }
     }
 
     @Test

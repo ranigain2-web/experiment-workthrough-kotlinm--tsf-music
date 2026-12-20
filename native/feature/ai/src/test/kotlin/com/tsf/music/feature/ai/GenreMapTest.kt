@@ -12,6 +12,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import kotlin.math.hypot
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 
 class GenreMapTest {
 
@@ -283,5 +287,57 @@ class GenreMapTest {
         val skipped = RecordingSource(searchResult = "should-not-run")
         assertEquals("", probeGenreArt(cache, "known-miss", skipped))
         assertTrue(skipped.calls.isEmpty(), "known miss is never re-probed")
+    }
+
+    @Test
+    @DisplayName("F26 · art probe search/artist failures are reported at FINE with their causes")
+    fun artProbeFailuresAreReported() = runBlocking {
+        class FailingSource(
+            val searchFailure: Throwable? = null,
+            val artistFailure: Throwable? = null,
+        ) : GenreArtSource {
+            override suspend fun searchArt(query: String, limit: Int): String? {
+                searchFailure?.let { throw it }
+                return ""
+            }
+
+            override suspend fun artistArt(genre: String, limit: Int): String? {
+                artistFailure?.let { throw it }
+                return null
+            }
+        }
+
+        val logger = Logger.getLogger("com.tsf.music.feature.ai.best-effort")
+        val records = ArrayList<LogRecord>()
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) { records.add(record) }
+            override fun flush() {}
+            override fun close() {}
+        }
+        val oldLevel = logger.level
+        logger.level = Level.FINE
+        logger.addHandler(handler)
+        try {
+            val searchBoom = IllegalStateException("search down")
+            val searchCache = LinkedHashMap<String, String>()
+            assertEquals("", probeGenreArt(searchCache, "rock", FailingSource(searchFailure = searchBoom)))
+            assertEquals(1, records.size)
+            assertEquals(Level.FINE, records[0].level)
+            assertTrue(records[0].message.contains("genre.art.search"))
+            assertTrue(records[0].thrown === searchBoom)
+            assertTrue(searchCache.containsKey("rock"))
+
+            val artistBoom = IllegalStateException("artist down")
+            val artistCache = LinkedHashMap<String, String>()
+            assertEquals("", probeGenreArt(artistCache, "sleep", FailingSource(artistFailure = artistBoom)))
+            assertEquals(2, records.size)
+            assertEquals(Level.FINE, records[1].level)
+            assertTrue(records[1].message.contains("genre.art.artistFallback"))
+            assertTrue(records[1].thrown === artistBoom)
+            assertTrue(artistCache.containsKey("sleep"))
+        } finally {
+            logger.removeHandler(handler)
+            logger.level = oldLevel
+        }
     }
 }

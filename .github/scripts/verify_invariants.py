@@ -3,17 +3,27 @@
 Deterministic Anti-Cheat & Invariant Telemetry Gate for TSF-MUSIC Native Kotlin Port.
 
 Runs after `./gradlew testDebugUnitTest assembleDebug` and BEFORE git push:
-  1. Scans native/**/src/main/**/*.kt for forbidden stubs (`TODO(`, `NotImplementedError`,
-     empty `catch (...) {}`) and forbidden `Random` usage in `:core:mindbeat` / `:core:audio`.
-  2. Parses real JUnit XML test results under `native/**/build/test-results/**/*.xml`
-     and matches passing test names against the exact 220 invariant IDs in
-     `docs/native-port/INVARIANTS.md`.
-  3. Writes `/tmp/invariant-report.json` and `/tmp/invariant-summary.md`, and optionally
-     updates the live telemetry block in `WHATS_NOT_BUILT.md`.
+  1. Scans native/**/src/main/**/*.kt and native/**/src/main/**/*.js for
+     forbidden stubs (`TODO(`, `TODO:`, `FIXME`, `NotImplementedError`), a
+     one-line `Boolean = false` production stub, forbidden `Random` usage in
+     `:core:mindbeat`/`:core:audio`, and silent catch blocks (brace-aware, so
+     nested braces, comments and strings are handled correctly).
+  2. Scans native/**/src/test/**/*.kt for vacuous/tautological assertions
+     (`assertTrue(true)`, `assertFalse(false)`, `assertEquals(x, x)`, ...).
+  3. Parses real JUnit XML test results under `native/**/build/test-results/**/*.xml`,
+     matches passing test names against the exact 220 invariant IDs in
+     `docs/native-port/INVARIANTS.md`, and only credits an ID when the matching
+     test source exists and has at least one real assertion (directly or through
+     an assertion helper). The test evidence for every credited ID is written to
+     `--map-json` (default `/tmp/invariant-map.json`) and embedded in the report
+     JSON under `invariant_map`.
+  4. Writes `/tmp/invariant-report.json` and `/tmp/invariant-summary.md`, and
+     optionally updates the live telemetry block in `WHATS_NOT_BUILT.md`.
 
 Exit codes:
   0 = clean (or `native/` not yet scaffolded)
-  1 = anti-cheat violation found (stubs, empty catch, or forbidden Random)
+  1 = anti-cheat violation, vacuous test assertion, failed JUnit test, or no
+      JUnit test cases found
 """
 
 import argparse
@@ -69,14 +79,105 @@ def strip_line_comment(line: str) -> str:
     return line[:idx] if idx != -1 else line
 
 
-def scan_kotlin_anti_cheat(native_dir: Path) -> list[dict]:
+def mask_code(text: str, js: bool = False) -> str:
+    """Replace comment and string contents with spaces while preserving offsets/newlines."""
+    out = list(text)
+    n = len(text)
+
+    def blank(start: int, end: int) -> None:
+        for k in range(start, min(end, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = i
+            while j < n and text[j] != "\n":
+                j += 1
+            blank(i, j)
+            i = j
+        elif c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = i + 2
+            while j + 1 < n and not (text[j] == "*" and text[j + 1] == "/"):
+                j += 1
+            j = min(n, j + 2)
+            blank(i, j)
+            i = j
+        elif not js and text.startswith('"""', i):
+            j = i + 3
+            while j < n and not text.startswith('"""', j):
+                j += 1
+            j = min(n, j + 3)
+            blank(i, j)
+            i = j
+        elif c in ('"', "'") or (js and c == "`"):
+            quote = c
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    j += 1
+                    break
+                if text[j] == "\n" and quote != "`":
+                    break
+                j += 1
+            blank(i, j)
+            i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
+def find_balanced_end(masked: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    for i in range(open_idx, len(masked)):
+        if masked[i] == open_ch:
+            depth += 1
+        elif masked[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(masked) - 1
+
+
+def find_silent_catches(text: str, js: bool = False) -> list[dict]:
+    """Brace-aware silent-catch detector (handles nested braces/comments/strings)."""
+    masked = mask_code(text, js)
+    out: list[dict] = []
+    for m in re.finditer(r"\bcatch\b", masked):
+        i = m.end()
+        while i < len(masked) and masked[i].isspace():
+            i += 1
+        if i < len(masked) and masked[i] == "(":
+            close = find_balanced_end(masked, i, "(", ")")
+            i = close + 1
+            while i < len(masked) and masked[i].isspace():
+                i += 1
+        if i >= len(masked) or masked[i] != "{":
+            continue
+        close_brace = find_balanced_end(masked, i, "{", "}")
+        body = masked[i + 1 : close_brace]
+        if body.replace(";", "").strip() == "":
+            lineno = text[: m.start()].count("\n") + 1
+            snippet = " ".join(text[m.start() : min(len(text), close_brace + 1)].split())[:120]
+            out.append({"line": lineno, "snippet": snippet})
+    return out
+
+
+def scan_main_source_anti_cheat(native_dir: Path) -> list[dict]:
     violations: list[dict] = []
     if not native_dir.exists():
         return violations
 
     kt_files = sorted(native_dir.glob("**/src/main/**/*.kt"))
-    for path in kt_files:
+    js_files = sorted(native_dir.glob("**/src/main/**/*.js"))
+    for path in kt_files + js_files:
         rel = path.as_posix()
+        is_js = path.suffix == ".js"
         text = path.read_text(encoding="utf-8", errors="ignore")
         lines = text.splitlines()
 
@@ -116,32 +217,269 @@ def scan_kotlin_anti_cheat(native_dir: Path) -> list[dict]:
                 if re.search(r"\b(kotlin\.random\.Random|java\.util\.Random|ThreadLocalRandom)\b", code):
                     violations.append({"file": rel, "line": lineno, "rule": "DETERMINISM_NO_RANDOM", "snippet": raw_line.strip()[:120]})
 
-        # Catch bodies containing only whitespace and/or comments are silent
-        # failures, even though a regex for literally `{}` would pass them.
-        for m in re.finditer(r"catch\s*\([^)]*\)\s*\{([^}]*)\}", text, re.S):
-            body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
-            body = re.sub(r"//[^\n]*", "", body)
-            if body.strip() == "":
-                lineno = text[: m.start()].count("\n") + 1
-                violations.append({
-                    "file": rel,
-                    "line": lineno,
-                    "rule": "NO_SILENT_CATCH",
-                    "snippet": " ".join(m.group(0).split())[:120],
-                })
+        # Catch bodies containing only whitespace/comments/semicolons are silent
+        # failures; brace-aware scanning catches nested blocks too.
+        for hit in find_silent_catches(text, js=is_js):
+            violations.append({
+                "file": rel,
+                "line": hit["line"],
+                "rule": "NO_SILENT_CATCH",
+                "snippet": hit["snippet"],
+            })
 
     return violations
 
 
-def parse_junit_results(native_dir: Path, canonical_ids: set[str]) -> dict:
+def split_top_level_args(args: str) -> list[str]:
+    out: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in args:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def is_vacuous_assertion(fn: str, args_masked: str) -> bool:
+    parts = split_top_level_args(args_masked)
+    if fn in ("assertTrue", "assertFalse"):
+        if not parts:
+            return False
+        val = parts[-1].strip()
+        return (fn == "assertTrue" and val == "true") or (fn == "assertFalse" and val == "false")
+    if fn == "assertEquals" and len(parts) >= 2:
+        expected, actual = parts[-2].strip(), parts[-1].strip()
+        if expected and expected == actual and re.fullmatch(
+            r"[A-Za-z_][\w.]*|\d+L?|true|false|null",
+            expected,
+        ):
+            return True
+    if fn == "assertNull" and parts and parts[-1].strip() == "null":
+        return True
+    if fn == "assertNotNull" and parts and parts[-1].strip() in ("true", "1", "1L"):
+        return True
+    return False
+
+
+def assertion_calls(masked_body: str) -> list[dict]:
+    calls: list[dict] = []
+    for m in re.finditer(r"\b(assert[A-Za-z0-9_]*|verify|fail)\s*\(", masked_body):
+        # Ignore local helper declarations (`fun assertFoo(...)`) themselves.
+        prefix = masked_body[max(0, m.start() - 16) : m.start()]
+        if re.search(r"\bfun\s+$", prefix):
+            continue
+        open_idx = m.end() - 1
+        close_idx = find_balanced_end(masked_body, open_idx, "(", ")")
+        args = masked_body[open_idx + 1 : close_idx]
+        calls.append({
+            "fn": m.group(1),
+            "start": m.start(),
+            "args": args,
+            "vacuous": is_vacuous_assertion(m.group(1), args),
+        })
+    return calls
+
+
+def find_annotations_start(mtext: str, fun_start: int, lower: int) -> int:
+    k = fun_start
+    while True:
+        while k > lower and mtext[k - 1].isspace():
+            k -= 1
+        if k <= lower:
+            break
+        if mtext[k - 1] == ")":
+            depth = 0
+            j = k - 1
+            while j >= lower:
+                if mtext[j] == ")":
+                    depth += 1
+                elif mtext[j] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if j <= lower:
+                break
+            e = j
+            while e > lower and (mtext[e - 1].isalnum() or mtext[e - 1] == "_"):
+                e -= 1
+            if e == j or e <= lower or mtext[e - 1] != "@":
+                break
+            k = e - 1
+        else:
+            e = k
+            while e > lower and (mtext[e - 1].isalnum() or mtext[e - 1] == "_"):
+                e -= 1
+            if e == k or e <= lower or mtext[e - 1] != "@":
+                break
+            k = e - 1
+    return k
+
+
+def extract_test_sources(native_dir: Path) -> list[dict]:
+    """Extract test methods/helpers (class, display name, body offsets) from Kotlin test files."""
+    methods: list[dict] = []
+    if not native_dir.exists():
+        return methods
+
+    for path in sorted(native_dir.glob("**/src/test/**/*.kt")):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        mtext = mask_code(text)
+        rel = path.as_posix()
+        pm = re.search(r"^\s*package\s+([\w.]+)", mtext, re.M)
+        pkg = pm.group(1) if pm else ""
+
+        seen_fun_positions: set[int] = set()
+        for cm in re.finditer(r"\b(?:class|object)\s+(\w+)", mtext):
+            cls = cm.group(1)
+            body_open = mtext.find("{", cm.end())
+            if body_open == -1:
+                continue
+            body_close = find_balanced_end(mtext, body_open, "{", "}")
+            decls: list[dict] = []
+            for fm in re.finditer(r"\bfun\s+(?:<[^>]+>\s*)?(\w+)\s*\(", mtext[body_open + 1 : body_close + 1]):
+                fs = body_open + 1 + fm.start()
+                if fs in seen_fun_positions:
+                    continue
+                seen_fun_positions.add(fs)
+                rel_prefix = mtext[body_open + 1 : fs]
+                depth = rel_prefix.count("{") - rel_prefix.count("}")
+                if depth != 0:
+                    continue
+                ann_start = find_annotations_start(mtext, fs, body_open + 1)
+                decls.append({
+                    "class": cls,
+                    "package": pkg,
+                    "name": fm.group(1),
+                    "fun_start": fs,
+                    "ann_start": ann_start,
+                    "file": rel,
+                })
+            decls.sort(key=lambda d: d["fun_start"])
+            for idx, d in enumerate(decls):
+                end = decls[idx + 1]["ann_start"] if idx + 1 < len(decls) else body_close
+                ann_masked = mtext[d["ann_start"] : d["fun_start"]]
+                ann_orig = text[d["ann_start"] : d["fun_start"]]
+                dm = re.search(r'@DisplayName\s*\(\s*"((?:[^"\\]|\\.)*)"\s*\)', ann_orig)
+                display = dm.group(1) if dm else None
+                if display is not None:
+                    display = display.replace('\\"', '"').replace("\\\\", "\\")
+                methods.append({
+                    "class": d["class"],
+                    "package": d["package"],
+                    "name": d["name"],
+                    "display": display,
+                    "is_test": bool(re.search(r"@Test\b", ann_masked)),
+                    "body": text[d["fun_start"] : end],
+                    "body_masked": mtext[d["fun_start"] : end],
+                    "body_offset": d["fun_start"],
+                    "file": rel,
+                    "text": text,
+                })
+    return methods
+
+
+def scan_test_sources(native_dir: Path, source_methods: list[dict]) -> tuple[list[dict], dict]:
+    """Detect vacuous assertions and compute asserting helpers/tests."""
+    violations: list[dict] = []
+    for m in source_methods:
+        calls = assertion_calls(m["body_masked"])
+        for c in calls:
+            if not c["vacuous"]:
+                continue
+            abs_offset = m["body_offset"] + c["start"]
+            lineno = m["text"][:abs_offset].count("\n") + 1
+            line = m["text"].splitlines()[lineno - 1].strip() if m["text"] else ""
+            violations.append({
+                "file": m["file"],
+                "line": lineno,
+                "rule": "NO_VACUOUS_ASSERTION",
+                "snippet": f"{m['class']}.{m['name']}: {line[:100]}",
+            })
+
+    # A helper/fun asserts if it has a direct real assertion or calls another
+    # asserting helper. This keeps helpers like assertCancelled/expectCancellation
+    # honest without counting a name alone.
+    asserting_names: set[str] = set()
+    for m in source_methods:
+        calls = assertion_calls(m["body_masked"])
+        if any(not c["vacuous"] for c in calls):
+            asserting_names.add(m["name"])
+            m["has_real_assertion"] = True
+        else:
+            m["has_real_assertion"] = False
+
+    for _ in range(4):
+        changed = False
+        for m in source_methods:
+            if m.get("has_real_assertion"):
+                continue
+            body = m["body_masked"]
+            for name in asserting_names:
+                if re.search(r"\b" + re.escape(name) + r"\s*(?:\(|\{)", body):
+                    m["has_real_assertion"] = True
+                    asserting_names.add(m["name"])
+                    changed = True
+                    break
+        if not changed:
+            break
+    return violations, {m["class"] + "." + m["name"]: bool(m.get("has_real_assertion")) for m in source_methods}
+
+
+def parse_junit_results(
+    native_dir: Path,
+    canonical_ids: set[str],
+    source_methods: list[dict],
+) -> dict:
     total = 0
     failed = 0
     skipped = 0
     verified_ids: set[str] = set()
+    invariant_map: dict[str, list[dict]] = {}
+    rejected_credits: list[dict] = []
     xml_files = sorted(glob.glob(str(native_dir / "**" / "build" / "test-results" / "**" / "*.xml"), recursive=True))
     # Android library modules emit the SAME tests under both `test` and
     # `testDebugUnitTest`; count each (class, method) once (issue #11).
     seen_cases: set[tuple[str, str]] = set()
+
+    lookup: dict[tuple[str, str, str], dict] = {}
+    for m in source_methods:
+        if not m["is_test"]:
+            continue
+        pkg = m["package"]
+        cls = m["class"]
+        lookup[(pkg, cls, m["name"])] = m
+        lookup[(pkg, cls, m["name"] + "()")] = m
+        if m["display"]:
+            lookup[(pkg, cls, "display:" + m["display"])] = m
+
+    def find_test_source(classname: str, test_name: str) -> dict | None:
+        parts = classname.split(".")
+        if len(parts) < 2:
+            return None
+        pkg = ".".join(parts[:-1])
+        cls = parts[-1].split("$")[0]
+        m = (
+            lookup.get((pkg, cls, "display:" + test_name))
+            or lookup.get((pkg, cls, test_name))
+            or lookup.get((pkg, cls, test_name.rstrip("()")))
+        )
+        if m is None and "$" in parts[-1]:
+            m = (
+                lookup.get((pkg, cls, "display:" + test_name))
+                or lookup.get((pkg, cls, test_name))
+            )
+        return m
 
     for xml_file in xml_files:
         try:
@@ -151,7 +489,9 @@ def parse_junit_results(native_dir: Path, canonical_ids: set[str]) -> dict:
             continue
 
         for tc in root.iter("testcase"):
-            key = (tc.attrib.get("classname", ""), tc.attrib.get("name", ""))
+            classname = tc.attrib.get("classname", "")
+            test_name = tc.attrib.get("name", "")
+            key = (classname, test_name)
             if key in seen_cases:
                 continue
             seen_cases.add(key)
@@ -164,14 +504,44 @@ def parse_junit_results(native_dir: Path, canonical_ids: set[str]) -> dict:
             if has_skip:
                 skipped += 1
                 continue
-            # Passing test: extract any canonical invariant IDs from name or classname
-            combined = f"{tc.attrib.get('classname', '')} {tc.attrib.get('name', '')}"
-            # Trailing '/' is excluded so "C3/C1 support" no longer credits C3.
-            for match in re.findall(r"(?<![A-Za-z0-9])([A-G]\d+)(?![A-Za-z0-9/])", combined):
+            # Passing test: extract canonical invariant IDs from name/classname.
+            combined = f"{classname} {test_name}"
+            ids = re.findall(r"(?<![A-Za-z0-9])([A-G]\d+)(?![A-Za-z0-9/])", combined)
+            if not ids:
+                continue
+            source = find_test_source(classname, test_name)
+            for match in ids:
                 if match in REVERTED_IDS:
                     continue
-                if not canonical_ids or match in canonical_ids:
-                    verified_ids.add(match)
+                if canonical_ids and match not in canonical_ids:
+                    continue
+                if source is None:
+                    rejected_credits.append({
+                        "id": match,
+                        "class": classname,
+                        "test": test_name,
+                        "reason": "no_matching_test_source",
+                    })
+                    continue
+                if not source.get("has_real_assertion"):
+                    rejected_credits.append({
+                        "id": match,
+                        "class": classname,
+                        "test": test_name,
+                        "source": source["file"],
+                        "reason": "test_has_no_real_assertion",
+                    })
+                    continue
+                verified_ids.add(match)
+                evidence = invariant_map.setdefault(match, [])
+                item = {
+                    "class": classname,
+                    "test": test_name,
+                    "method": source["name"],
+                    "source": source["file"],
+                }
+                if item not in evidence:
+                    evidence.append(item)
 
     passed = max(0, total - failed - skipped)
     return {
@@ -181,6 +551,8 @@ def parse_junit_results(native_dir: Path, canonical_ids: set[str]) -> dict:
         "failed": failed,
         "skipped": skipped,
         "verified_ids": sorted(verified_ids),
+        "invariant_map": {k: invariant_map[k] for k in sorted(invariant_map)},
+        "rejected_credits": rejected_credits,
     }
 
 
@@ -250,22 +622,28 @@ def main() -> int:
     parser.add_argument("--tracker-doc", default=str(TRACKER_DOC))
     parser.add_argument("--update-dashboard", action="store_true")
     parser.add_argument("--report-json", default="/tmp/invariant-report.json")
+    parser.add_argument("--map-json", default="/tmp/invariant-map.json")
     parser.add_argument("--summary-md", default="/tmp/invariant-summary.md")
     args = parser.parse_args()
 
     native_dir = Path(args.native_dir)
     canonical_ids = load_canonical_invariants(Path(args.invariants_doc))
-    violations = scan_kotlin_anti_cheat(native_dir)
-    junit = parse_junit_results(native_dir, canonical_ids)
+    source_methods = extract_test_sources(native_dir)
+    test_violations, _ = scan_test_sources(native_dir, source_methods)
+    violations = scan_main_source_anti_cheat(native_dir) + test_violations
+    junit = parse_junit_results(native_dir, canonical_ids, source_methods)
     summary_md = build_summary_md(canonical_ids, junit, violations)
 
     report = {
         "canonical_count": len(canonical_ids),
         "verified_count": len(junit["verified_ids"]),
         "junit": junit,
+        "invariant_map": junit["invariant_map"],
+        "rejected_credits": junit["rejected_credits"],
         "violations": violations,
     }
     Path(args.report_json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    Path(args.map_json).write_text(json.dumps(junit["invariant_map"], indent=2) + "\n", encoding="utf-8")
     Path(args.summary_md).write_text(summary_md + "\n", encoding="utf-8")
 
     print(summary_md)
@@ -275,6 +653,9 @@ def main() -> int:
 
     if native_dir.exists() and junit["total"] == 0:
         print("ANTI-CHEAT GATE FAILED: no JUnit test cases were found.", file=sys.stderr)
+        return 1
+    if junit["failed"] > 0:
+        print(f"\nANTI-CHEAT GATE FAILED: {junit['failed']} JUnit test(s) failed.", file=sys.stderr)
         return 1
     if violations:
         print(f"\nANTI-CHEAT GATE FAILED: {len(violations)} violation(s) detected.", file=sys.stderr)

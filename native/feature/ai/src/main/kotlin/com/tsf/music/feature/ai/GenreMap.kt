@@ -8,6 +8,14 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sqrt
+import java.util.logging.Level
+import java.util.logging.Logger
+
+private val genreBestEffortLogger: Logger = Logger.getLogger("com.tsf.music.feature.ai.best-effort")
+
+private fun reportGenreArtFailure(stage: String, cause: Throwable) {
+    genreBestEffortLogger.log(Level.FINE, "best-effort genre art failure: $stage", cause)
+}
 
 /** Pure port of `src/ai/genreExplorer.ts` (F26) — deterministic, no network, no Random. */
 data class GenreBubble(
@@ -240,13 +248,15 @@ suspend fun probeGenreArt(
                 source.artistArt(genre, 1).orEmpty()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (t: Exception) {
+                reportGenreArtFailure("genre.art.artistFallback", t)
                 ""
             }
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (t: Exception) {
+        reportGenreArtFailure("genre.art.search", t)
         art = ""
     }
     storeGenreArt(cache, genre, art)

@@ -37,6 +37,7 @@ data class LyricsEntry(
 
 private val cache = LinkedHashMap<String, LyricsEntry>()
 private val inFlight = HashMap<String, Deferred<LyricsEntry>>()
+private val inFlightLock = Any()
 private val netScope = CoroutineScope(Dispatchers.Default)
 
 private fun lruGet(key: String, now: Long): LyricsEntry? {
@@ -132,13 +133,15 @@ private suspend fun resolveBoth(
     val now = NetworkRuntime.nowMs()
     val cached = lruGet(key, now)
     if (cached != null) return cached
-    inFlight[key]?.let { return it.await() }
-    val deferred = netScope.async {
-        val entry = fetchBoth(title, artist, signal)
-        if (signal?.aborted != true) lruSet(key, entry)
-        entry
+    // Check-and-insert the single-flight slot atomically: two concurrent
+    // callers (plain + synced) must share one fetch even under heavy load.
+    val deferred = synchronized(inFlightLock) {
+        inFlight[key] ?: netScope.async {
+            val entry = fetchBoth(title, artist, signal)
+            if (signal?.aborted != true) lruSet(key, entry)
+            entry
+        }.also { inFlight[key] = it }
     }
-    inFlight[key] = deferred
     try {
         return deferred.await()
     } catch (e: CancellationException) {
@@ -146,7 +149,9 @@ private suspend fun resolveBoth(
     } catch (_: Throwable) {
         return LyricsEntry(NetworkRuntime.nowMs(), null, null)
     } finally {
-        if (inFlight[key] === deferred) inFlight.remove(key)
+        synchronized(inFlightLock) {
+            if (inFlight[key] === deferred) inFlight.remove(key)
+        }
     }
 }
 
@@ -173,9 +178,11 @@ private data class OriginCacheEntry(val at: Long, val origin: LyricOrigin?)
 private val originCache = BoundedLruMap<String, OriginCacheEntry>(ORIGIN_CACHE_CAP)
 
 fun clearLrclibCachesForTests() {
-    cache.clear()
-    inFlight.clear()
-    originCache.clear()
+    synchronized(inFlightLock) {
+        cache.clear()
+        inFlight.clear()
+        originCache.clear()
+    }
 }
 
 suspend fun searchLyricByFragment(

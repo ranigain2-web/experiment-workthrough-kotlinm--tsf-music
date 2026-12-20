@@ -212,7 +212,8 @@ private suspend fun autocompleteArtistImage(name: String): String {
         if (hit != null) sanitizeArtistImage(hit.str("image")) else ""
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        NetworkRuntime.bestEffortFailure("artist.autocompleteImage", t)
         ""
     }
 }

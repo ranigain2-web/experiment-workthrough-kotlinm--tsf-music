@@ -279,22 +279,26 @@ class LrclibCacheTest {
     @Test
     @DisplayName("A19: concurrent identical lookups share one in-flight fetch and clear the slot")
     fun a19InFlightDedupe() = runBlocking {
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        var calls = 0
-        NetworkRuntime.fetchImpl = FetchFn { _, _, _ ->
-            calls += 1
-            entered.complete(Unit)
-            release.await()
-            FetchResponse(200, "[${lrclibRow(plain = "shared plain", synced = "[00:01.00] shared synced")}]")
-        }
         val scope = CoroutineScope(Dispatchers.Default)
-        val a = scope.async { fetchPlainLyrics("Dedupe Song", "Artist") }
-        val b = scope.async { fetchSyncedLyrics("Dedupe Song", "Artist") }
-        entered.await()
-        release.complete(Unit)
-        assertEquals("shared plain", a.await())
-        assertEquals("[00:01.00] shared synced", b.await())
-        assertEquals(1, calls, "one catalog call served both shapes")
+        // Repeat with fresh keys to exercise the check-and-insert race under load.
+        for (round in 0 until 12) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var calls = 0
+            val title = "Dedupe Song $round"
+            NetworkRuntime.fetchImpl = FetchFn { _, _, _ ->
+                calls += 1
+                entered.complete(Unit)
+                release.await()
+                FetchResponse(200, "[${lrclibRow(plain = "shared plain $round", synced = "[00:01.00] shared synced $round")}]")
+            }
+            val a = scope.async { fetchPlainLyrics(title, "Artist") }
+            val b = scope.async { fetchSyncedLyrics(title, "Artist") }
+            entered.await()
+            release.complete(Unit)
+            assertEquals("shared plain $round", a.await())
+            assertEquals("[00:01.00] shared synced $round", b.await())
+            assertEquals(1, calls, "round $round: one catalog call served both shapes")
+        }
     }
 }
