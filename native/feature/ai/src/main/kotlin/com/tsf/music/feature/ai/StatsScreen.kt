@@ -119,6 +119,8 @@ fun StatsScreen(
     onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
     /** Awaited rewind-card share seam; sync callers keep using [onShareRewind]. */
     onShareRewindAsync: suspend (String) -> Unit = { onShareRewind(it) },
+    /** Top-bar back seam (TS `nav.goBack()`); defaulted for existing callers. */
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -131,10 +133,13 @@ fun StatsScreen(
             .verticalScroll(rememberScrollState())
             .padding(PulseTokens.SPACING_LG.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(7.dp).background(PulseColors.orange))
-            Spacer(Modifier.size(8.dp))
-            MonoText("THE 30-DAY AUDIT", color = PulseColors.ink60, bold = true, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Brutal(onClick = onBack, shadow = 0.dp, modifier = Modifier.size(38.dp).testTag("stats-back")) {
+                MonoText("←", color = PulseColors.ink, bold = true)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                MonoText("THE 30-DAY AUDIT", color = PulseColors.ink60, bold = true)
+            }
             Brutal(onClick = onOpenTaste, shadow = 0.dp, modifier = Modifier.size(38.dp).testTag("stats-taste")) {
                 MonoText("◎", color = PulseColors.ink)
             }
@@ -225,42 +230,6 @@ fun StatsScreen(
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     MonoText(STATS_RADAR_FOOT.format(audit?.streams ?: 0), color = PulseColors.ink40)
-                }
-            }
-        }
-
-        // The ledger's visible proof: 24 local-hour buckets, 30s+ streams only.
-        if (byHour != null && byHour.size == 24 && byHour.any { it > 0 }) {
-            Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
-            AiCard(Modifier.fillMaxWidth().testTag("stats-clock")) {
-                MonoText(STATS_CLOCK_TITLE, color = PulseColors.ink, bold = true)
-                MonoText(STATS_CLOCK_SUB, color = PulseColors.ink60)
-                Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
-                val peak = byHour.max()
-                Row(Modifier.fillMaxWidth()) {
-                    byHour.forEachIndexed { hour, count ->
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(statsClockHeight(count, peak).dp)
-                                    .background(if (statsClockNight(hour)) PulseColors.orange else PulseColors.acid)
-                                    .testTag("stats-clock-bar-$hour"),
-                            )
-                            if (hour % 6 == 0) {
-                                MonoText(
-                                    hour.toString(),
-                                    color = PulseColors.ink40,
-                                    modifier = Modifier.testTag("stats-clock-label-$hour"),
-                                )
-                            } else {
-                                Spacer(Modifier.height(12.dp))
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -444,6 +413,42 @@ fun StatsScreen(
                             fontSize = 16.sp,
                             modifier = Modifier.testTag("stats-artist-trophy-0"),
                         )
+                    }
+                }
+            }
+        }
+
+        // The ledger's visible proof: 24 local-hour buckets, 30s+ streams only.
+        if (byHour != null && byHour.size == 24 && byHour.any { it > 0 }) {
+            Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+            AiCard(Modifier.fillMaxWidth().testTag("stats-clock")) {
+                MonoText(STATS_CLOCK_TITLE, color = PulseColors.ink, bold = true)
+                MonoText(STATS_CLOCK_SUB, color = PulseColors.ink60)
+                Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
+                val peak = byHour.max()
+                Row(Modifier.fillMaxWidth()) {
+                    byHour.forEachIndexed { hour, count ->
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(statsClockHeight(count, peak).dp)
+                                    .background(if (statsClockNight(hour)) PulseColors.orange else PulseColors.acid)
+                                    .testTag("stats-clock-bar-$hour"),
+                            )
+                            if (hour % 6 == 0) {
+                                MonoText(
+                                    hour.toString(),
+                                    color = PulseColors.ink40,
+                                    modifier = Modifier.testTag("stats-clock-label-$hour"),
+                                )
+                            } else {
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
                     }
                 }
             }

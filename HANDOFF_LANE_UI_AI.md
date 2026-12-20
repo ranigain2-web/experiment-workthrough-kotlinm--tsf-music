@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 15:24 UTC`
+- **Last updated (UTC):** `2026-12-20 20:07 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -587,3 +587,27 @@ Behavior source of truth: `src/components/RewindCards.tsx` (one `busy` ref share
 **Blockers:** none in-lane. App wiring (`:app`) should pass async seams when it owns IO/share/toasts; sync seams remain source-compatible.
 
 **Next bounded task:** no open `lane:ui-ai` issues and no known in-lane gaps from §10–§15. Await a fresh lane issue; if the runner opens one, audit the remaining F IDs' app-level wiring only within the owning lane's allowed paths.
+
+## 16. F22/F21 Taste reset confirmation + Stats top-bar/clock parity (2026-12-20 20:07 UTC)
+
+**Commit:** `26277ae2c35698155b9432a527dc7626a9e8d29f` (`fix(ui-ai): confirm Taste reset and restore Stats back/dock order`). Bounded parity slice after the §15 audit; no lane issue was open, no WIP branch existed, and no push was performed.
+
+Behavior source of truth: `src/screens/TasteScreen.tsx` `resetProfile` (`Alert.alert('Reset taste model?', 'TSF AI forgets every artist, mood and daypart it learned. Your downloads, playlists and liked songs stay. Onboarding runs again on next launch.', [Cancel, Reset])`, only Reset runs `act(...)`) and `src/screens/StatsScreen.tsx` (top bar back chevron via `nav.goBack()`; listening clock renders after Top artists and before Top songs).
+
+- [x] **Taste reset confirmation gate** (`TasteScreen.kt`): the reset control now opens a Material3 `AlertDialog` with the verbatim TS title/body and `Cancel` / `Reset` actions (`taste-reset-dialog`, `taste-reset-cancel`, `taste-reset-confirm`). Cancel or dismiss closes without touching the model; Reset closes and runs `actions.onResetAsync()` through the existing shared `actionBusy` / `tasteActionSafely` path, so duplicate/artist actions remain locked while reset is in flight. Existing wired-callback test updated to confirm after opening.
+- [x] **Stats top-bar back seam** (`StatsScreen.kt`): added defaulted `onBack: () -> Unit = {}`; the top bar now mirrors TS with a 38dp `stats-back` Brutal back button on the left, centered `THE 30-DAY AUDIT` label, and the existing `stats-taste` fingerprint button on the right. Existing callers remain source-compatible.
+- [x] **Stats listening-clock order** (`StatsScreen.kt`): moved the 24-bar clock card from above Session Memory to after Top artists and before Top songs, matching the TS render order while preserving all prior card content/tags.
+- [x] **Red/Green TDD** (`TasteScreenTest.kt`, `StatsPresentationTest.kt`, `StatsFidelityPresentationTest.kt`): added `resetShowsExactTsAlertCopyAndCancelLeavesModelAlone`, `resetConfirmAwaitsAsyncSeamAndSharesBusy`, `topBarBackWiresAndShowsAuditLabel`, and `listeningClockSitsAfterTopArtistsAndBeforeTopSongs`. Red lane run: **161 tests completed, 5 failed** — reset fired without confirmation, reset dialog/confirm node missing, `stats-back` missing, and clock rendered before top artists. Green after implementation.
+- [x] **Self-audit:** diff touches only `native/feature/ai/` production/tests plus this handoff; no new catches, stubs, `TODO`/`FIXME`, `NotImplementedError`, RNG, shared contracts, build files, workflows, or other lanes; `git diff --check` clean.
+
+**Verification (real output, 2026-12-20 20:07 UTC):**
+- Red lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → **161 tests completed, 5 failed** (the four new behaviors + updated reset-callback expectation).
+- Green lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0**; **161 / 161 tests, 0 failed, 0 errors, 0 skipped** across 21 XML reports (was 157).
+- Full gate: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **GRADLE_EXIT=0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **861 passed / 861 total** (`0 failed`, `0 skipped` across 126 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+
+**Blockers:** none in-lane. App wiring (`:app`) should route `StatsScreen.onBack` to navigation and reset callbacks should continue to clear the onboarding flag; existing defaulted/sync seams remain source-compatible.
+
+**Known remaining minor differences (visual-only, not behavior):** Taste artist weight track still uses the feature-local orange `AiWeightBar` rather than TS's acid bar/ink border, Taste top bar has no 2px bottom rule, and Premium's hero/sound-button layout is close but not pixel-identical to TS. App wiring remains runner-owned.
+
+**Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue.
