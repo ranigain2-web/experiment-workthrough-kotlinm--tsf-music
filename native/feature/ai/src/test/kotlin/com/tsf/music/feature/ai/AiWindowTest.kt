@@ -4,6 +4,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,6 +28,7 @@ class AiWindowTest {
         }
         // Robolectric's default window is a compact phone; the host supplies
         // a real class plus the locked 2-column grid from :core:designsystem.
+        compose.onNodeWithTag("ai-responsive").assertIsDisplayed()
         compose.onNodeWithText("COMPACT/2").assertIsDisplayed()
     }
 

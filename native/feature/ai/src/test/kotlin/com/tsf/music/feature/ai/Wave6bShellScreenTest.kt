@@ -36,6 +36,7 @@ class Wave6bShellScreenTest {
             }
         }
 
+        compose.onNodeWithTag("ai-responsive").assertExists()
         compose.onNodeWithTag("premium-copy").assertIsDisplayed()
         compose.onNodeWithText(PREMIUM_HONEST_COPY).assertIsDisplayed()
         for (i in PREMIUM_FEATURES.indices) compose.onNodeWithTag("premium-feature-$i").assertExists()
@@ -53,6 +54,7 @@ class Wave6bShellScreenTest {
         compose.setContent {
             PulseTheme { GenreExplorerScreen(bubbles, { taps += it }, {}) }
         }
+        compose.onNodeWithTag("ai-responsive").assertExists()
         compose.onNodeWithTag("genre-map-viewport").assertIsDisplayed()
         compose.onNodeWithTag("genre-metal").assertExists()
         compose.onNodeWithTag("genre-lofi").performClick()
@@ -72,6 +74,7 @@ class Wave6bShellScreenTest {
                 )
             }
         }
+        compose.onNodeWithTag("ai-responsive").assertExists()
         compose.onNodeWithText(WIRE_HERO_KICKER).assertIsDisplayed()
         compose.onNodeWithTag("wire-vibe-input").assertIsDisplayed()
         for (i in WIRE_IDEAS.indices) compose.onNodeWithTag("wire-idea-$i").assertExists()
@@ -92,7 +95,7 @@ class Wave6bShellScreenTest {
         compose.setContent {
             PulseTheme {
                 WireScreen(
-                    prompt = "", onPromptChange = {}, busy = false, stage = 5,
+                    prompt = "night drive", onPromptChange = {}, busy = false, stage = 5,
                     result = result, sound = null, onRun = { actions += "run:$it" },
                     onShuffle = { actions += "shuffle" }, onSave = { actions += "save" },
                     onPlay = { actions += "play" }, onOpenStats = {},
@@ -103,7 +106,7 @@ class Wave6bShellScreenTest {
         compose.onNodeWithText("25 of 25 tracks", ignoreCase = true).assertExists()
         compose.onNodeWithTag("wire-idea-0").performScrollTo().performClick()
         compose.onNodeWithTag("wire-send").performScrollTo().performClick()
-        assertEquals(listOf("run:${WIRE_IDEAS[0]}", "run:"), actions.take(2))
+        assertEquals(listOf("run:${WIRE_IDEAS[0]}", "run:night drive"), actions.take(2))
         compose.onNodeWithTag("wire-shuffle").performScrollTo().performClick()
         compose.onNodeWithTag("wire-save").performScrollTo().performClick()
         compose.onNodeWithTag("wire-play").performScrollTo().performClick()
@@ -134,6 +137,7 @@ class Wave6bShellScreenTest {
                 )
             }
         }
+        compose.onNodeWithTag("ai-responsive").assertExists()
         compose.onNodeWithText("THE 30-DAY AUDIT", ignoreCase = true).assertExists()
         compose.onNodeWithTag("stats-rewind").assertExists()
         compose.onNodeWithTag("stats-audit-box").assertExists()
@@ -152,6 +156,7 @@ class Wave6bShellScreenTest {
         compose.setContent {
             PulseTheme { AIScreen(onBack = {}, onOpenWire = { opens++ }) }
         }
+        compose.onNodeWithTag("ai-responsive").assertExists()
         compose.onNodeWithTag("ai-deeplink-status").assertIsDisplayed()
         assertEquals("the thin route opens the Wire exactly once on entry", 1, opens)
         assertTrue(compose.onAllNodesWithTag("wire-vibe-input").fetchSemanticsNodes().isEmpty())

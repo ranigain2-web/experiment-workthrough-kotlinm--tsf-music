@@ -113,7 +113,7 @@ fun GenreExplorerScreen(
     }
     val currentHandleTap by rememberUpdatedState(handleGenreTap)
 
-    Column(
+    AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
             .background(PulseColors.paper)

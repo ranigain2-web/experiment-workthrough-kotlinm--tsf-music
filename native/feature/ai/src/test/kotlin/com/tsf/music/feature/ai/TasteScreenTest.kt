@@ -2,6 +2,8 @@ package com.tsf.music.feature.ai
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import com.tsf.music.core.designsystem.PulseTheme
 import com.tsf.music.core.mindbeat.AffinityEntry
 import com.tsf.music.core.mindbeat.emptyProfile
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,6 +53,7 @@ class TasteScreenTest {
         compose.onNodeWithTag("taste-artist-arijit singh").assertExists()
         compose.onNodeWithTag("taste-daypart-night").assertExists()
         compose.onNodeWithText("Moods & genres", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Languages", ignoreCase = true).assertDoesNotExist()
         compose.onNodeWithText("How TSF AI explains picks", ignoreCase = true).assertExists()
         for (i in 0..6) compose.onNodeWithTag("taste-reason-$i").assertExists()
         compose.onNodeWithTag("taste-disable-recs").assertExists()
@@ -104,5 +108,145 @@ class TasteScreenTest {
             events.filterNot { it == "blend" },
         )
         assertTrue("create-blend callback fired", "blend" in events)
+    }
+
+    @Test
+    fun blendIgnoresBlankCodeAndShowsBusyLabelUntilDone() {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = {
+                calls += 1
+                if (calls == 1) gate.await()
+            },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        // TS guard: `if (!blendCode.trim() || blending) return`.
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("blank code must not invoke the blend callback", 0, calls)
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("BLENDING…", ignoreCase = true).assertExists()
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertDoesNotExist()
+        assertEquals(1, calls)
+
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("double submit while blending must be ignored", 1, calls)
+
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertExists()
+        compose.onNodeWithText("BLENDING…", ignoreCase = true).assertDoesNotExist()
+
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("button works again once blending finishes", 2, calls)
+    }
+
+    @Test
+    fun hidesGenreAndLanguageHeadingsWhenBothListsAreEmpty() {
+        compose.setContent { PulseTheme { TasteScreen(emptyProfile(1_780_000_000_000L), TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )) } }
+
+        compose.onNodeWithText("Moods & genres", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Languages", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Your day, by sound", ignoreCase = true).assertExists()
+    }
+
+    @Test
+    fun showsOnlyLanguageHeadingWhenGenresAreEmpty() {
+        val p = profile().apply {
+            genres.clear()
+            languages["hindi"] = AffinityEntry(2.5, 1_780_000_000_000L, 4)
+        }
+        compose.setContent { PulseTheme { TasteScreen(p, TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )) } }
+
+        compose.onNodeWithText("Moods & genres", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Languages", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Hindi", ignoreCase = true).assertExists()
+    }
+
+    @Test
+    fun rendersExactReasonFooterAndDataSaverCopy() {
+        compose.setContent { PulseTheme { TasteScreen(profile(), TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        ), dataSaver = false) } }
+
+        compose.onNodeWithText(
+            "Every line is backed by evidence the app actually has. No \"fans also like\" — there are no other fans, and fake social proof is banned.",
+            ignoreCase = true,
+        ).assertExists()
+        compose.onNodeWithText(
+            "Streaming at full 320 kbps. Turn on to use about a third of the data.",
+            ignoreCase = true,
+        ).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun artistBoostMuteLockWhileAsyncActionRuns() {
+        val gate = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+            onBoostArtistAsync = { name ->
+                gate.await()
+                events += "boost:$name"
+            },
+            onMuteArtistAsync = { name, muted ->
+                gate.await()
+                events += "mute:$name:$muted"
+            },
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-boost-arijit singh").assertIsNotEnabled()
+        compose.onNodeWithTag("taste-mute-arijit singh").assertIsNotEnabled()
+        compose.onNodeWithTag("taste-mute-arijit singh").performClick()
+        assertEquals(emptyList<String>(), events)
+
+        compose.runOnIdle { gate.complete(Unit) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("taste-boost-arijit singh").assertIsEnabled()
+        compose.onNodeWithTag("taste-mute-arijit singh").assertIsEnabled()
+        assertEquals(listOf("boost:arijit singh"), events)
+
+        compose.onNodeWithTag("taste-mute-arijit singh").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("boost:arijit singh", "mute:arijit singh:true"), events)
+    }
+
+    @Test
+    fun dataSaverOnRendersHonestStreamCopy() {
+        compose.setContent { PulseTheme { TasteScreen(profile(), TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        ), dataSaver = true) } }
+
+        compose.onNodeWithText(
+            "Streaming at the catalog's native 96/160 kbps. Your mobile data says thanks.",
+            ignoreCase = true,
+        ).performScrollTo().assertExists()
     }
 }
