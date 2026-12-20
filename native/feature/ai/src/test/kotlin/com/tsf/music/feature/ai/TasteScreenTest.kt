@@ -59,6 +59,22 @@ class TasteScreenTest {
     }
 
     @Test
+    fun roundsExplorationPercentAndTitleCasesVisibleNames() {
+        val p = profile().apply { exploration.epsilon = 0.235 }
+        compose.setContent { PulseTheme { TasteScreen(p, TasteActions(
+            onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
+            onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )) } }
+
+        compose.onNodeWithText("4 sessions learned · 2 artists · 24% exploration", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Exploration 24% — how often the engine risks a fresh find for you", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Arijit Singh", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Pritam", ignoreCase = true).assertExists()
+        compose.onNodeWithText("Bollywood", ignoreCase = true).assertExists()
+    }
+
+    @Test
     fun interactionsReachTheWiredCallbacks() {
         val events = mutableListOf<String>()
         val actions = TasteActions(

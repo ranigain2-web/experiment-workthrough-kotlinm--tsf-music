@@ -69,6 +69,17 @@ private fun message(effect: TasteEffect): String = (effect as TasteEffect.Toast)
 class TasteLogicTest {
 
     @Test
+    @DisplayName("F22 · exploration percent matches JS Math.round and display title-case matches word boundaries")
+    fun displayFormatting() {
+        assertEquals(24, explorationPercent(0.235))
+        assertEquals(13, explorationPercent(0.125))
+        assertEquals(0, explorationPercent(Double.NaN))
+        assertEquals("Arijit Singh", titleCaseDisplay("arijit singh"))
+        assertEquals("Hip-Hop", titleCaseDisplay("hip-hop"))
+        assertEquals("R&B", titleCaseDisplay("r&b"))
+    }
+
+    @Test
     @DisplayName("F22 · DNA share respects the symmetric 3-artist floor and honest failure")
     fun shareDnaHonestFloor() {
         val young = controller(profileWith("a" to 4.0, "b" to 2.0))

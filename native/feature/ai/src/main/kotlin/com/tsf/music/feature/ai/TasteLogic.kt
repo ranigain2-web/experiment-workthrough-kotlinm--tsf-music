@@ -151,10 +151,9 @@ class TasteController(
         topArtists(profile, now, n).map { it.artist to it.w }
 }
 
-private fun titleCaseDisplay(s: String): String =
-    s.split(Regex("\\s+")).joinToString(" ") { part ->
-        if (part.isEmpty()) part else part[0].uppercaseChar() + part.substring(1)
-    }
+/** JS `s.replace(/\b\w/g, c => c.toUpperCase())` — first word char after a boundary. */
+internal fun titleCaseDisplay(s: String): String =
+    Regex("\\b\\w").replace(s) { it.value.uppercase(Locale.ROOT) }
 
 private fun finite(value: Double): JsonElement =
     if (value.isFinite()) JsonPrimitive(value) else JsonNull

@@ -30,6 +30,7 @@ import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.topArtists
+import kotlin.math.roundToInt
 
 /** Callbacks only — the app owns effects/navigation; no hidden DI or test doubles. */
 data class TasteActions(
@@ -43,6 +44,10 @@ data class TasteActions(
     val onMuteArtist: (String, Boolean) -> Unit,
     val onReset: () -> Unit,
 )
+
+/** JS `Math.round(epsilon * 100)` — finite or honest 0 on corrupt input. */
+internal fun explorationPercent(epsilon: Double): Int =
+    if (epsilon.isFinite()) (epsilon * 100.0).roundToInt() else 0
 
 private val DAYPART_LABELS = listOf(
     "morning" to "Morning",
@@ -134,7 +139,7 @@ fun TasteScreen(
                 val top = cell?.artistWeights?.entries
                     ?.sortedByDescending { it.value }
                     ?.take(2)
-                    ?.map { it.key }
+                    ?.map { titleCaseDisplay(it.key) }
                     .orEmpty()
                 DaypartCard(label, top, cell?.energyMean, cell?.sessionCount, block)
             }
@@ -220,13 +225,14 @@ private fun GlanceCard(profile: TasteProfile) {
     AiCard(Modifier.fillMaxWidth().testTag("taste-glance")) {
         Text("What TSF AI believes about you", style = PulseTypeStyles.title, color = PulseColors.ink)
         val epsilon = profile.exploration.epsilon
-        AiMeta("${profile.sessionCount} sessions learned · ${profile.artists.size} artists · ${(epsilon * 100).toInt()}% exploration")
+        val percent = explorationPercent(epsilon)
+        AiMeta("${profile.sessionCount} sessions learned · ${profile.artists.size} artists · $percent% exploration")
         Spacer(Modifier.height(PulseTokens.SPACING_SM.dp))
         Row(Modifier.fillMaxWidth().height(14.dp)) {
             Box(Modifier.weight(epsilon.coerceAtLeast(0.08).toFloat()).background(PulseColors.acid))
             Box(Modifier.weight((1 - epsilon).coerceAtLeast(0.08).toFloat()).background(PulseColors.ink16))
         }
-        AiMeta("Exploration ${(epsilon * 100).toInt()}% — how often the engine risks a fresh find for you")
+        AiMeta("Exploration $percent% — how often the engine risks a fresh find for you")
     }
 }
 
@@ -245,12 +251,27 @@ private fun ArtistRow(
             .testTag("taste-artist-$name"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (muted) "$name · MUTED" else name,
-                style = PulseTypeStyles.subhead,
-                color = if (muted) PulseColors.ink40 else PulseColors.ink,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = titleCaseDisplay(name),
+                    style = PulseTypeStyles.subhead,
+                    color = if (muted) PulseColors.ink40 else PulseColors.ink,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (muted) {
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        text = "MUTED",
+                        style = PulseTypeStyles.monoMeta,
+                        color = PulseColors.orange,
+                        modifier = Modifier.testTag("taste-muted-$name"),
+                    )
+                }
+            }
             Brutal(onClick = onBoost, shadow = 0.dp, modifier = Modifier.size(34.dp).testTag("taste-boost-$name")) {
                 Text("+", color = PulseColors.orange, style = PulseTypeStyles.subhead)
             }
@@ -268,7 +289,7 @@ private fun ArtistRow(
 private fun Pill(name: String, weight: Double) {
     AiCard(Modifier.padding(end = 6.dp, bottom = 6.dp)) {
         Row {
-            Text(name, style = PulseTypeStyles.caption, color = PulseColors.ink)
+            Text(titleCaseDisplay(name), style = PulseTypeStyles.caption, color = PulseColors.ink)
             Spacer(Modifier.size(6.dp))
             Text(String.format(java.util.Locale.ROOT, "%.1f", weight), style = PulseTypeStyles.monoMeta, color = PulseColors.ink60)
         }
