@@ -54,6 +54,7 @@ fun microgenreName(block: BlockName, moodLabel: String, language: String? = null
 }
 
 suspend fun buildNowSound(ctx: SurfaceCtx, count: Int = 12): NowSoundCard? {
+    if (ctx.disabled) return null
     val api = ctx.api
     val profile = ctx.profile
     val session = ctx.session

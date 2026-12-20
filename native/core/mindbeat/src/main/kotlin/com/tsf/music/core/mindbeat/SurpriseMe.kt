@@ -48,7 +48,9 @@ fun pickSurprise(
     session: SessionState,
     catalog: List<Track>,
     opts: SurpriseOpts = SurpriseOpts(),
+    disabled: Boolean = false,
 ): Track? {
+    if (disabled) return null
     val now = opts.now ?: System.currentTimeMillis()
     val exclude = opts.excludeIds.toSet()
     val sessionEnergy = sessionEnergyOf(session)

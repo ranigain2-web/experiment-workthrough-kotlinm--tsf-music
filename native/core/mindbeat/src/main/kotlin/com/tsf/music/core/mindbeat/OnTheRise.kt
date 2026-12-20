@@ -31,6 +31,7 @@ data class OnTheRiseCard(
 )
 
 suspend fun buildOnTheRise(ctx: SurfaceCtx, count: Int = 25): OnTheRiseCard? {
+    if (ctx.disabled) return null
     val api = ctx.api
     val profile = ctx.profile
     val session = ctx.session

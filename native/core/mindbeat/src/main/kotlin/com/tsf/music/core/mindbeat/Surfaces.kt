@@ -30,6 +30,8 @@ data class SurfaceCtx(
     val banditArms: Map<String, Arm>? = null,
     /** Emit REC_EXPOSURE for every served recommendation (survivorship-safe §5.1). */
     val onExposure: ((trackId: String, surface: SourceSurface, rankInPool: Int, exploration: Boolean) -> Unit)? = null,
+    /** Intelligence kill switch (C35): every recommendation surface degrades honestly. */
+    val disabled: Boolean = false,
 )
 
 /** Track → engine candidate (proxy features attached). */

@@ -96,6 +96,7 @@ suspend fun buildWeeklyCrate(
     ctx: SurfaceCtx,
     prevWeekIds: Set<String>,
 ): WeeklyCrate? {
+    if (ctx.disabled) return null
     val api = ctx.api
     val profile = ctx.profile
     val now = ctx.now
