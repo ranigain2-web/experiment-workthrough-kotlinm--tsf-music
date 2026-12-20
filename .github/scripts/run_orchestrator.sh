@@ -185,7 +185,37 @@ if [ "$GRC" -ne 0 ] || [ "$VRC" -ne 0 ]; then
 fi
 NEW_HEAD="$(git rev-parse HEAD)"
 if [ "$FINAL_RESULT" = "green" ] && [ "$NEW_HEAD" != "$INITIAL_HEAD" ]; then
-  if git push origin "HEAD:refs/heads/${INTEGRATION_BRANCH}"; then
+  # A rejected non-fast-forward push (e.g. a concurrent manual/runner push to
+  # the integration branch during the OpenCode session, live failure
+  # 50603081308) must rebase onto the new tip and RE-RUN both gates before
+  # publishing — never force-push and never skip verification.
+  PUBLISHED=0
+  for push_attempt in 1 2; do
+    if git push origin "HEAD:refs/heads/${INTEGRATION_BRANCH}"; then
+      PUBLISHED=1
+      break
+    fi
+    echo "::warning::Integration push attempt ${push_attempt} rejected; rebasing onto the new tip and re-verifying."
+    if ! git fetch origin "+refs/heads/${INTEGRATION_BRANCH}:refs/remotes/origin/${INTEGRATION_BRANCH}"; then
+      break
+    fi
+    if ! git rebase "origin/${INTEGRATION_BRANCH}"; then
+      git rebase --abort
+      echo "Unable to rebase onto the updated integration branch." >&2
+      break
+    fi
+    (cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace) > "/tmp/opencode-orchestrator-${RUN_ID}.republish.gradle.log" 2>&1
+    GRC_REPUBLISH=$?
+    python3 .github/scripts/verify_invariants.py > "/tmp/opencode-orchestrator-${RUN_ID}.republish.invariants.log" 2>&1
+    VRC_REPUBLISH=$?
+    if [ "$GRC_REPUBLISH" -ne 0 ] || [ "$VRC_REPUBLISH" -ne 0 ]; then
+      echo "Re-verification after rebase failed (Gradle=${GRC_REPUBLISH}, invariants=${VRC_REPUBLISH}); refusing to publish." >&2
+      break
+    fi
+  done
+  if [ "$PUBLISHED" -ne 1 ]; then
+    FINAL_RESULT="red"
+  else
     APK="native/app/build/outputs/apk/debug/app-debug.apk"
     if [ -f "$APK" ]; then
       if gh release view nightly-kotlin-debug >/dev/null 2>&1; then
@@ -207,8 +237,6 @@ if [ "$FINAL_RESULT" = "green" ] && [ "$NEW_HEAD" != "$INITIAL_HEAD" ]; then
         echo "::warning::Unable to dispatch the read-only tester."
       fi
     fi
-  else
-    FINAL_RESULT="red"
   fi
 fi
 if [ "$GRC" -ne 0 ] || [ "$VRC" -ne 0 ]; then
