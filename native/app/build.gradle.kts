@@ -31,9 +31,21 @@ android {
     }
 
     testOptions {
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.useJUnitPlatform()
             it.systemProperty("tsf.app.dir", projectDir.absolutePath)
+        }
+    }
+}
+
+// F30: run the app unit-test suite against the release build type too so the
+// shipped DI graph is directly guarded by a release-variant test task.
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType == "release") {
+            variant.hostTests["UnitTest"]?.enable = true
+            variant.hostTests["UnitTest"]?.includeAndroidResources = true
         }
     }
 }
@@ -50,6 +62,12 @@ dependencies {
     // P0 #3: the shipped APK now contains real network + persistence code.
     implementation(project(":core:network"))
     implementation(project(":core:database"))
+    // Wave 7: real audio, search and MINDBEAT engines + both feature modules.
+    implementation(project(":core:audio"))
+    implementation(project(":core:search"))
+    implementation(project(":core:mindbeat"))
+    implementation(project(":feature:core"))
+    implementation(project(":feature:ai"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
@@ -59,11 +77,19 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.runtime.ktx)
+    implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.core.ktx)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(project(":core:testing"))
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.robolectric)
 }
