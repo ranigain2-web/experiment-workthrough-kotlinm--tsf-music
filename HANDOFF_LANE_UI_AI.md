@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 13:09 UTC`
+- **Last updated (UTC):** `2026-12-20 13:34 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -81,10 +81,40 @@ Slice 2–5 — the remaining five screens (this checkpoint):
       no test double exists in any production path (F30). Compose/Robolectric tests cover every
       screen's copy, tags and interactions.
 
-Still OPEN — precise unmet sub-items (no claim of full F21/F23/F26 fidelity):
+Slice 6 — F23 Wire closure (this checkpoint, `2026-12-20 13:34 UTC`):
 
-- [ ] F23: concert import (decode + scheduled starts + drift disclosure), canned mood-journey
-      rows and its kill-switch-at-press check are not rendered yet.
+- [x] **Concert import** (`Concert.kt`, `WireJourney.kt`, `WireScreen.kt`): pure port of
+      `src/ai/concert.ts` — UTF-8/base64url codec v1, lossless round-trip including Hindi,
+      deterministic encode, per-field caps (id 200 / title 500 / artist 300 / artwork 1000 /
+      saavnId 200), 50-row input cap (counts unnamed rows too), 65,536-char finished-code cap
+      checked on sight before decode work, forged handle
+      (`streamUrl`/`encryptedUrl`/`previewUrl`) rejection, unknown source rejection,
+      corrupt/wrong-version → honest `null`, explicit `concertRowToTrack` field-by-field
+      mapping that never produces a stream handle, and `concertStartPlan` with the exact
+      ±500ms drift window (exactly 500ms past is inside drift; 501ms past is honestly late).
+- [x] **Concert card + scheduled join UI** (`WireScreen.kt`): `concert-import-card` /
+      `concert-import-input` / `concert-import-btn` with verbatim copy (`JOIN A CONCERT`,
+      `PASTE THE CONCERT CODE…`, `JOIN THE ROOM` / `READING THE ROOM…`, exact footer drift
+      disclosure); bad code / unresolved / late / queued toasts report RESOLVED counts; joins
+      with `delayMs > 1_500ms` are scheduled with ceil-second copy, code consumed, previous
+      pending timer cancelled before re-arm, and timer cancelled on unmount
+      (`DisposableEffect` + `rememberCoroutineScope`); exactly 1,500ms joins immediately.
+- [x] **Mood journey card** (`WireScreen.kt` + `WireJourney.kt`): `mood-journey-card`,
+      header `MOOD JOURNEY`, sub `A BOUNDED DRIFT · ±15% A SONG`, canned rows from
+      `MoodJourney.CANNED` tagged `journey-anxious` / `journey-flat`, busy label
+      `PLOTTING THE DRIFT…` with all rows disabled during a run, exact footnote; kill switch
+      awaited fresh at every press (not a mount snapshot), unfilled / unresolved / fell-through
+      / skipped-slots / `ALL SLOTS FILLED` toasts report RESOLVED counts
+      (`wireJourneyDoneToast`).
+- [x] Tests: `ConcertTest` (12 F23 locks), `WireJourneyLogicTest` (7 F23 orchestration locks),
+      `WireJourneyScreenTest` (9 Robolectric Compose tests covering pinned copy/tags, explicit
+      row mapping, bad/unresolved/late paths, in-flight busy state, scheduled start + re-arm
+      cancellation, dispose cancellation, fresh kill-switch checks, resolved counts, honest
+      failures and busy row locking). All catch sites rethrow `CancellationException`; no
+      stubs or RNG.
+
+Still OPEN — precise unmet sub-items (no claim of full F21/F26 fidelity):
+
 - [ ] F21: listening clock 24 bars, full session-memory resume flow (resolved-count toast),
       decade-radio honest thin/brain-off/undated toasts, and "never emptier" legacy fallback
       remain app-integration concerns (their pure logic lives in `:core:mindbeat`).
@@ -163,11 +193,35 @@ Still OPEN — precise unmet sub-items (no claim of full F21/F23/F26 fidelity):
   `TasteLogicTest` 5, `TasteScreenTest` 2, `Wave6bContentTest` 2, `Wave6bShellScreenTest` 6,
   `WireContentTest` 2.
 
+### F23 Wire closure verification (2026-12-20 13:34 UTC)
+
+- `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL**,
+  **69 / 69 tests passed, 0 failed, 0 skipped** (`AiIntelligenceLockTest` 14, `AiWindowTest` 2,
+  `ConcertTest` 12, `GenreMapTest` 5, `StatsLogicTest` 3, `TasteLogicTest` 5,
+  `TasteScreenTest` 2, `Wave6bContentTest` 2, `Wave6bShellScreenTest` 6, `WireContentTest` 2,
+  `WireJourneyLogicTest` 7, `WireJourneyScreenTest` 9).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → **BUILD SUCCESSFUL**,
+  335 actionable tasks (281 executed, 54 up-to-date), debug APK assembled.
+- `python3 .github/scripts/verify_invariants.py` → exit **0**, **205 / 220** verified
+  (`A:46/47 · B:27/27 · C:48/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`),
+  **622 passed / 622 total** (`0 failed`, `0 skipped` across 109 XML reports),
+  `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: new `catch` blocks only in `Concert.kt` (decode → honest `null`) and
+  `WireJourney.kt` (start/journey → honest toast); all rethrow `CancellationException`
+  first; `WireScreen.kt` catches nothing; no `TODO(`, `FIXME`, `NotImplementedError`,
+  empty catch, false stub or RNG in `:feature:ai` main sources.
+- Test-fix note during TDD: expectations for a 50-row input containing one unnamed row (49
+  nameable rows still encode — only the unnamed row is dropped) and ceil-second toast math
+  (1,000ms → 1S, 1,001ms → 2S) were corrected to match TS; production logic unchanged.
+
 ## 5. Next bounded task (single coherent slice)
 
-Close the **F23 Wire** sub-items first: add a pure concert-import decoder/seam (decode +
-scheduled starts + drift disclosure) and canned mood-journey rows with the kill switch checked at
-press and resolved-count toasts, in `native/feature/ai/` only, with JUnit + Compose tests. Then
-address F21's listening-clock/legacy-fallback presentation. Re-run `:feature:ai:testDebugUnitTest`
-then the full gate before each checkpoint. Do not touch shared `:core:*`, `:feature:core`,
+F23 Wire is closed. Next: address **F21's listening-clock/legacy-fallback presentation** in
+`native/feature/ai/` only — the 24-bar listening clock (`h≥22 || h<5` orange else acid, labels
+every 6h), the explicit maturity check for the "never emptier than before" legacy fallback,
+and the remaining F21 presentation sub-items noted above (session-memory resume with
+resolved-count toast, decade-radio honest thin/brain-off/undated toasts) using the shipped
+`:core:mindbeat` pure logic. Add JUnit + Compose tests, then re-run
+`:feature:ai:testDebugUnitTest`, the full `testDebugUnitTest assembleDebug` gate and
+`verify_invariants.py` before the checkpoint. Do not touch shared `:core:*`, `:feature:core`,
 workflows, or the dashboard.

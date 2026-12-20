@@ -15,6 +15,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,6 +33,14 @@ import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseDot
 import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
+import com.tsf.music.core.mindbeat.CannedJourney
+import com.tsf.music.core.mindbeat.MoodJourney
+import com.tsf.music.core.mindbeat.MoodJourneyResult
+import com.tsf.music.core.mindbeat.MoodPoint
+import com.tsf.music.core.model.Track
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Exact 5-stage pipeline from `src/screens/MindbeatWireScreen.tsx` (F23). */
 val WIRE_STAGES: List<String> = listOf(
@@ -81,6 +95,10 @@ data class WireSound(
     val topArtistPlays: Int,
 )
 
+private class ConcertJoinHandle {
+    var job: Job? = null
+}
+
 /** F23 — the dispatch desk. All actions are caller-owned callbacks. */
 @Composable
 fun WireScreen(
@@ -95,8 +113,60 @@ fun WireScreen(
     onSave: () -> Unit,
     onPlay: () -> Unit,
     onOpenStats: () -> Unit,
+    onToast: (String) -> Unit = {},
+    now: () -> Long = { System.currentTimeMillis() },
+    playQueue: suspend (List<Track>, Int) -> Int = { _, _ -> 0 },
+    isBrainDisabled: suspend () -> Boolean = { false },
+    // No catalog is wired into this library surface by default ⇒ honest
+    // empty result (the screen toasts "cannot fill this journey yet").
+    onMoodJourney: suspend (MoodPoint, MoodPoint) -> MoodJourneyResult = { _, _ ->
+        MoodJourneyResult(tracks = emptyList(), plan = emptyList(), skippedSlots = emptyList())
+    },
+    concertDelay: suspend (Long) -> Unit = { millis -> delay(millis) },
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    val joinHandle = remember { ConcertJoinHandle() }
+    var concertCode by remember { mutableStateOf("") }
+    var concertBusy by remember { mutableStateOf(false) }
+    var journeyBusy by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { joinHandle.job?.cancel() }
+    }
+
+    val submitConcertJoin: () -> Unit = {
+        if (!concertBusy && concertCode.isNotBlank()) {
+            val pasted = concertCode
+            concertBusy = true
+            scope.launch {
+                try {
+                    when (val decision = prepareConcertJoin(pasted, now())) {
+                        ConcertJoinDecision.Invalid -> onToast(WIRE_CONCERT_BAD_CODE)
+                        is ConcertJoinDecision.Ready -> {
+                            // A second join while one is armed cancels the
+                            // first timer before anything new can start
+                            // (FIX-B2 — two armed timers would play twice).
+                            joinHandle.job?.cancel()
+                            joinHandle.job = null
+                            concertCode = ""
+                            if (concertNeedsSchedule(decision.plan)) {
+                                onToast(concertScheduledToast(decision.plan.delayMs))
+                                joinHandle.job = scope.launch {
+                                    concertDelay(decision.plan.delayMs)
+                                    onToast(startConcertRoom(decision.rows, decision.plan.late, playQueue))
+                                }
+                            } else {
+                                onToast(startConcertRoom(decision.rows, decision.plan.late, playQueue))
+                            }
+                        }
+                    }
+                } finally {
+                    concertBusy = false
+                }
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -206,6 +276,41 @@ fun WireScreen(
             }
         }
 
+        Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+        ConcertImportCard(
+            code = concertCode,
+            onCodeChange = { concertCode = it },
+            busy = concertBusy,
+            onJoin = submitConcertJoin,
+        )
+
+        Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+        MoodJourneyCard(
+            busyLabel = journeyBusy,
+            onPress = { journey ->
+                if (journeyBusy == null) {
+                    journeyBusy = journey.label
+                    scope.launch {
+                        try {
+                            // The kill switch is awaited FRESH on every press
+                            // (never a mount-time snapshot) inside runMoodJourney.
+                            onToast(
+                                runMoodJourney(
+                                    from = journey.from,
+                                    to = journey.to,
+                                    isDisabled = isBrainDisabled,
+                                    loadJourney = onMoodJourney,
+                                    playQueue = playQueue,
+                                ),
+                            )
+                        } finally {
+                            journeyBusy = null
+                        }
+                    }
+                }
+            },
+        )
+
         Spacer(Modifier.size(PulseTokens.SPACING_XL.dp))
         Brutal(onClick = onOpenStats, modifier = Modifier.fillMaxWidth().testTag("wire-sound")) {
             Column(Modifier.fillMaxWidth().padding(8.dp)) {
@@ -227,5 +332,81 @@ fun WireScreen(
             }
         }
         Spacer(Modifier.height(80.dp))
+    }
+}
+
+@Composable
+private fun ConcertImportCard(
+    code: String,
+    onCodeChange: (String) -> Unit,
+    busy: Boolean,
+    onJoin: () -> Unit,
+) {
+    AiCard(Modifier.fillMaxWidth().testTag("concert-import-card")) {
+        MonoText(WIRE_CONCERT_TITLE, color = PulseColors.ink, bold = true)
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        OutlinedTextField(
+            value = code,
+            onValueChange = onCodeChange,
+            placeholder = { Text(WIRE_CONCERT_PLACEHOLDER) },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth().testTag("concert-import-input"),
+        )
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        Brutal(
+            onClick = onJoin,
+            shadow = 2.dp,
+            enabled = code.isNotBlank() && !busy,
+            modifier = Modifier.fillMaxWidth().testTag("concert-import-btn"),
+        ) {
+            MonoText(
+                if (busy) WIRE_CONCERT_BUSY else WIRE_CONCERT_IDLE,
+                color = PulseColors.ink,
+                bold = true,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        MonoText(WIRE_CONCERT_FOOTER, color = PulseColors.ink40)
+    }
+}
+
+@Composable
+private fun MoodJourneyCard(
+    busyLabel: String?,
+    onPress: (CannedJourney) -> Unit,
+) {
+    AiCard(Modifier.fillMaxWidth().testTag("mood-journey-card")) {
+        MonoText(WIRE_JOURNEY_TITLE, color = PulseColors.ink, bold = true)
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        MonoText(WIRE_JOURNEY_SUB, color = PulseColors.ink40)
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        MoodJourney.CANNED.forEach { journey ->
+            val active = busyLabel == journey.label
+            Brutal(
+                onClick = { onPress(journey) },
+                enabled = busyLabel == null,
+                shadow = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .testTag(wireJourneyTag(journey.label)),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MonoText(
+                        if (active) WIRE_JOURNEY_BUSY else journey.label,
+                        color = PulseColors.ink,
+                        bold = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MonoText("▸", color = PulseColors.ink40, bold = true)
+                }
+            }
+        }
+        Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+        MonoText(WIRE_JOURNEY_FOOTER, color = PulseColors.ink40)
     }
 }
