@@ -51,6 +51,11 @@ data class TasteActions(
     val onMuteArtistAsync: suspend (String, Boolean) -> Unit = { name, muted ->
         onMuteArtist(name, muted)
     },
+    /** Awaited control/export seams; sync callers keep using the callbacks above. */
+    val onExportAsync: suspend () -> Unit = { onExport() },
+    val onToggleRecommendationsAsync: suspend () -> Unit = { onToggleRecommendations() },
+    val onToggleDataSaverAsync: suspend () -> Unit = { onToggleDataSaver() },
+    val onResetAsync: suspend () -> Unit = { onReset() },
 )
 
 /** JS `Math.round(epsilon * 100)` — finite or honest 0 on corrupt input. */
@@ -79,8 +84,18 @@ fun TasteScreen(
 ) {
     var pastedCode by remember { mutableStateOf("") }
     var blending by remember { mutableStateOf(false) }
-    var artistBusy by remember { mutableStateOf(false) }
+    var actionBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val startAction: (suspend () -> Unit) -> Unit = { action ->
+        actionBusy = true
+        scope.launch {
+            try {
+                tasteActionSafely(action)
+            } finally {
+                actionBusy = false
+            }
+        }
+    }
     val createBlend: () -> Unit = {
         if (!blending && pastedCode.isNotBlank()) {
             val submitted = pastedCode
@@ -138,29 +153,15 @@ fun TasteScreen(
                         name = artist.artist,
                         fraction = (artist.w / peak).toFloat(),
                         muted = muted,
-                        enabled = !artistBusy,
+                        enabled = !actionBusy,
                         onBoost = {
-                            if (!artistBusy) {
-                                artistBusy = true
-                                scope.launch {
-                                    try {
-                                        actions.onBoostArtistAsync(artist.artist)
-                                    } finally {
-                                        artistBusy = false
-                                    }
-                                }
+                            if (!actionBusy) {
+                                startAction { actions.onBoostArtistAsync(artist.artist) }
                             }
                         },
                         onMute = {
-                            if (!artistBusy) {
-                                artistBusy = true
-                                scope.launch {
-                                    try {
-                                        actions.onMuteArtistAsync(artist.artist, !muted)
-                                    } finally {
-                                        artistBusy = false
-                                    }
-                                }
+                            if (!actionBusy) {
+                                startAction { actions.onMuteArtistAsync(artist.artist, !muted) }
                             }
                         },
                     )
@@ -222,14 +223,16 @@ fun TasteScreen(
                 title = "Disable all recommendations",
                 sub = "Classic shuffle + your own music only. Nothing changes until you turn it back on.",
                 on = recommendationsOff,
-                onClick = actions.onToggleRecommendations,
+                onClick = { startAction { actions.onToggleRecommendationsAsync() } },
             )
             ControlRow(
                 tag = "taste-export",
                 title = "Export my data",
                 sub = "Full taste profile + listening ledger as JSON — your data, literally.",
                 on = null,
-                onClick = actions.onExport,
+                onClick = {
+                    scope.launch { tasteActionSafely { actions.onExportAsync() } }
+                },
             )
             ControlRow(
                 tag = "taste-data-saver",
@@ -240,14 +243,14 @@ fun TasteScreen(
                     "Streaming at full 320 kbps. Turn on to use about a third of the data."
                 },
                 on = dataSaver,
-                onClick = actions.onToggleDataSaver,
+                onClick = { startAction { actions.onToggleDataSaverAsync() } },
             )
             ControlRow(
                 tag = "taste-reset",
                 title = "Reset taste model",
                 sub = "Forgets everything learned. Playlists, likes and downloads stay.",
                 on = null,
-                onClick = actions.onReset,
+                onClick = { startAction { actions.onResetAsync() } },
             )
             Spacer(Modifier.height(80.dp))
         }

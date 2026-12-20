@@ -37,6 +37,21 @@ val TASTE_REASON_CODES: List<ReasonCode> = listOf(
 
 fun reasonLinesForTaste(): List<String> = TASTE_REASON_CODES.map { reasonLine(it, "an artist") }
 
+/**
+ * Await one Taste surface action seam (TS `act(...)` / `exportProfile`).
+ * TS awaits its handlers and always clears `busy` in `finally`; a failed
+ * handler is an honest no-op at the screen level, while cancellation is
+ * never disguised and is rethrown.
+ */
+internal suspend fun tasteActionSafely(action: suspend () -> Unit): Boolean = try {
+    action()
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) {
+    false
+}
+
 /** Resolver seam for a friend's blend — a stable contract, never a shipped fake. */
 fun interface BlendResolver {
     /** Tracks actually resolved, or null on failure. Never a candidate count. */

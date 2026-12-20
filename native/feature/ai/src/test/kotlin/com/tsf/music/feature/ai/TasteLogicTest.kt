@@ -17,6 +17,8 @@ import com.tsf.music.core.mindbeat.reasonLine
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.ReasonCode
 import com.tsf.music.core.model.SourceSurface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -338,6 +340,25 @@ class TasteLogicTest {
         assertEquals("Taste model reset — starting fresh", message(c.reset()))
         assertTrue(c.profile.artists.isEmpty())
         assertEquals(0, c.profile.sessionCount)
+    }
+
+    @Test
+    @DisplayName("F22 · taste action seam swallows failure honestly and rethrows cancellation")
+    fun actionSeamFailureHandling() = runBlocking {
+        var ran = false
+        assertTrue(tasteActionSafely { ran = true }, "a completed action reports success")
+        assertTrue(ran)
+        assertFalse(
+            tasteActionSafely { throw IllegalStateException("write failed") },
+            "a thrown action reports failure instead of crashing the surface",
+        )
+        var rethrown = false
+        try {
+            tasteActionSafely { throw CancellationException("cancelled") }
+        } catch (e: CancellationException) {
+            rethrown = e.message == "cancelled"
+        }
+        assertTrue(rethrown, "cancellation must never be disguised as an honest failure")
     }
 
     @Test

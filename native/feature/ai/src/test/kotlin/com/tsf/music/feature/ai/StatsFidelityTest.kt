@@ -189,6 +189,25 @@ class StatsFidelityTest {
     }
 
     @Test
+    @DisplayName("F21 · rewind share never throws on a closed sheet but rethrows cancellation")
+    fun rewindShareFailureHandling() = runBlocking {
+        val shared = mutableListOf<String>()
+        assertTrue(shareRewindSafely({ text -> shared += text }, "rewind-code"))
+        assertEquals(listOf("rewind-code"), shared)
+        assertFalse(
+            shareRewindSafely({ throw IllegalStateException("share sheet closed") }, "rewind-code"),
+            "shareWrappedNow catches the sheet failure and resolves an outcome, never rejects",
+        )
+        var rethrown = false
+        try {
+            shareRewindSafely({ throw CancellationException("cancelled") }, "rewind-code")
+        } catch (e: CancellationException) {
+            rethrown = e.message == "cancelled"
+        }
+        assertTrue(rethrown, "cancellation must never be disguised as a share failure")
+    }
+
+    @Test
     @DisplayName("F21 · radar chart renders six labelled axes through the locked geometry")
     fun radarChartLabelsAndGeometry() {
         assertEquals(
