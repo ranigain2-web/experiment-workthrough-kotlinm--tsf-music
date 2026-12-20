@@ -36,7 +36,16 @@ fun rewindView(available: Boolean, listens: List<ListenRecord>, now: Long): Rewi
     return RewindView(RewindState.SUMMARY, summary)
 }
 
-/** `stats()` parity: 30-day window, 30-second rule, skip = instant/early only. */
+/**
+ * Stats audit over the supplied listens: 30-second stream rule, minutes summed
+ * only over counted listens, and skipRate = instant/early skips ÷ all window
+ * listens — the same math as `mindbeat.stats()`.
+ *
+ * Window: the F21 Stats screen labels a 30-day box (`THE 30-DAY AUDIT` /
+ * `30-DAY WINDOW`), so the default stays 30 days — a documented deviation from
+ * TS `stats()`, which fetches the 180-day retention window into that box.
+ * Callers mirroring the raw 180-day fetch can pass `rangeDays = 180`.
+ */
 fun statsAudit(
     listens: List<ListenRecord>,
     sessions: List<SessionRecord>,
@@ -45,17 +54,15 @@ fun statsAudit(
 ): StatsAudit {
     val floorTs = now - rangeDays * 86_400_000L
     val window = listens.filter { it.startedTs >= floorTs }
-    val streams = window.count { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 }
-    val minutes = window.sumOf { it.listenedMs } / 60_000.0
-    val songs = window
-        .filter { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 && !it.title.isNullOrEmpty() }
+    val counted = window.filter { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 }
+    val streams = counted.size
+    val minutes = counted.sumOf { it.listenedMs } / 60_000.0
+    val songs = counted
+        .filter { !it.title.isNullOrEmpty() }
         .map { it.trackId }
         .toSet().size
     val skipped = window.count { it.grade == ListenGrade.INSTANT_REJECT || it.grade == ListenGrade.EARLY_SKIP }
-    val dayKeys = window
-        .filter { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 }
-        .map { localDayKeyOf(it.startedTs) }
-        .toSet()
+    val dayKeys = counted.map { localDayKeyOf(it.startedTs) }.toSet()
     var streak = 0
     var cursor = localDayKeyOf(now)
     while (cursor in dayKeys && streak < 365) {
@@ -67,7 +74,7 @@ fun statsAudit(
         streams = streams,
         songs = songs,
         streakDays = streak,
-        skipRate = if (streams > 0) skipped.toDouble() / streams else 0.0,
+        skipRate = if (window.isNotEmpty()) skipped.toDouble() / window.size else 0.0,
         sessions = sessions.size,
     )
 }

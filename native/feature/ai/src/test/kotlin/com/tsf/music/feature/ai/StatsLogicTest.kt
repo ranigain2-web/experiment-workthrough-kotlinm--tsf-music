@@ -59,20 +59,66 @@ class StatsLogicTest {
     fun auditExact() {
         val now = statsNow()
         val streams = (0 until 10).map {
-            statsListen("t$it", if (it < 2) 0 else 1, grade = if (it == 0) ListenGrade.EARLY_SKIP else ListenGrade.COMPLETED)
+            statsListen(
+                "t$it",
+                if (it < 2) 0 else 1,
+                grade = when (it) {
+                    0 -> ListenGrade.EARLY_SKIP
+                    1 -> ListenGrade.INSTANT_REJECT
+                    else -> ListenGrade.COMPLETED
+                },
+            )
         }
-        val short = statsListen("short", 1, listenedMs = 29_000.0)
-        val old = statsListen("old", 31)
+        // Sub-30s listens contribute 0 minutes but still count in the skipRate denominator;
+        // their skip grade also enters the numerator (TS counts grade over every window listen).
+        val shorts = (0 until 10).map {
+            statsListen(
+                "short$it",
+                1,
+                listenedMs = 29_000.0,
+                grade = if (it == 0) ListenGrade.EARLY_SKIP else ListenGrade.COMPLETED,
+            )
+        }
+        // 31-day-old listen: excluded from the window, minutes and skipRate numerator/denominator.
+        val old = statsListen("old", 31, grade = ListenGrade.INSTANT_REJECT)
         val sessions = listOf(
             SessionRecord("s1", now - 60_000L, now, BlockName.MORNING, DayKind.WEEKDAY, 2, 120_000.0),
         )
-        val audit = statsAudit(streams + short + old, sessions, now)
+        val audit = statsAudit(streams + shorts + old, sessions, now)
         assertEquals(10, audit.streams, "29s and 31-day-old listens excluded")
-        assertEquals(10, audit.minutes)
+        assertEquals(10, audit.minutes, "only counted 30s+ listens add minutes (600s / 60, not 15)")
         assertEquals(10, audit.songs)
         assertEquals(2, audit.streakDays, "today + yesterday are consecutive")
-        assertEquals(0.1, audit.skipRate, 1e-9, "instant/early skips only, divided by all window listens")
+        assertEquals(3.0 / 20.0, audit.skipRate, 1e-9, "instant/early skips ÷ all window listens (counted + short)")
         assertEquals(1, audit.sessions)
+    }
+
+    @Test
+    @DisplayName("F21 · stats audit 30s boundary, zero-guard and explicit 180-day window")
+    fun auditBoundaries() {
+        val now = statsNow()
+        val atFloor = statsListen("edge", 0, listenedMs = 30_000.0)
+        val underFloor = statsListen("under", 0, listenedMs = 29_999.999, grade = ListenGrade.EARLY_SKIP)
+        val audit = statsAudit(listOf(atFloor, underFloor), emptyList(), now)
+        assertEquals(1, audit.streams, "exactly 30s counts; 29.999999s does not")
+        assertEquals(1, audit.minutes, "Math.round(30000 / 60000) = 1 minute")
+        assertEquals(1, audit.songs)
+        assertEquals(1, audit.streakDays)
+        assertEquals(0.5, audit.skipRate, 1e-9, "one early skip over two window listens")
+
+        val empty = statsAudit(emptyList(), emptyList(), now)
+        assertEquals(0, empty.minutes)
+        assertEquals(0, empty.streams)
+        assertEquals(0, empty.songs)
+        assertEquals(0, empty.streakDays)
+        assertEquals(0.0, empty.skipRate, 0.0, "empty window is zero-guarded")
+        assertEquals(0, empty.sessions)
+
+        val old = statsListen("old", 120, listenedMs = 60_000.0)
+        assertEquals(0, statsAudit(listOf(old), emptyList(), now).streams, "default 30-day audit window")
+        val wide = statsAudit(listOf(old), emptyList(), now, rangeDays = 180)
+        assertEquals(1, wide.streams, "caller can request raw stats() 180-day fetch window")
+        assertEquals(1, wide.minutes)
     }
 
     @Test
