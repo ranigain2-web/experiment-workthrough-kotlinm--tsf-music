@@ -14,7 +14,7 @@ on:
       model:
         description: OpenCode model override
         required: false
-        default: opencode/deepseek-v4.1-flash-free#max
+        default: opencode/deepseek-v4.1-flash-free#high
         type: string
       budget_minutes:
         description: OpenCode time budget
@@ -96,7 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LANE_ID: audio
-          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
           CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
@@ -163,7 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LANE_ID: ui-core
-          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
           CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
@@ -230,7 +230,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LANE_ID: ui-ai
-          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
           CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}

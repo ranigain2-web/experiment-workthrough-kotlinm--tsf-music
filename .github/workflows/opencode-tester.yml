@@ -6,7 +6,7 @@ on:
       model:
         description: OpenCode model override
         required: false
-        default: opencode/deepseek-v4.1-flash-free#max
+        default: opencode/deepseek-v4.1-flash-free#high
         type: string
       budget_minutes:
         description: OpenCode QA time budget
@@ -68,7 +68,7 @@ jobs:
       - name: Run read-only source audit and full gates
         env:
           GH_TOKEN: ${{ github.token }}
-          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '45' }}
         run: bash .github/scripts/run_tester.sh
 
