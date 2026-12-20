@@ -22,6 +22,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import com.tsf.music.core.designsystem.CssColor
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseFonts
@@ -1260,5 +1262,128 @@ class PlayerScreenTest : PulseComposeBase() {
         val toggle = compose.onNodeWithTag("player-toggle").getUnclippedBoundsInRoot()
         assertEquals(66f, (toggle.right - toggle.left).value, 0.5f)
         assertEquals(66f, (toggle.bottom - toggle.top).value, 0.5f)
+    }
+
+    @Test
+    fun F24_player_lyricsStoryMemoryAndTagStyling() {
+        val track = fixtureTrack("ls", title = "Story Song", artist = "Artist S")
+        val plain = "[00:01]Excerpt line one\n" +
+            "[00:02]Excerpt line two\n" +
+            "[00:03]Excerpt line three\n" +
+            "[00:04]Excerpt line four"
+        val env = playerEnv(track = track, lyricsPayload = LyricsPayload(plain = plain))
+        val service = MemoryTagsService(FakeMemoryStore())
+        runBlocking { service.attach("ls", 1_700_000_000_000L, "first note") }
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = service,
+                onDismiss = {},
+                story = "Recorded in one take.",
+            )
+        }
+        settle()
+        settle()
+
+        // Excerpt: 14.5sp semibold, lineHeight 21 (was 14/20 regular).
+        val excerptLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("lyrics-excerpt").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(excerptLayouts)
+        }
+        val excerptStyle = excerptLayouts.single().layoutInput.style
+        assertEquals(14.5f, excerptStyle.fontSize.value, 0.01f)
+        assertEquals(21f, excerptStyle.lineHeight.value, 0.01f)
+        assertEquals(FontWeight.SemiBold, excerptStyle.fontWeight)
+        assertEquals(PulseFonts.archivo, excerptStyle.fontFamily)
+        // Plain-lyrics metadata row (was omitted for excerpts).
+        val metaLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("PLAIN LYRICS \u00B7 ON DEVICE LOOKUP").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(metaLayouts)
+        }
+        val metaStyle = metaLayouts.single().layoutInput.style
+        assertEquals(9.5f, metaStyle.fontSize.value, 0.01f)
+        assertEquals(0.8f, metaStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink40, metaStyle.color)
+
+        // Song story: italic 12.5/18 ink78 regular (was boxed 12.5/17 ink).
+        val storyText = compose.onNodeWithText("\u201CRecorded in one take.\u201D", useUnmergedTree = true)
+        val storyLayouts = mutableListOf<TextLayoutResult>()
+        storyText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(storyLayouts) }
+        val storyStyle = storyLayouts.single().layoutInput.style
+        assertEquals(12.5f, storyStyle.fontSize.value, 0.01f)
+        assertEquals(18f, storyStyle.lineHeight.value, 0.01f)
+        assertEquals(FontStyle.Italic, storyStyle.fontStyle)
+        assertEquals(PulseColors.ink78, storyStyle.color)
+        assertEquals(PulseFonts.archivo, storyStyle.fontFamily)
+
+        // Memory list row: note 11.5/16 ink78, editor input min 44dp and
+        // CANCEL / TAG IT pushed to the two ends of the padded card.
+        compose.onNodeWithTag("memory-chip").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("memory-row-ls:1700000000").performScrollTo().assertExists()
+        val noteLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("first note").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(noteLayouts)
+        }
+        val noteStyle = noteLayouts.single().layoutInput.style
+        assertEquals(11.5f, noteStyle.fontSize.value, 0.01f)
+        assertEquals(16f, noteStyle.lineHeight.value, 0.01f)
+        assertEquals(PulseColors.ink78, noteStyle.color)
+        assertEquals(PulseFonts.archivo, noteStyle.fontFamily)
+
+        compose.onNodeWithTag("memory-tag-btn").performScrollTo().performClick()
+        settle()
+        val editor = compose.onNodeWithTag("memory-tag-editor").getUnclippedBoundsInRoot()
+        val inputBox = compose.onNodeWithTag("memory-tag-input-box").getUnclippedBoundsInRoot()
+        assertTrue("input height ${inputBox.bottom - inputBox.top}", (inputBox.bottom - inputBox.top).value >= 44f)
+        val cancel = compose.onNodeWithTag("memory-tag-cancel").getUnclippedBoundsInRoot()
+        val save = compose.onNodeWithTag("memory-tag-save").getUnclippedBoundsInRoot()
+        assertEquals(editor.left.value + 10f, cancel.left.value, 1.5f)
+        assertEquals(editor.right.value - 10f, save.right.value, 1.5f)
+    }
+
+    @Test
+    fun F24_player_footChromeAndFetchingLyricsState() {
+        val env = playerEnv(
+            track = fixtureTrack("ft", title = "Fetch Song", artist = "Artist F"),
+            lyricsPayload = LyricsPayload(),
+        )
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+
+        // Fetching state keeps the semibold excerpt typography in ink40 with
+        // its own metadata row (was a missing metadata line + 13.5 regular).
+        val placeholderLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("lyrics-placeholder").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(placeholderLayouts)
+        }
+        val placeholderStyle = placeholderLayouts.single().layoutInput.style
+        assertEquals(14.5f, placeholderStyle.fontSize.value, 0.01f)
+        assertEquals(21f, placeholderStyle.lineHeight.value, 0.01f)
+        assertEquals(PulseColors.ink40, placeholderStyle.color)
+        assertEquals(FontWeight.SemiBold, placeholderStyle.fontWeight)
+        compose.onNodeWithText("FETCHING FROM THE LYRICS DESK\u2026").assertExists()
+
+        // Foot: full-width paper bar, 24dp side padding, ink60 8.5sp bold
+        // labels letterSpacing 1.4 (was 10sp ink with 12dp padding).
+        val foot = compose.onNodeWithTag("player-foot").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, foot.left.value, 0.5f)
+        assertEquals(root.right.value, foot.right.value, 0.5f)
+        val cast = compose.onNodeWithTag("player-cast-btn").getUnclippedBoundsInRoot()
+        val focus = compose.onNodeWithTag("player-focus-btn").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value + 24f, cast.left.value, 1.5f)
+        assertEquals(root.right.value - 24f, focus.right.value, 1.5f)
+        val castLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("CAST", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(castLayouts)
+        }
+        val castStyle = castLayouts.single().layoutInput.style
+        assertEquals(8.5f, castStyle.fontSize.value, 0.01f)
+        assertEquals(1.4f, castStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.ink60, castStyle.color)
+        assertEquals(FontWeight.Bold, castStyle.fontWeight)
     }
 }

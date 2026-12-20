@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,7 +116,6 @@ import com.tsf.music.feature.core.player.SingAlong
 import com.tsf.music.feature.core.player.SleepTimerEngine
 import com.tsf.music.feature.core.player.SleepTimerSpec
 import com.tsf.music.feature.core.player.SleepTimerState
-import com.tsf.music.feature.core.player.activeLrcIndex
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
 import com.tsf.music.feature.core.player.classifyPress
 import com.tsf.music.feature.core.player.isDoubleTap
@@ -1155,24 +1158,15 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             tint = palette.glow,
                         )
-                        val idx = activeLrcIndex(syncedLines, state.positionMs)
-                        if (idx >= 0) {
-                            MonoText(
-                                "SYNCED \u00B7 TAP ANY LINE TO JUMP THERE",
-                                modifier = Modifier.padding(top = 4.dp),
-                                size = 9.5.sp,
-                                color = PulseColors.ink40,
-                                letterSpacing = 0.8.sp,
-                            )
-                        }
                     } else if (excerpt != null) {
                         Text(
                             text = excerpt,
-                            modifier = Modifier.padding(top = 8.dp).testTag("lyrics-excerpt"),
+                            modifier = Modifier.padding(top = 6.dp).testTag("lyrics-excerpt"),
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.archivo,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1186,41 +1180,52 @@ fun PlayerScreen(
                                 "The words land here once the catalog resolves this track"
                             },
                             modifier = Modifier
-                                .padding(top = 8.dp)
+                                .padding(top = 6.dp)
                                 .clickable(enabled = lyricMiss) { lyricAttempt += 1 }
                                 .testTag(if (lyricMiss) "lyrics-miss-retry" else "lyrics-placeholder"),
                             color = PulseColors.ink40,
                             fontFamily = PulseFonts.archivo,
-                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
                             maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (lyricMiss) {
-                        MonoText(
-                            "NO LYRICS FILED \u00B7 INSTRUMENTAL OR OFF-DESK \u2014 TAP TO RETRY",
-                            modifier = Modifier.padding(top = 5.dp),
-                            size = 9.5.sp,
-                            color = PulseColors.ink40,
-                            letterSpacing = 0.8.sp,
-                        )
-                    }
+                    MonoText(
+                        text = when {
+                            singalongOn -> "SYNCED \u00B7 TAP ANY LINE TO JUMP THERE"
+                            excerpt != null -> "PLAIN LYRICS \u00B7 ON DEVICE LOOKUP"
+                            lyricMiss -> "NO LYRICS FILED \u00B7 INSTRUMENTAL OR OFF-DESK \u2014 TAP TO RETRY"
+                            else -> "FETCHING FROM THE LYRICS DESK\u2026"
+                        },
+                        modifier = Modifier.padding(top = 5.dp),
+                        size = 9.5.sp,
+                        color = PulseColors.ink40,
+                        letterSpacing = 0.8.sp,
+                    )
 
                     if (!story.isNullOrBlank()) {
                         Column(
                             modifier = Modifier
                                 .padding(top = 10.dp)
                                 .fillMaxWidth()
-                                .background(PulseColors.paper)
-                                .border(1.dp, PulseColors.ink16)
-                                .padding(8.dp)
-                                .testTag("song-story-line"),
+                                .drawBehind {
+                                    drawRect(
+                                        color = PulseColors.orange,
+                                        size = Size(3.dp.toPx(), size.height),
+                                    )
+                                }
+                                .testTag("song-story-line")
+                                .padding(start = 10.dp),
                         ) {
                             Text(
                                 text = "\u201C$story\u201D",
-                                color = PulseColors.ink,
+                                color = PulseColors.ink78,
                                 fontFamily = PulseFonts.archivo,
+                                fontStyle = FontStyle.Italic,
                                 fontSize = 12.5.sp,
-                                lineHeight = 17.sp,
+                                lineHeight = 18.sp,
                                 maxLines = 4,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1230,43 +1235,65 @@ fun PlayerScreen(
                     if (memories.isNotEmpty()) {
                         Row(
                             modifier = Modifier
-                                .padding(top = 8.dp)
+                                .padding(top = 10.dp)
                                 .background(PulseColors.paper)
-                                .border(1.dp, PulseColors.ink)
+                                .border(2.dp, PulseColors.ink)
                                 .clickable { memoryOpen = !memoryOpen }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("memory-chip")
                                 .semantics { contentDescription = "${memories.size} tagged memories for this song" },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            MonoText("\u25F7", size = 9.sp, color = PulseColors.ink)
+                            MonoText("\u25F7", size = 11.sp, color = PulseColors.ink)
                             MonoText("MEMORIES \u00B7 ${memories.size}", size = 8.5.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.2.sp)
+                            MonoText(if (memoryOpen) "\u2303" else "\u2304", size = 11.sp, color = PulseColors.ink40)
                         }
                     }
+
                     if (memoryOpen && memories.isNotEmpty()) {
-                        Column(modifier = Modifier.padding(top = 6.dp).testTag("memory-list")) {
+                        Column(
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    drawRect(
+                                        color = PulseColors.ink,
+                                        size = Size(3.dp.toPx(), size.height),
+                                    )
+                                }
+                                .testTag("memory-list")
+                                .padding(start = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             memories.take(attachmentPreviewCount()).forEach { m ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
                                         .testTag("memory-row-${m.id}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    MonoText(memoryDateLabel(m.at), size = 8.sp, color = PulseColors.ink40)
+                                    MonoText(
+                                        memoryDateLabel(m.at),
+                                        modifier = Modifier.padding(top = 2.dp).widthIn(min = 62.dp),
+                                        size = 8.sp,
+                                        color = PulseColors.ink40,
+                                        letterSpacing = 0.6.sp,
+                                    )
                                     Text(
                                         text = m.note,
                                         modifier = Modifier.weight(1f),
-                                        color = PulseColors.ink,
+                                        color = PulseColors.ink78,
                                         fontFamily = PulseFonts.archivo,
                                         fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Box(
                                         modifier = Modifier
+                                            .padding(top = 1.dp)
                                             .clickable { removeMemoryTag(m.id) }
                                             .padding(4.dp)
                                             .testTag("memory-del-${m.id}")
@@ -1286,36 +1313,52 @@ fun PlayerScreen(
                             }
                         }
                     }
+
                     if (tagEditorOpen) {
                         Column(
                             modifier = Modifier
-                                .padding(top = 8.dp)
+                                .padding(top = 10.dp)
                                 .fillMaxWidth()
                                 .background(PulseColors.paper)
-                                .border(1.5.dp, PulseColors.ink)
-                                .padding(8.dp)
-                                .testTag("memory-tag-editor"),
+                                .border(2.dp, PulseColors.ink)
+                                .testTag("memory-tag-editor")
+                                .padding(10.dp),
                         ) {
-                            BasicTextField(
-                                value = tagNote,
-                                onValueChange = { if (it.length <= MEMORY_TAGS_MAX_NOTE_CHARS) tagNote = it },
-                                modifier = Modifier.fillMaxWidth().testTag("memory-tag-input"),
-                                textStyle = TextStyle(
-                                    color = PulseColors.ink,
-                                    fontFamily = PulseFonts.archivo,
-                                    fontSize = 11.5.sp,
-                                ),
-                                cursorBrush = SolidColor(PulseColors.orange),
-                                decorationBox = { inner ->
-                                    if (tagNote.isEmpty()) {
-                                        MonoText("This moment, in a few words\u2026", size = 9.sp, color = PulseColors.ink40)
-                                    }
-                                    inner()
-                                },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .border(1.dp, PulseColors.ink40)
+                                    .testTag("memory-tag-input-box")
+                                    .padding(8.dp),
+                            ) {
+                                BasicTextField(
+                                    value = tagNote,
+                                    onValueChange = { if (it.length <= MEMORY_TAGS_MAX_NOTE_CHARS) tagNote = it },
+                                    modifier = Modifier.fillMaxWidth().testTag("memory-tag-input"),
+                                    textStyle = TextStyle(
+                                        color = PulseColors.ink,
+                                        fontFamily = PulseFonts.archivo,
+                                        fontSize = 12.sp,
+                                    ),
+                                    cursorBrush = SolidColor(PulseColors.orange),
+                                    decorationBox = { inner ->
+                                        if (tagNote.isEmpty()) {
+                                            Text(
+                                                "This moment, in a few words\u2026",
+                                                color = PulseColors.textFaint,
+                                                fontFamily = PulseFonts.archivo,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                        inner()
+                                    },
+                                )
+                            }
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1329,6 +1372,7 @@ fun PlayerScreen(
                                 }
                                 Box(
                                     modifier = Modifier
+                                        .graphicsLayer { alpha = if (tagNote.isNotBlank()) 1f else 0.4f }
                                         .clickable(enabled = tagNote.isNotBlank()) { saveMemoryTag() }
                                         .testTag("memory-tag-save"),
                                 ) {
@@ -1346,7 +1390,7 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            MonoText("\u25F7", size = 8.sp, color = PulseColors.ink40)
+                            MonoText("\u25F7", size = 10.sp, color = PulseColors.ink40)
                             MonoText("TAG THIS MOMENT", size = 8.sp, color = PulseColors.ink40, letterSpacing = 1.4.sp)
                         }
                     }
@@ -1361,13 +1405,19 @@ fun PlayerScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PulseColors.paper)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .drawBehind {
+                    val stroke = 2.dp.toPx()
+                    drawRect(color = PulseColors.ink, size = Size(size.width, stroke))
+                }
+                .testTag("player-foot")
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            FootButton("CAST", "player-cast-btn") {
+            FootButton("CAST", "player-cast-btn", "\u25A3") {
                 toastController.show("NO CAST DEVICES NEARBY", "desktop-outline")
             }
-            FootButton("SHARE", "player-share-btn") {
+            FootButton("SHARE", "player-share-btn", "\u2197") {
                 val track = active
                 if (track != null) {
                     onShare("NOW PLAYING \u00B7 ${track.title} \u2014 ${track.artist}")
@@ -1375,13 +1425,13 @@ fun PlayerScreen(
                     toastController.show("NOTHING PLAYING TO SHARE", "information-circle-outline")
                 }
             }
-            FootButton("SAVE", "player-save-btn") {
+            FootButton("SAVE", "player-save-btn", "\u2193") {
                 val track = active
                 if (track != null) {
                     scope.launch { env.toggleFavorite(track) }
                 }
             }
-            FootButton(if (focusArmed) focusClock else "FOCUS", "player-focus-btn") {
+            FootButton(if (focusArmed) focusClock else "FOCUS", "player-focus-btn", "\u25F7") {
                 if (!focusArmed) showFocus = true
             }
         }
@@ -1808,14 +1858,23 @@ private fun FocusActionButton(label: String, testId: String, onClick: () -> Unit
 }
 
 @Composable
-private fun FootButton(label: String, testId: String, onClick: () -> Unit) {
-    Box(
+private fun FootButton(label: String, testId: String, icon: String, onClick: () -> Unit) {
+    Row(
         modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
             .testTag(testId),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        MonoText(label, size = 10.sp, color = PulseColors.ink, bold = true, letterSpacing = 1.5.sp)
+        Text(icon, color = PulseColors.ink60, fontSize = 17.sp)
+        MonoText(
+            label,
+            modifier = Modifier.padding(top = 3.dp),
+            size = 8.5.sp,
+            color = PulseColors.ink60,
+            bold = true,
+            letterSpacing = 1.4.sp,
+        )
     }
 }
 
