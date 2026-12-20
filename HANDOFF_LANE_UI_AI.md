@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 13:34 UTC`
+- **Last updated (UTC):** `2026-12-20 13:54 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -115,9 +115,12 @@ Slice 6 — F23 Wire closure (this checkpoint, `2026-12-20 13:34 UTC`):
 
 Still OPEN — precise unmet sub-items (no claim of full F21/F26 fidelity):
 
-- [ ] F21: listening clock 24 bars, full session-memory resume flow (resolved-count toast),
-      decade-radio honest thin/brain-off/undated toasts, and "never emptier" legacy fallback
-      remain app-integration concerns (their pure logic lives in `:core:mindbeat`).
+- [x] F21: listening clock 24 bars (orange h≥22||h<5 / acid, 3px floor, 64px band, labels every
+      6h), explicit "never emptier than before" legacy maturity check, session-memory resume with
+      resolved-count toasts, and decade-radio brain-off/thin/undated/resolved toasts now ship as
+      pure helpers + orchestration seams in `:feature:ai` (see §7). App :app wiring of those seams
+      remains the runner's integration concern; the shipped `:core:mindbeat` ladder/resume logic is
+      consumed, never reimplemented.
 - [ ] F26: pan/zoom gestures and per-genre art probing are caller-owned; the screen renders the
       deterministic map at zoom 1 and reports taps through the seam.
 - [ ] App navigation/wiring into `:app` belongs to the runner/integration lane; this lane only
@@ -216,12 +219,82 @@ Still OPEN — precise unmet sub-items (no claim of full F21/F26 fidelity):
 
 ## 5. Next bounded task (single coherent slice)
 
-F23 Wire is closed. Next: address **F21's listening-clock/legacy-fallback presentation** in
-`native/feature/ai/` only — the 24-bar listening clock (`h≥22 || h<5` orange else acid, labels
-every 6h), the explicit maturity check for the "never emptier than before" legacy fallback,
-and the remaining F21 presentation sub-items noted above (session-memory resume with
-resolved-count toast, decade-radio honest thin/brain-off/undated toasts) using the shipped
-`:core:mindbeat` pure logic. Add JUnit + Compose tests, then re-run
-`:feature:ai:testDebugUnitTest`, the full `testDebugUnitTest assembleDebug` gate and
-`verify_invariants.py` before the checkpoint. Do not touch shared `:core:*`, `:feature:core`,
-workflows, or the dashboard.
+The F21 presentation slice (§7) is complete. Next bounded task: nothing new in this wave's
+ui-ai scope unless the runner opens a fresh lane issue — the remaining F21/F26 sub-items are
+already documented as caller-owned (§2). Any future work must stay inside
+`native/feature/ai/` + this handoff: e.g. app-level wiring of the `StatsInteractions` seams in
+`:app` belongs to the runner, not this lane. Re-run the gate before any further checkpoint.
+
+## 6. P0 #14 re-closure (this run, 13:45 UTC)
+
+Issue **#14** had been reopened by the runner at 13:36 UTC with the claim that the lane code
+was not on `native-kotlin-compose`. Recon proved that condition was already stale:
+`native-kotlin-compose@f51e9d2` contains the full `native/feature/ai/` library and the F slice
+had moved `21/32 → 27/32` (total `199/220 → 208/220`), i.e. ui-ai tests are counted.
+Local `lane/ui-ai@c02c24f` and `origin/lane/ui-ai@af8c390` have **byte-identical**
+`native/feature/ai/` + handoff trees and four identical patch-ids
+(`6135195…`, `694ab4e…`, `630625f…`, `814c130…`) — the remote commits are pure rebases, so no
+work was lost. The cited fix commit `13db0db` never existed; the real fix is `32004c4`
+(local) / `4582006` (remote rebase), merged into integration. `wip/lane-ui-ai-50621841700`
+was already deleted (`git ls-remote --heads origin 'wip/*'` lists only the audio WIP).
+
+Re-verified green before closing (real output): `:feature:ai:testDebugUnitTest` → 69 tests /
+0 failed; `testDebugUnitTest assembleDebug` → BUILD SUCCESSFUL (335 tasks); `verify_invariants.py`
+→ exit 0, 208/220, 622→673 tests passed, Anti-Cheat PASS. Closed #14 with a comment citing the
+exact root cause/fix and this evidence (`closedAt 2026-12-20T13:45:28Z`). No other open
+`lane:ui-ai` issues remain; the remaining P0/P1 issues belong to other lanes and were untouched.
+
+## 7. F21 Stats presentation completion (this checkpoint, 13:54 UTC)
+
+Behavior source of truth: `src/screens/StatsScreen.tsx`, `src/ai/mindbeat.ts` (`stats()`),
+`src/ai/decadeRadio.ts`, `src/ai/sessionMemory.ts`, `tests/wave4_{decade_radio,session_memory}_locks.test.ts`.
+
+- [x] **Listening clock** (`StatsLogic.kt` + `StatsScreen.kt`): `listeningClockByHour` buckets
+      only 30s+ streams into 24 local hours (reuses shipped `STREAM_COUNT_SECONDS`). The compose
+      card renders exactly 24 bars: `statsClockNight(h) = h>=22 || h<5` ⇒ orange (`aiEnd`), else
+      acid (`accentBright`); `statsClockHeight = max(3, n/max·64)`; labels only at h=0/6/12/18.
+      Hidden when every bucket is zero (never 24 fake zero bars). Tags `stats-clock`,
+      `stats-clock-bar-$h`, `stats-clock-label-$h`.
+- [x] **Legacy fallback** (`mergeStats`): explicit maturity check `ledger.streams > 0` implements
+      "never emptier than before" — a resolved-but-empty ledger never zeroes legacy
+      minutes/plays/tracks, while ledger-only fields (byHour/streak/skipRate/sessions) stay
+      honestly null until the ledger is usable. `?:` alone cannot do this (0 is not nullish).
+- [x] **Session resume + decade toasts** (`StatsInteractions.kt`): pure orchestration over caller
+      seams (resolver, radio, `playQueue`) with verbatim copy — `RESUMED · N SONGS · MOSTLY YOUR
+      SESSION`, spine-lost / did-not-resolve / could-not-resume, brain-off, thin (`NO RADIO
+      SURVIVED FROM … — TOO THIN`), `THIN CATALOG`, `· N UNDATED`, dialing/resuming busy labels.
+      Every toast reports the RESOLVED count, never a candidate count; all catches rethrow
+      `CancellationException` first; no shipped fake or backend.
+- [x] `StatsScreen.kt` extended with **defaulted** params only (byHour/sessions/resumeBusyId/
+      onResumeSessionById/decadeYear/decadeBusy), so the completed `Wave6bShellScreenTest` caller
+      is unchanged; session rows are capped at `SessionMemory.MAX_SNAPSHOTS` and all rows/buttons
+      are disabled while a resume/dial is in flight.
+- [x] Consumes the shipped `:core:mindbeat` ladder (`decadeQuery`), `SessionSnapshot`,
+      `SessionMemory` constants and `STREAM_COUNT_SECONDS` — none reimplemented, and no shared
+      `:core:*` file was edited.
+
+**Verification (real output):**
+- `cd native && ./gradlew :feature:ai:testDebugUnitTest --no-daemon` → BUILD SUCCESSFUL,
+  **80 tests / 0 failed / 0 skipped** (was 69; +3 `StatsLogicTest`, +2 `StatsInteractionsTest`,
+  +6 `StatsPresentationTest`). New locks:
+  `F21 · listening clock buckets only 30s+ streams into local hours`,
+  `F21 · legacy fallback never empties a young ledger (never emptier than before)`,
+  `F21 · honest Stats toasts: resolved counts, thin/undated, brain-off`,
+  `F21 · session resume reports RESOLVED count, never the candidate count`,
+  `F21 · session resume honest failures and cancellation rethrow`,
+  `F21 · decade radio: brain-off, thin, undated and resolved counts`,
+  `F21 · decade radio failure is honest; cancellation is rethrown`, plus 6 Robolectric Compose
+  tests (24 bars + 4 labels, zero-clock hidden, resume-by-id, busy row lock, year/busy decade labels).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → BUILD SUCCESSFUL,
+  **335 actionable tasks**, debug APK assembled.
+- `python3 .github/scripts/verify_invariants.py` → exit **0**, **208/220** verified
+  (`F:27/32`), **684 passed / 684 total**, 0 failed, 0 skipped across 115 XML reports,
+  `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- TDD fixes (real command failures, root-caused): cross-module `Track.year` smart-cast → captured
+  local (same pattern as the original P0); a non-suspend lambda calling a suspend seam → typed
+  `suspend` lambda; `Modifier.weight` internal-property import → removed (RowScope member);
+  two `setContent` calls in one Robolectric test → split into separate tests. Production logic
+  was correct after each fix; only test harness/compile issues were repaired.
+- Self-audit of `:feature:ai` main sources: no `TODO(`/`FIXME`/`NotImplementedError`, no empty or
+  comment-only catch, no `Boolean = false` stub, no RNG; both new catch sites rethrow
+  `CancellationException` before returning an honest toast.

@@ -1,9 +1,13 @@
 package com.tsf.music.feature.ai
 
 import com.tsf.music.core.mindbeat.ListenRecord
+import com.tsf.music.core.mindbeat.QueryLadder
 import com.tsf.music.core.mindbeat.SessionRecord
 import com.tsf.music.core.mindbeat.STREAM_COUNT_SECONDS
 import com.tsf.music.core.model.ListenGrade
+import com.tsf.music.core.model.Track
+import java.util.Calendar
+import java.util.Locale
 
 /** Tri-state rewind: an unavailable ledger is NOT an empty one (F21). */
 enum class RewindState { UNAVAILABLE, EMPTY, SUMMARY }
@@ -88,4 +92,124 @@ private fun previousDayKey(key: Int): Int {
     cal.add(java.util.Calendar.DATE, -1)
     return cal.get(java.util.Calendar.YEAR) * 10000 +
         (cal.get(java.util.Calendar.MONTH) + 1) * 100 + cal.get(java.util.Calendar.DAY_OF_MONTH)
+}
+
+// --- F21 presentation completion: listening clock, legacy fallback, toasts ---
+
+/** Ledger-derived stats supplied by the caller (mirrors `mindbeat.stats()`). */
+data class LedgerStats(
+    val minutes: Int,
+    val streams: Int,
+    val topTrackCount: Int,
+    val topArtists: List<ArtistPlay>,
+    val byHour: List<Int>? = null,
+    val streakDays: Int? = null,
+    val skipRate: Double? = null,
+    val sessions: Int? = null,
+)
+
+/** v2.1 legacy play-count fallback (mirrors `getStats()`). */
+data class LegacyStats(
+    val minutesEstimate: Int,
+    val totalPlays: Int,
+    val distinctTracks: Int,
+    val topArtists: List<ArtistPlay>,
+)
+
+/** The merged audit view. Optional fields stay null while the ledger is young. */
+data class MergedStats(
+    val minutes: Int,
+    val streams: Int,
+    val songs: Int,
+    val topArtists: List<ArtistPlay>,
+    val byHour: List<Int>?,
+    val streakDays: Int?,
+    val skipRate: Double?,
+    val sessions: Int?,
+)
+
+/**
+ * §10.4 "never emptier than before": a RESOLVED-BUT-EMPTY ledger (0 counted
+ * streams) must not zero out numbers legacy play counts can still provide.
+ * `?:` alone cannot do this — 0 is not nullish — so maturity is explicit.
+ * Ledger-only fields (clock/streak/skip/sessions) stay honestly null when the
+ * ledger is not usable; they are never borrowed from legacy play counts.
+ */
+fun mergeStats(ledger: LedgerStats?, legacy: LegacyStats?): MergedStats {
+    val artists = if (ledger?.topArtists?.isNotEmpty() == true) ledger.topArtists else (legacy?.topArtists ?: emptyList())
+    if (ledger != null && ledger.streams > 0) {
+        return MergedStats(
+            minutes = ledger.minutes,
+            streams = ledger.streams,
+            songs = ledger.topTrackCount,
+            topArtists = artists,
+            byHour = ledger.byHour,
+            streakDays = ledger.streakDays,
+            skipRate = ledger.skipRate,
+            sessions = ledger.sessions,
+        )
+    }
+    return MergedStats(
+        minutes = legacy?.minutesEstimate ?: ledger?.minutes ?: 0,
+        streams = legacy?.totalPlays ?: ledger?.streams ?: 0,
+        songs = legacy?.distinctTracks ?: ledger?.topTrackCount ?: 0,
+        topArtists = artists,
+        byHour = null,
+        streakDays = null,
+        skipRate = null,
+        sessions = null,
+    )
+}
+
+/** 24 local-hour buckets of 30-second-rule streams (the ledger's visible proof). */
+fun listeningClockByHour(listens: List<ListenRecord>): List<Int> {
+    val buckets = IntArray(24)
+    for (l in listens) {
+        if (l.listenedMs < STREAM_COUNT_SECONDS * 1000.0) continue
+        val hour = Calendar.getInstance().apply { timeInMillis = l.startedTs }.get(Calendar.HOUR_OF_DAY)
+        buckets[hour] += 1
+    }
+    return buckets.toList()
+}
+
+/** Night bars (22:00–04:59) are orange; the rest of the day is acid. */
+fun statsClockNight(hour: Int): Boolean = hour >= 22 || hour < 5
+
+/** Bar height in dp: min 3, otherwise the share of a 64px band (never zero). */
+fun statsClockHeight(count: Int, max: Int): Float =
+    maxOf(3f, (count.toFloat() / maxOf(1, max)) * 64f)
+
+const val STATS_CLOCK_TITLE = "LISTENING CLOCK"
+const val STATS_CLOCK_SUB = "STREAMS BY HOUR — 30S+ LISTENS ONLY"
+const val STATS_SESSION_RESOLVE_FAILED = "COULD NOT START PLAYBACK — THE SESSION DID NOT RESOLVE"
+const val STATS_RESUME_FAILED = "COULD NOT RESUME — TRY AGAIN"
+const val STATS_DECADE_THIN_EMPTY = "NO RADIO SURVIVED FROM %s — TOO THIN"
+const val STATS_DECADE_RESOLVE_FAILED = "COULD NOT START PLAYBACK — THE DECADE DID NOT RESOLVE"
+const val STATS_DECADE_ERROR = "THE TIME MACHINE SPUTTERED — TRY AGAIN"
+const val STATS_BUSY_RESUMING = "RESUMING…"
+const val STATS_BUSY_DIALING = "DIALING THE DECADE…"
+
+/** The resume toast reports the RESOLVED count, never the candidate count. */
+fun statsResumeToast(queued: Int): String = "RESUMED · $queued SONGS · MOSTLY YOUR SESSION"
+
+fun statsDecadeThinToast(exactRung: String): String =
+    STATS_DECADE_THIN_EMPTY.format(exactRung.uppercase(Locale.US))
+
+/** Thin years say so; undated rows get an honest disclosure, never fake era purity. */
+fun statsDecadeToast(ladder: QueryLadder, queued: Int, undated: Int, thin: Boolean): String {
+    val suffix = if (undated > 0) " · $undated UNDATED" else ""
+    return if (thin) {
+        "THE SOUND OF ${ladder.decadeStart}s · THIN CATALOG · $queued SONGS$suffix"
+    } else {
+        "THE SOUND OF ${ladder.decadeStart}s · $queued SONGS$suffix"
+    }
+}
+
+fun statsSessionRowLabel(vibeLabel: String, seedCount: Int, dateText: String): String =
+    "$vibeLabel · $seedCount TRACKS · $dateText"
+
+/** Rows whose own year metadata is absent are disclosed, not silently dropped. */
+fun statsUndatedCount(tracks: List<Track>): Int = tracks.count { track ->
+    val year = track.year // captured local: cross-module public property cannot smart-cast
+    year == null || year <= 0
 }

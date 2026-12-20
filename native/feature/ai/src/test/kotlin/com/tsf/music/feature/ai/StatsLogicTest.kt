@@ -4,9 +4,12 @@ import com.tsf.music.core.mindbeat.BlockName
 import com.tsf.music.core.mindbeat.DayKind
 import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.SessionRecord
+import com.tsf.music.core.mindbeat.decadeQuery
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.SourceSurface
+import com.tsf.music.core.model.Track
+import com.tsf.music.core.model.TrackSource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -82,5 +85,92 @@ class StatsLogicTest {
         assertEquals(text, radarShareText(empty))
         assertTrue(text.startsWith("MY TASTE RADAR — TSF MUSIC"))
         assertTrue(STATS_RADAR_FOOT.format(10).contains("10 COUNTED STREAMS"))
+    }
+
+    @Test
+    @DisplayName("F21 · listening clock buckets only 30s+ streams into local hours")
+    fun listeningClock() {
+        fun at(hour: Int, id: String, ms: Double): ListenRecord {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = statsNow()
+                set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            return statsListen(id, 0).copy(startedTs = cal.timeInMillis, listenedMs = ms)
+        }
+        val buckets = listeningClockByHour(
+            listOf(
+                at(23, "n1", 60_000.0), at(23, "n2", 31_000.0),
+                at(2, "late", 90_000.0), at(12, "noon", 60_000.0),
+                at(12, "short", 29_000.0), at(12, "zero", 0.0),
+            ),
+        )
+        assertEquals(24, buckets.size)
+        assertEquals(2, buckets[23], "exactly 30s counts; two night streams")
+        assertEquals(1, buckets[2])
+        assertEquals(1, buckets[12])
+        assertEquals(4, buckets.sum(), "29s and 0s listens are excluded")
+        assertTrue(statsClockNight(22)); assertTrue(statsClockNight(23))
+        assertTrue(statsClockNight(0)); assertTrue(statsClockNight(4))
+        assertFalse(statsClockNight(5)); assertFalse(statsClockNight(21))
+        assertEquals(3f, statsClockHeight(0, 10), "empty bar keeps a 3px floor")
+        assertEquals(64f, statsClockHeight(10, 10), "peak fills the 64px band")
+        assertEquals(32f, statsClockHeight(5, 10))
+    }
+
+    @Test
+    @DisplayName("F21 · legacy fallback never empties a young ledger (never emptier than before)")
+    fun legacyFallback() {
+        val legacy = LegacyStats(90, 42, 12, listOf(ArtistPlay("Legacy", 7)))
+        val young = LedgerStats(0, 0, 0, emptyList(), IntArray(24).toList(), 0, 0.0, 0)
+        val mergedYoung = mergeStats(young, legacy)
+        assertEquals(90, mergedYoung.minutes, "a resolved-but-empty ledger must not zero legacy minutes")
+        assertEquals(42, mergedYoung.streams)
+        assertEquals(12, mergedYoung.songs)
+        assertEquals(listOf(ArtistPlay("Legacy", 7)), mergedYoung.topArtists)
+        assertEquals(null, mergedYoung.byHour, "ledger-only fields stay honestly null while young")
+        assertEquals(null, mergedYoung.streakDays)
+        assertEquals(null, mergedYoung.skipRate)
+        assertEquals(null, mergedYoung.sessions)
+
+        val clock = IntArray(24).also { it[12] = 3 }.toList()
+        val mature = LedgerStats(120, 30, 15, listOf(ArtistPlay("Now", 9)), clock, 4, 0.2, 3)
+        val mergedMature = mergeStats(mature, legacy)
+        assertEquals(120, mergedMature.minutes)
+        assertEquals(30, mergedMature.streams)
+        assertEquals(15, mergedMature.songs)
+        assertEquals(clock, mergedMature.byHour)
+        assertEquals(4, mergedMature.streakDays)
+        assertEquals(0.2, mergedMature.skipRate!!, 1e-9)
+        assertEquals(3, mergedMature.sessions)
+        assertEquals(listOf(ArtistPlay("Now", 9)), mergedMature.topArtists)
+
+        assertEquals(42, mergeStats(null, legacy).streams, "a null ledger falls back to legacy")
+        val none = mergeStats(null, null)
+        assertEquals(0, none.streams); assertEquals(0, none.minutes); assertEquals(0, none.songs)
+        assertTrue(none.topArtists.isEmpty())
+    }
+
+    @Test
+    @DisplayName("F21 · honest Stats toasts: resolved counts, thin/undated, brain-off")
+    fun statsToasts() {
+        assertEquals("RESUMED · 7 SONGS · MOSTLY YOUR SESSION", statsResumeToast(7))
+        assertEquals("NO RADIO SURVIVED FROM 1994 HITS — TOO THIN", statsDecadeThinToast("1994 hits"))
+        val ladder = decadeQuery(1994) // shipped :core:mindbeat ladder, not reimplemented
+        assertEquals(1990, ladder.decadeStart)
+        assertEquals(
+            "THE SOUND OF 1990s · THIN CATALOG · 3 SONGS · 2 UNDATED",
+            statsDecadeToast(ladder, 3, 2, true),
+        )
+        assertEquals("THE SOUND OF 1990s · 8 SONGS", statsDecadeToast(ladder, 8, 0, false))
+        assertEquals("THE BRAIN IS SWITCHED OFF — DECADE RADIO NEEDS IT ON", STATS_BRAIN_OFF)
+        assertEquals("THAT SESSION LOST ITS SPINE — CANNOT RESUME HONESTLY", STATS_SESSION_LOST)
+        assertEquals("RESUMING…", STATS_BUSY_RESUMING)
+        assertEquals("DIALING THE DECADE…", STATS_BUSY_DIALING)
+        fun track(year: Int?) = Track(
+            id = "t$year", title = "T", artist = "A", artwork = "",
+            duration = 0.0, source = TrackSource.SAAVN, year = year,
+        )
+        assertEquals(2, statsUndatedCount(listOf(track(null), track(0), track(1994))))
     }
 }

@@ -25,6 +25,11 @@ import com.tsf.music.core.designsystem.OutlineText
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
+import com.tsf.music.core.mindbeat.SessionMemory
+import com.tsf.music.core.mindbeat.SessionSnapshot
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** F21 — the audit. Every number comes from the caller's real ledger; no fabricated stats. */
 @Composable
@@ -37,6 +42,15 @@ fun StatsScreen(
     onShareRadar: (String) -> Unit,
     onResumeSession: () -> Unit,
     onDecadeRadio: () -> Unit,
+    // F21 presentation completion (defaulted — earlier callers are untouched):
+    // the caller supplies the ledger's 24 hour buckets and session snapshots;
+    // this screen only renders them and reports interactions through seams.
+    byHour: List<Int>? = null,
+    sessions: List<SessionSnapshot> = emptyList(),
+    resumeBusyId: String? = null,
+    onResumeSessionById: (String) -> Unit = {},
+    decadeYear: Int? = null,
+    decadeBusy: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -115,14 +129,86 @@ fun StatsScreen(
             }
         }
 
+        // The ledger's visible proof: 24 local-hour buckets, 30s+ streams only.
+        if (byHour != null && byHour.size == 24 && byHour.any { it > 0 }) {
+            Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+            AiCard(Modifier.fillMaxWidth().testTag("stats-clock")) {
+                MonoText(STATS_CLOCK_TITLE, color = PulseColors.ink, bold = true)
+                MonoText(STATS_CLOCK_SUB, color = PulseColors.ink60)
+                Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
+                val peak = byHour.max()
+                Row(Modifier.fillMaxWidth()) {
+                    byHour.forEachIndexed { hour, count ->
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(statsClockHeight(count, peak).dp)
+                                    .background(if (statsClockNight(hour)) PulseColors.orange else PulseColors.acid)
+                                    .testTag("stats-clock-bar-$hour"),
+                            )
+                            if (hour % 6 == 0) {
+                                MonoText(
+                                    hour.toString(),
+                                    color = PulseColors.ink40,
+                                    modifier = Modifier.testTag("stats-clock-label-$hour"),
+                                )
+                            } else {
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
         Kicker("SESSION MEMORY")
-        Brutal(onClick = onResumeSession, modifier = Modifier.fillMaxWidth().testTag("stats-resume")) {
-            MonoText("RESUME A SESSION", color = PulseColors.ink, bold = true)
+        if (sessions.isEmpty()) {
+            Brutal(onClick = onResumeSession, modifier = Modifier.fillMaxWidth().testTag("stats-resume")) {
+                MonoText("RESUME A SESSION", color = PulseColors.ink, bold = true)
+            }
+        } else {
+            AiCard(Modifier.fillMaxWidth().testTag("stats-session-memory")) {
+                MonoText("RESUME A SESSION", color = PulseColors.ink, bold = true)
+                sessions.take(SessionMemory.MAX_SNAPSHOTS).forEach { snapshot ->
+                    Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
+                    Brutal(
+                        onClick = { onResumeSessionById(snapshot.id) },
+                        enabled = resumeBusyId == null,
+                        modifier = Modifier.fillMaxWidth().testTag("resume-session-${snapshot.id}"),
+                    ) {
+                        MonoText(
+                            if (resumeBusyId == snapshot.id) STATS_BUSY_RESUMING
+                            else statsSessionRowLabel(
+                                snapshot.vibeLabel,
+                                snapshot.seedTrackIds.size,
+                                SimpleDateFormat("MMM d", Locale.US).format(Date(snapshot.endedAt)),
+                            ),
+                            color = PulseColors.ink,
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
-        Brutal(onClick = onDecadeRadio, modifier = Modifier.fillMaxWidth().testTag("stats-decade")) {
-            MonoText("PLAY THE SOUND OF A DECADE", color = PulseColors.ink, bold = true)
+        Brutal(
+            onClick = onDecadeRadio,
+            enabled = !decadeBusy,
+            modifier = Modifier.fillMaxWidth().testTag("stats-decade"),
+        ) {
+            MonoText(
+                when {
+                    decadeBusy -> STATS_BUSY_DIALING
+                    decadeYear != null -> "PLAY THE SOUND OF $decadeYear"
+                    else -> "PLAY THE SOUND OF A DECADE"
+                },
+                color = PulseColors.ink,
+                bold = true,
+            )
         }
 
         Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
