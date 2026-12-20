@@ -1,6 +1,9 @@
 package com.tsf.music.feature.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -24,13 +28,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.Brutal
 import com.tsf.music.core.designsystem.Kicker
 import com.tsf.music.core.designsystem.MonoText
 import com.tsf.music.core.designsystem.OutlineText
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseDot
+import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
 import com.tsf.music.core.mindbeat.CannedJourney
@@ -41,6 +49,7 @@ import com.tsf.music.core.model.Track
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** Exact 5-stage pipeline from `src/screens/MindbeatWireScreen.tsx` (F23). */
 val WIRE_STAGES: List<String> = listOf(
@@ -84,6 +93,8 @@ data class WireResult(
     val description: String,
     val trackCount: Int,
     val artworkSeed: String,
+    /** Real generated rows; empty preserves callers that only summarize the dispatch. */
+    val tracks: List<Track> = emptyList(),
 )
 
 data class WireSound(
@@ -113,6 +124,7 @@ fun WireScreen(
     onSave: () -> Unit,
     onPlay: () -> Unit,
     onOpenStats: () -> Unit,
+    onOpenPlayer: () -> Unit = {},
     onToast: (String) -> Unit = {},
     now: () -> Long = { System.currentTimeMillis() },
     playQueue: suspend (List<Track>, Int) -> Int = { _, _ -> 0 },
@@ -167,7 +179,7 @@ fun WireScreen(
         }
     }
 
-    Column(
+    AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
             .background(PulseColors.paper)
@@ -244,19 +256,21 @@ fun WireScreen(
 
         if (result != null && !busy) {
             Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+            val leadTrack = result.tracks.firstOrNull()
             AiCard(Modifier.fillMaxWidth().testTag("wire-dispatch")) {
                 Row {
-                    Box(
-                        modifier = Modifier
-                            .size(76.dp)
-                            .background(if (result.artworkSeed.hashCode() % 2 == 0) PulseColors.acid else PulseColors.paperDeep)
-                            .testTag("wire-artwork"),
+                    AiArtwork(
+                        uri = leadTrack?.artwork,
+                        seed = leadTrack?.id ?: result.artworkSeed.ifBlank { "ai" },
+                        size = 76.dp,
+                        modifier = Modifier.testTag("wire-artwork"),
                     )
                     Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
                     MonoText(WIRE_DISPATCH_KICKER, color = PulseColors.orange, bold = true)
                 }
                 Text(result.name, style = PulseTypeStyles.title, color = PulseColors.ink)
-                MonoText("${result.trackCount} of 25 tracks", color = PulseColors.ink40)
+                val shownCount = if (result.tracks.isNotEmpty()) result.tracks.size else result.trackCount
+                MonoText("$shownCount of 25 tracks", color = PulseColors.ink40)
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                 MonoText(result.description, color = PulseColors.ink60)
                 Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
@@ -273,6 +287,18 @@ fun WireScreen(
                         MonoText("SAVE TO CRATES", color = PulseColors.ink, bold = true)
                     }
                 }
+            }
+            result.tracks.forEachIndexed { index, track ->
+                WireTrackRow(
+                    track = track,
+                    index = index,
+                    onPress = {
+                        scope.launch {
+                            enqueueDispatch(playQueue, result.tracks, index)
+                            onOpenPlayer()
+                        }
+                    },
+                )
             }
         }
 
@@ -332,6 +358,128 @@ fun WireScreen(
             }
         }
         Spacer(Modifier.height(80.dp))
+    }
+}
+
+/**
+ * Pressing a dispatch row calls the caller's `playQueue(rows, startIndex)`
+ * seam exactly like TS `onPress={() => playQueue(result.tracks, i, 'ai_playlist')}`.
+ * The queued count belongs to the caller's playback state; the dispatch stays
+ * visible either way.
+ */
+private suspend fun enqueueDispatch(
+    playQueue: suspend (List<Track>, Int) -> Int,
+    rows: List<Track>,
+    index: Int,
+) {
+    // Playback state is caller-owned; the returned queued count is not shown here.
+    playQueue(rows, index).let { }
+}
+
+@Composable
+private fun WireTrackRow(track: Track, index: Int, onPress: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PulseColors.paper)
+            .clickable(onClick = onPress)
+            .testTag("track-row"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 66.dp)
+                .padding(horizontal = 18.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AiArtwork(
+                uri = track.artwork,
+                seed = track.id,
+                size = 44.dp,
+                modifier = Modifier.testTag("wire-track-art-$index"),
+            )
+            Column(Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (track.explicit) {
+                        Box(
+                            modifier = Modifier.size(14.dp).background(PulseColors.ink),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "E",
+                                color = PulseColors.paper,
+                                fontFamily = PulseFonts.spaceMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        text = track.title.uppercase(Locale.US),
+                        color = PulseColors.ink,
+                        fontFamily = PulseFonts.archivo,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        letterSpacing = 0.2.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (track.previewOnly) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 5.dp)
+                                .border(1.dp, PulseColors.ink40)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            MonoText(
+                                "PREVIEW",
+                                color = PulseColors.ink40,
+                                size = 8.5.sp,
+                                bold = true,
+                                letterSpacing = 1.sp,
+                            )
+                        }
+                    }
+                    val sub = listOfNotNull(
+                        track.artist.takeIf { it.isNotBlank() },
+                        track.album?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    MonoText(
+                        sub.uppercase(Locale.US),
+                        color = PulseColors.ink40,
+                        size = 10.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                    )
+                }
+                val reason = track.reason
+                if (track.isRecommended && !reason.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .background(PulseColors.acid)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        MonoText(
+                            reason.uppercase(Locale.US),
+                            color = PulseColors.ink,
+                            size = 8.5.sp,
+                            bold = true,
+                            letterSpacing = 0.8.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(PulseColors.ink16))
     }
 }
 

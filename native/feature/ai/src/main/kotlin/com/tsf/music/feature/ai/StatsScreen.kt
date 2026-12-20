@@ -111,7 +111,7 @@ fun StatsScreen(
     timeMachineLoading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
             .background(PulseColors.paper)

@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,13 +31,15 @@ import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.topArtists
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Callbacks only — the app owns effects/navigation; no hidden DI or test doubles. */
 data class TasteActions(
     val onBack: () -> Unit,
     val onShareDna: () -> Unit,
-    val onCreateBlend: (String) -> Unit,
+    /** Awaited inside the blend button's busy guard so duplicate taps are ignored. */
+    val onCreateBlend: suspend (String) -> Unit,
     val onExport: () -> Unit,
     val onToggleRecommendations: () -> Unit,
     val onToggleDataSaver: () -> Unit,
@@ -70,6 +73,21 @@ fun TasteScreen(
     modifier: Modifier = Modifier,
 ) {
     var pastedCode by remember { mutableStateOf("") }
+    var blending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val createBlend: () -> Unit = {
+        if (!blending && pastedCode.isNotBlank()) {
+            val submitted = pastedCode
+            blending = true
+            scope.launch {
+                try {
+                    actions.onCreateBlend(submitted)
+                } finally {
+                    blending = false
+                }
+            }
+        }
+    }
     AiResponsive { windowClass, columns ->
         Column(
             modifier = modifier
@@ -92,11 +110,13 @@ fun TasteScreen(
 
             if (windowClass == AiWindowSizeClass.EXPANDED) {
                 Row(horizontalArrangement = Arrangement.spacedBy(PulseTokens.SPACING_LG.dp)) {
-                    Box(Modifier.weight(1f)) { BlendCard(pastedCode, { pastedCode = it }, actions) }
+                    Box(Modifier.weight(1f)) {
+                        BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
+                    }
                     Box(Modifier.weight(1f)) { GlanceCard(profile) }
                 }
             } else {
-                BlendCard(pastedCode, { pastedCode = it }, actions)
+                BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
                 GlanceCard(profile)
             }
 
@@ -118,20 +138,25 @@ fun TasteScreen(
                 }
             }
 
-            AiSection("Moods & genres")
             val genres = profile.genres.entries
                 .filter { !it.key.startsWith("__") }
                 .sortedByDescending { it.value.w }
                 .take(5)
                 .map { it.key to it.value.w }
-            ChunkedGrid(genres, columns) { (name, weight) -> Pill(name, weight) }
-
-            AiSection("Languages")
             val languages = profile.languages.entries
                 .sortedByDescending { it.value.w }
                 .take(4)
                 .map { it.key to it.value.w }
-            ChunkedGrid(languages, columns) { (name, weight) -> Pill(name, weight) }
+            if (genres.isNotEmpty() || languages.isNotEmpty()) {
+                if (genres.isNotEmpty()) {
+                    AiSection("Moods & genres")
+                    ChunkedGrid(genres, columns) { (name, weight) -> Pill(name, weight) }
+                }
+                if (languages.isNotEmpty()) {
+                    AiSection("Languages")
+                    ChunkedGrid(languages, columns) { (name, weight) -> Pill(name, weight) }
+                }
+            }
 
             AiSection("Your day, by sound")
             ChunkedGrid(DAYPART_LABELS, columns) { (block, label) ->
@@ -195,13 +220,19 @@ fun TasteScreen(
 }
 
 @Composable
-private fun BlendCard(code: String, onCodeChange: (String) -> Unit, actions: TasteActions) {
+private fun BlendCard(
+    code: String,
+    onCodeChange: (String) -> Unit,
+    blending: Boolean,
+    onShareDna: () -> Unit,
+    onCreateBlend: () -> Unit,
+) {
     AiCard(Modifier.fillMaxWidth().testTag("taste-blend-card")) {
         Text("Taste DNA Blend", style = PulseTypeStyles.title, color = PulseColors.ink)
         AiBody("Share your DNA code with a friend — the blend is computed on both phones, never on a server")
         Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
         Brutal(
-            onClick = actions.onShareDna,
+            onClick = onShareDna,
             modifier = Modifier.fillMaxWidth().testTag("taste-share-dna"),
         ) { Text("SHARE MY DNA CODE", color = PulseColors.ink, style = PulseTypeStyles.monoMeta) }
         Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
@@ -214,9 +245,15 @@ private fun BlendCard(code: String, onCodeChange: (String) -> Unit, actions: Tas
         )
         Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
         Brutal(
-            onClick = { actions.onCreateBlend(code) },
+            onClick = onCreateBlend,
             modifier = Modifier.fillMaxWidth().testTag("taste-create-blend"),
-        ) { Text("CREATE BLEND PLAYLIST", color = PulseColors.ink, style = PulseTypeStyles.monoMeta) }
+        ) {
+            Text(
+                if (blending) "BLENDING…" else "CREATE BLEND PLAYLIST",
+                color = PulseColors.ink,
+                style = PulseTypeStyles.monoMeta,
+            )
+        }
     }
 }
 
