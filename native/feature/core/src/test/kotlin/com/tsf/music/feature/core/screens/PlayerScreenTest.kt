@@ -251,7 +251,7 @@ class PlayerScreenTest : PulseComposeBase() {
         }
         settle()
         settle()
-        val bookmarkId = bookmarkIdOf("t1", 30_000.0)
+        val bookmarkId = bookmarkIdOf("songone|artistone", 30_000.0)
         val saved = bookmarkStore.rows[bookmarkId]
         assertNotNull(saved)
         assertEquals(30_000.0, saved!!.positionMs, 0.0)
@@ -297,7 +297,7 @@ class PlayerScreenTest : PulseComposeBase() {
         val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
         val env = playerEnv(track = track, positionMs = 30_000L, durationMs = 200_000L)
         val store = FakeBookmarkStore()
-        runBlocking { BookmarkService(store).add("t1", 100_000.0, "", 123L) }
+        runBlocking { BookmarkService(store).add("songone|artistone", 100_000.0, "", 123L) }
         val bookmarks = BookmarkService(store)
         setPulseContent {
             PlayerScreen(
@@ -315,7 +315,7 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onAllNodesWithTag("progress-stripe", useUnmergedTree = true).assertCountEquals(90)
 
         // F7 — bookmark dot lives on the bar itself, not in a label chip row.
-        val dotId = bookmarkIdOf("t1", 100_000.0)
+        val dotId = bookmarkIdOf("songone|artistone", 100_000.0)
         compose.onNodeWithTag("bookmark-dot-$dotId", useUnmergedTree = true).assertExists()
 
         // A quick tap within dotHitPx (14px) of the dot jumps to the bookmark
@@ -395,7 +395,7 @@ class PlayerScreenTest : PulseComposeBase() {
         }
         settle()
         settle()
-        val savedId = bookmarkIdOf("t1", 50_000.0)
+        val savedId = bookmarkIdOf("songone|artistone", 50_000.0)
         val saved = store.rows[savedId]
         assertNotNull(saved)
         assertEquals(50_000.0, saved!!.positionMs, 0.0)
@@ -418,7 +418,7 @@ class PlayerScreenTest : PulseComposeBase() {
         val ids = store.rows.keys.toList()
         assertEquals(2, ids.size)
         val nearId = ids.first { it != savedId }
-        assertTrue(nearId.startsWith("t1:"))
+        assertTrue(nearId.startsWith("songone|artistone:"))
 
         // Hold ON the dot itself: removes it, reloads dots, toast says so,
         // and the gesture never seeks.
@@ -582,7 +582,7 @@ class PlayerScreenTest : PulseComposeBase() {
         val service = MemoryTagsService(store)
         val clock = 1_750_000_000_000L
         val first = runBlocking {
-            service.attach("mem", 1_700_000_000_000L, "first note")
+            service.attach("memorysong|artistmem", 1_700_000_000_000L, "first note")
         }!!
         val env = playerEnv(track = track)
         setPulseContent {
@@ -614,7 +614,7 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("memory-tag-save").performScrollTo().performClick()
         settle()
         settle()
-        val secondId = memoryTagId("mem", clock)
+        val secondId = memoryTagId("memorysong|artistmem", clock)
         assertEquals(2, store.rows.size)
         assertEquals("second note", store.rows[secondId]?.note)
         compose.onNodeWithTag("memory-tag-editor").assertDoesNotExist()
@@ -1876,7 +1876,7 @@ class PlayerScreenTest : PulseComposeBase() {
             "[00:04]Excerpt line four"
         val env = playerEnv(track = track, lyricsPayload = LyricsPayload(plain = plain))
         val service = MemoryTagsService(FakeMemoryStore())
-        runBlocking { service.attach("ls", 1_700_000_000_000L, "first note") }
+        runBlocking { service.attach("storysong|artists", 1_700_000_000_000L, "first note") }
         setPulseContent {
             PlayerScreen(
                 env = env,
@@ -1923,7 +1923,7 @@ class PlayerScreenTest : PulseComposeBase() {
         // CANCEL / TAG IT pushed to the two ends of the padded card.
         compose.onNodeWithTag("memory-chip").performScrollTo().performClick()
         settle()
-        compose.onNodeWithTag("memory-row-ls:1700000000").performScrollTo().assertExists()
+        compose.onNodeWithTag("memory-row-storysong|artists:1700000000").performScrollTo().assertExists()
         val noteLayouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("first note").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(noteLayouts)

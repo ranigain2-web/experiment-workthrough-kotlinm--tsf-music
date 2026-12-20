@@ -49,6 +49,7 @@ import com.tsf.music.feature.core.contracts.PulseTrackMenuExtraAction
 import com.tsf.music.feature.core.player.Bookmark
 import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
+import com.tsf.music.feature.core.player.contentKeyOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -272,7 +273,7 @@ fun PulseTrackMenu(
         bmRows = emptyList()
         scope.launch {
             val rows = honest(emptyList<Bookmark>()) {
-                bookmarks?.list(track.id) ?: emptyList()
+                bookmarks?.list(contentKeyOf(track)) ?: emptyList()
             }
             if (req == bmReq) bmRows = rows
         }
@@ -284,8 +285,6 @@ fun PulseTrackMenu(
             val ok = honest(false) { service.remove(id) }
             if (ok) {
                 bmRows = bmRows.filter { it.id != id }
-            } else {
-                toast.show("COULD NOT REMOVE THE BOOKMARK", "alert-outline")
             }
         }
     }

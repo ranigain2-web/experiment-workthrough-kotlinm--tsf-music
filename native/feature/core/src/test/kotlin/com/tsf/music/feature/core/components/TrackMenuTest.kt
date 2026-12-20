@@ -345,10 +345,11 @@ class TrackMenuTest : PulseComposeBase() {
     @Test
     fun F24_trackMenuBookmarksLoadLazilyAndDeleteHonestly() {
         val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val key = "songone|artistone"
         val store = FakeBookmarkStore()
         val service = BookmarkService(store)
-        val first = runBlocking { service.add("t1", 30_000.0, "intro", 10L) }!!
-        val second = runBlocking { service.add("t1", 60_000.0, "", 20L) }!!
+        val first = runBlocking { service.add(key, 30_000.0, "intro", 10L) }!!
+        val second = runBlocking { service.add(key, 60_000.0, "", 20L) }!!
         store.forTrackCalls = 0
         val env = FakePlaybackEnv()
         val toast = ToastController()
@@ -370,12 +371,12 @@ class TrackMenuTest : PulseComposeBase() {
         compose.onNodeWithText("0:30", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("1:00", useUnmergedTree = true).assertExists()
 
-        // Failed delete keeps the row visible and says so.
+        // Failed delete keeps the row visible silently (TS best-effort parity).
         store.delFail = true
         compose.onNodeWithTag("track-menu-bookmark-del-${first.id}").performClick()
         settle()
         compose.onNodeWithTag("track-menu-bookmark-${first.id}").assertExists()
-        assertEquals("COULD NOT REMOVE THE BOOKMARK", toast.current?.message)
+        assertNull(toast.current)
 
         store.delFail = false
         compose.onNodeWithTag("track-menu-bookmark-del-${first.id}").performClick()

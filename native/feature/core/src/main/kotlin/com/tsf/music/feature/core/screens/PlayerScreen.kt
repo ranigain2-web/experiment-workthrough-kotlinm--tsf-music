@@ -128,6 +128,7 @@ import com.tsf.music.feature.core.player.SleepTimerState
 import com.tsf.music.feature.core.player.activeLrcIndex
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
 import com.tsf.music.feature.core.player.classifyPress
+import com.tsf.music.feature.core.player.contentKeyOf
 import com.tsf.music.feature.core.player.isDoubleTap
 import com.tsf.music.feature.core.player.optimizeQueueByVibe
 import com.tsf.music.feature.core.player.parseLrc
@@ -448,7 +449,7 @@ fun PlayerScreen(
         scrubbing = false
         val track = active
         if (track != null && bookmarks != null) {
-            songBookmarks = bookmarks.list(track.id)
+            songBookmarks = bookmarks.list(contentKeyOf(track))
         } else {
             songBookmarks = emptyList()
         }
@@ -520,7 +521,7 @@ fun PlayerScreen(
     LaunchedEffect(active?.id, memoryReload) {
         val track = active
         if (track != null) {
-            memories = memoryService.list(track.id)
+            memories = memoryService.list(contentKeyOf(track))
         } else {
             memories = emptyList()
         }
@@ -575,16 +576,17 @@ fun PlayerScreen(
     fun saveBookmarkAt(positionMs: Double) {
         val track = active ?: return
         val service = bookmarks ?: return
+        val key = contentKeyOf(track)
         scope.launch {
             val saved = try {
-                service.add(track.id, positionMs, "", now())
+                service.add(key, positionMs, "", now())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 null
             }
             if (saved != null) {
-                songBookmarks = service.list(track.id)
+                songBookmarks = service.list(key)
                 toastController.show("BOOKMARK \u00B7 ${bookmarkTimeLabel(positionMs)}", "bookmarks-outline")
             } else {
                 toastController.show("COULD NOT SAVE THE BOOKMARK", "alert-outline")
@@ -609,10 +611,11 @@ fun PlayerScreen(
 
     fun saveMemoryTag() {
         val track = active ?: return
+        val key = contentKeyOf(track)
         val note = tagNote
         scope.launch {
             val saved = try {
-                memoryService.attach(track.id, now(), note)
+                memoryService.attach(key, now(), note)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -624,7 +627,7 @@ fun PlayerScreen(
                 }
                 return@launch
             }
-            memories = memoryService.list(track.id)
+            memories = memoryService.list(key)
             tagNote = ""
             tagEditorOpen = false
             memoryOpen = true
@@ -634,10 +637,11 @@ fun PlayerScreen(
 
     fun removeMemoryTag(id: String) {
         val track = active ?: return
+        val key = contentKeyOf(track)
         scope.launch {
             val rest = try {
                 memoryService.remove(id)
-                memoryService.list(track.id)
+                memoryService.list(key)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {

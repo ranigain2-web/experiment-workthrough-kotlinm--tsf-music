@@ -38,6 +38,8 @@ kotlin {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:designsystem"))
+    // P1 #58: canonical recordingKey/contentKeyOf lives in :core:network.
+    implementation(project(":core:network"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
