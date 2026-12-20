@@ -38,6 +38,8 @@ kotlin {
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:designsystem"))
+    implementation(project(":core:mindbeat"))
+    implementation(libs.kotlinx.coroutines.core)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
