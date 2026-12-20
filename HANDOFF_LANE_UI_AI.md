@@ -520,3 +520,25 @@ Behavior source of truth: `src/screens/MindbeatWireScreen.tsx`, `src/screens/Tas
 **Blockers:** none in-lane. App wiring (`:app`) still owns real callbacks for `onRunVariant`, `onShareRadarAsync`, `onBoostArtistAsync`, `onMuteArtistAsync`; existing sync seams remain source-compatible. No shared contract changes were requested.
 
 **Known remaining minor gaps / next bounded task (if runner opens one):** Rewind per-card share uses a TS `busy` ref to prevent stacked share sheets (`src/components/RewindCards.tsx`), while Kotlin `onShareRewind` is still a sync callback with no awaited busy seam; Taste’s sync toggle/reset/export controls likewise have no suspended busy window beyond the boost/mute async seams. If another slice is requested, add a defaulted async rewind-share guard and audit any remaining screen copy against TS, keeping all changes inside `native/feature/ai/`; otherwise await a fresh lane issue.
+
+## 13. Issue #33 fix — Stats audit streak + songs display parity (2026-12-20 16:15 UTC)
+
+**Commit:** `5628491331ed13e5e3d4b31abf727b66504eb1d4` (`fix(ui-ai): align statsAudit streak and songs with TS StatsScreen (#33)`). Closed GitHub issue **#33** citing this SHA. No push performed; no WIP branch existed for this lane.
+
+Behavior source of truth: `src/ai/mindbeat.ts` `stats()` (`1592-1648`) and `src/screens/StatsScreen.tsx` (`songs: ledger.topTracks?.length ?? 0`, where `topTracks` is `trackAgg` values sorted and `.slice(0, 10)`).
+
+- [x] **Streak parity** (`StatsLogic.kt`): replaced the while-loop that dropped to 0 when today had no counted listen with the exact TS day walk `for (i in 0 until 365)`: `dayKey = localDayKeyOf(now - i * 86_400_000L)`, increment when in `dayKeys`, break only when `i > 0` (an i=0 miss does not break), so a consecutive streak ending yesterday survives until today gets a counted listen. Removed the now-unused `previousDayKey` helper. `dayKeys` remains from counted (30s+) listens via `localDayKeyOf`, matching TS `toDateString()`.
+- [x] **Songs display parity** (`StatsLogic.kt`): `songs = minOf(10, distinct non-empty-title counted trackIds)`, matching the screen's displayed `topTracks.length`; untitled ids still never count (TS `trackAgg` only creates entries under `if (l.title)`). KDoc updated to document both mappings alongside the existing 30d-vs-180d window deviation.
+- [x] **Red/Green TDD** (`StatsLogicTest.kt`): added `auditStreakHoldsThroughToday` (today empty w/ yesterday+day-2 → 2; yesterday gap → 1; two empty days → 0; sub-30s today → 1) and `auditSongsCapped` (12 distinct → 10; 11 titled + 1 untitled → 10; repeated id → 1). Red run failed precisely `expected: <2> but was: <0>` and `expected: <10> but was: <12>` before the implementation; both green afterward. Existing `auditExact` / `auditBoundaries` unchanged and still pass.
+- [x] **Self-audit:** diff touches only `StatsLogic.kt`, `StatsLogicTest.kt` and this handoff; no catches, stubs, `TODO`/`FIXME`, `NotImplementedError`, RNG, shared contract or build files touched; `git diff --check` clean.
+
+**Verification (real output, 2026-12-20 16:15 UTC):**
+- Focused Red: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.StatsLogicTest" --quiet --console=plain` → 9 tests, 2 failed (`StatsLogicTest` XML: streak expected 2/actual 0; songs expected 10/actual 12).
+- Focused Green: same command → exit 0.
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit 0; **147 / 147 tests, 0 failed, 0 errors, 0 skipped** across 21 XML reports (was 145).
+- Full gate: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **EXIT=0**, `native/app/build/outputs/apk/debug/app-debug.apk` assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **824 passed / 824 total** (`0 failed`, `0 skipped` across 123 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration; no shared contract change was needed.
+
+**Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If requested, the §12 minor gaps (Rewind per-card share busy seam, Taste sync control busy states) remain the only noted in-lane parity follow-ups.
