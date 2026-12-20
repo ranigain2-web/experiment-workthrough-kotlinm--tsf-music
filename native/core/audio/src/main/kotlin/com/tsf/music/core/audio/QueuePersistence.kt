@@ -3,9 +3,15 @@ package com.tsf.music.core.audio
 import com.tsf.music.core.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -160,6 +166,21 @@ interface QueuePersistenceDeps {
     fun now(): Long
 }
 
+/**
+ * D29/D30 — debounced queue persistence saver (Kotlin port of
+ * `createQueueSaver` in `src/player/queuePersistence.ts`).
+ *
+ * `save` coalesces bursts behind one fuse; `flush` cancels the fuse and
+ * writes the latest snapshot immediately. On the JVM, writes and state
+ * transitions are additionally serialized so that:
+ * - `flush()` waits for any already-fired debounced write (and any
+ *   concurrent `flush()` write) to finish before returning;
+ * - a `save()` racing with timer fire always arms a fresh fuse and
+ *   persists the newest snapshot after the in-flight write;
+ * - `cancel()` bumps the generation, cancels the fuse and cooperatively
+ *   cancels in-flight writes, drops pending state and never requeues the
+ *   cancelled snapshot. The saver stays usable for later saves.
+ */
 class DebouncedQueueSaver(
     private val deps: QueuePersistenceDeps,
     private val debounceMs: Long = QueuePersistConfig.DEBOUNCE_MS,
@@ -167,58 +188,166 @@ class DebouncedQueueSaver(
     private val clearTimer: (handle: Any) -> Unit,
     private val scope: CoroutineScope,
 ) {
-    private var handle: Any? = null
-    private var pending: Pair<List<Track>, String?>? = null
+    private data class Snapshot(
+        val queue: List<Track>,
+        val activeId: String?,
+        val seq: Long,
+        val generation: Long,
+    )
+
+    private class ArmedTimer(val token: Any) {
+        var handle: Any? = null
+    }
+
+    private val lock = Any()
+    private val writeMutex = Mutex()
+    private var handle: ArmedTimer? = null
+    private var pending: Snapshot? = null
+    private val inFlight = LinkedHashSet<Job>()
+    private var seq: Long = 0L
+    private var generation: Long = 0L
+    private var lastWrittenSeq: Long = 0L
 
     fun save(queue: List<Track>, activeId: String?) {
-        pending = queue to activeId
-        if (handle != null) return
-        handle = setTimer({
+        synchronized(lock) {
+            pending = Snapshot(queue, activeId, ++seq, generation)
+            if (handle != null) return
+            val armed = ArmedTimer(Any())
+            handle = armed
+            val realHandle = try {
+                setTimer({ onTimerFired(armed.token) }, debounceMs)
+            } catch (t: Throwable) {
+                if (handle === armed) handle = null
+                throw t
+            }
+            if (handle === armed) {
+                armed.handle = realHandle
+            } else {
+                clearTimer(realHandle)
+            }
+        }
+    }
+
+    private fun onTimerFired(token: Any) {
+        synchronized(lock) {
+            val armed = handle
+            if (armed == null || armed.token !== token) return
             handle = null
-            val p = pending
+            val snap = pending ?: return
             pending = null
-            if (p != null) {
-                scope.launch {
-                    try {
-                        QueuePersistenceCore.save(deps, p.first, p.second)
-                    } catch (t: CancellationException) {
-                        if (pending == null) pending = p
-                        throw t
-                    } catch (t: Throwable) {
-                        AudioLog.warn("queue.persist.debounced", t)
-                    }
+            launchWriteLocked(snap)
+        }
+    }
+
+    private fun registerWriteLocked(snap: Snapshot, job: Job) {
+        inFlight.add(job)
+        job.invokeOnCompletion { cause ->
+            synchronized(lock) {
+                inFlight.remove(job)
+                if (cause is CancellationException &&
+                    snap.generation == generation &&
+                    pending == null
+                ) {
+                    pending = snap
                 }
             }
-        }, debounceMs)
+        }
+    }
+
+    private fun launchWriteLocked(snap: Snapshot): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                writeSnapshot(snap)
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                AudioLog.warn("queue.persist.debounced", t)
+            }
+        }
+        registerWriteLocked(snap, job)
+        job.start()
+        return job
+    }
+
+    private suspend fun writeSnapshot(snap: Snapshot) {
+        writeMutex.withLock {
+            if (snap.seq <= lastWrittenSeq) return@withLock
+            QueuePersistenceCore.save(deps, snap.queue, snap.activeId)
+            if (snap.seq > lastWrittenSeq) lastWrittenSeq = snap.seq
+        }
+    }
+
+    private suspend fun awaitInFlight(except: Job? = null) {
+        while (true) {
+            val jobs = synchronized(lock) {
+                inFlight.filterTo(ArrayList()) { it !== except }
+            }
+            if (jobs.isEmpty()) return
+            for (job in jobs) job.join()
+        }
     }
 
     suspend fun flush() {
-        val h = handle
-        if (h != null) {
-            clearTimer(h)
-            handle = null
-        }
-        val p = pending
-        pending = null
-        if (p != null) {
-            try {
-                QueuePersistenceCore.save(deps, p.first, p.second)
-            } catch (t: CancellationException) {
-                if (pending == null) pending = p
-                throw t
-            } catch (t: Throwable) {
-                AudioLog.warn("queue.persist.flush", t)
+        var timer: Any? = null
+        var snap: Snapshot? = null
+        synchronized(lock) {
+            val armed = handle
+            if (armed != null) {
+                handle = null
+                timer = armed.handle
             }
+            snap = pending
+            pending = null
+        }
+        val s = snap
+        var completedAttempt = false
+        var ownJob: Job? = null
+        try {
+            timer?.let { clearTimer(it) }
+            awaitInFlight()
+            if (s != null) {
+                val stillCurrent = synchronized(lock) { s.generation == generation }
+                if (stillCurrent) {
+                    coroutineScope {
+                        val job = async(start = CoroutineStart.LAZY) { writeSnapshot(s) }
+                        ownJob = job
+                        synchronized(lock) { registerWriteLocked(s, job) }
+                        job.start()
+                        job.await()
+                        completedAttempt = true
+                    }
+                }
+            }
+            awaitInFlight(except = ownJob)
+        } catch (t: CancellationException) {
+            if (s != null && !completedAttempt) {
+                synchronized(lock) {
+                    if (s.generation == generation && pending == null) pending = s
+                }
+            }
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("queue.persist.flush", t)
         }
     }
 
     fun cancel() {
-        val h = handle
-        if (h != null) {
-            clearTimer(h)
-            handle = null
+        var timer: Any? = null
+        var jobs: List<Job>
+        synchronized(lock) {
+            generation += 1
+            val armed = handle
+            if (armed != null) {
+                handle = null
+                timer = armed.handle
+            }
+            pending = null
+            jobs = inFlight.toList()
         }
-        pending = null
+        timer?.let { clearTimer(it) }
+        // Already-launched writes are cancelled cooperatively; cancellation
+        // is not requeued because the generation was bumped above.
+        for (job in jobs) job.cancel()
     }
 }
 
