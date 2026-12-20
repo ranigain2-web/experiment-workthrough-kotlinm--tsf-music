@@ -50,6 +50,11 @@ fun rewindView(available: Boolean, listens: List<ListenRecord>, now: Long): Rewi
  * only over counted listens, and skipRate = instant/early skips ÷ all window
  * listens — the same math as `mindbeat.stats()`.
  *
+ * `songs` and `streakDays` match the displayed `StatsScreen` values: `songs`
+ * is the distinct titled counted tracks capped at 10 (TS `topTracks.length`),
+ * and the streak mirrors the TS day walk, whose i=0 miss does not break — so
+ * a streak ending yesterday survives until today gets a counted listen.
+ *
  * Window: the F21 Stats screen labels a 30-day box (`THE 30-DAY AUDIT` /
  * `30-DAY WINDOW`), so the default stays 30 days — a documented deviation from
  * TS `stats()`, which fetches the 180-day retention window into that box.
@@ -66,21 +71,20 @@ fun statsAudit(
     val counted = window.filter { it.listenedMs >= STREAM_COUNT_SECONDS * 1000.0 }
     val streams = counted.size
     val minutes = counted.sumOf { it.listenedMs } / 60_000.0
-    // TS displays `ledger.topTracks.length` (slice(0, 10)).
-    val songs = counted
-        .filter { !it.title.isNullOrEmpty() }
-        .map { it.trackId }
-        .toSet().size.coerceAtMost(10)
+    val songs = minOf(
+        10,
+        counted
+            .filter { !it.title.isNullOrEmpty() }
+            .map { it.trackId }
+            .toSet().size,
+    )
     val skipped = window.count { it.grade == ListenGrade.INSTANT_REJECT || it.grade == ListenGrade.EARLY_SKIP }
     val dayKeys = counted.map { localDayKeyOf(it.startedTs) }.toSet()
     var streak = 0
-    // TS stats(): a miss at today (i == 0) does NOT break the loop; it counts
-    // consecutive days ending yesterday until the day ends without a stream.
-    val today = localDayKeyOf(now)
-    var cursor = if (today in dayKeys) today else previousDayKey(today)
-    while (cursor in dayKeys && streak < 365) {
-        streak += 1
-        cursor = previousDayKey(cursor)
+    for (i in 0 until 365) {
+        val dayKey = localDayKeyOf(now - i * 86_400_000L)
+        if (dayKey in dayKeys) streak += 1
+        else if (i > 0) break
     }
     return StatsAudit(
         minutes = kotlin.math.floor(minutes + 0.5).toInt(),
@@ -99,17 +103,6 @@ fun radarIsEmpty(axes: RadarAxes): Boolean =
 
 private fun localDayKeyOf(ts: Long): Int {
     val cal = java.util.Calendar.getInstance().apply { timeInMillis = ts }
-    return cal.get(java.util.Calendar.YEAR) * 10000 +
-        (cal.get(java.util.Calendar.MONTH) + 1) * 100 + cal.get(java.util.Calendar.DAY_OF_MONTH)
-}
-
-private fun previousDayKey(key: Int): Int {
-    val cal = java.util.Calendar.getInstance().apply {
-        clear()
-        set(key / 10000, (key % 10000) / 100 - 1, key % 100, 12, 0, 0)
-        set(java.util.Calendar.MILLISECOND, 0)
-    }
-    cal.add(java.util.Calendar.DATE, -1)
     return cal.get(java.util.Calendar.YEAR) * 10000 +
         (cal.get(java.util.Calendar.MONTH) + 1) * 100 + cal.get(java.util.Calendar.DAY_OF_MONTH)
 }

@@ -1,5 +1,7 @@
 package com.tsf.music.feature.ai
 
+import com.tsf.music.core.mindbeat.BlockName
+import com.tsf.music.core.mindbeat.EXPORT_WINDOW_DAYS
 import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.SessionRecord
 import com.tsf.music.core.mindbeat.emptyProfile
@@ -155,6 +157,8 @@ class TasteController(
 internal fun titleCaseDisplay(s: String): String =
     Regex("\\b\\w").replace(s) { it.value.uppercase(Locale.ROOT) }
 
+private const val TASTE_EXPORT_DAY_MS: Long = 86_400_000L
+
 private fun finite(value: Double): JsonElement =
     if (value.isFinite()) JsonPrimitive(value) else JsonNull
 
@@ -170,6 +174,37 @@ private fun weightMap(map: Map<String, com.tsf.music.core.mindbeat.AffinityEntry
         }
     }
 
+private fun doubleMap(map: Map<String, Double>): JsonObject =
+    buildJsonObject {
+        map.forEach { (key, value) -> put(key, finite(value)) }
+    }
+
+private fun nestedDoubleMap(map: Map<String, Map<String, Double>>): JsonObject =
+    buildJsonObject {
+        map.forEach { (key, inner) -> put(key, doubleMap(inner)) }
+    }
+
+private fun anyToJson(value: Any?): JsonElement = when (value) {
+    null -> JsonNull
+    is JsonElement -> value
+    is Boolean -> JsonPrimitive(value)
+    is Double -> finite(value)
+    is Float -> finite(value.toDouble())
+    is Number -> JsonPrimitive(value)
+    is String -> JsonPrimitive(value)
+    is Map<*, *> -> buildJsonObject {
+        value.forEach { (key, item) -> put(key?.toString() ?: "null", anyToJson(item)) }
+    }
+    is Iterable<*> -> buildJsonArray { value.forEach { add(anyToJson(it)) } }
+    is Array<*> -> buildJsonArray { value.forEach { add(anyToJson(it)) } }
+    else -> JsonPrimitive(value.toString())
+}
+
+private fun boundaryMap(map: Map<BlockName, Int>): JsonObject =
+    buildJsonObject {
+        map.forEach { (block, offset) -> put(block.wire, offset) }
+    }
+
 private fun isoUtc(now: Long): String {
     val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.ROOT).apply { timeInMillis = now }
     return String.format(
@@ -181,8 +216,141 @@ private fun isoUtc(now: Long): String {
     )
 }
 
+private fun profileToExportJson(profile: TasteProfile): JsonObject = buildJsonObject {
+    put("builtAt", profile.builtAt)
+    put("sessionCount", profile.sessionCount)
+    put("artists", weightMap(profile.artists))
+    put("genres", weightMap(profile.genres))
+    put("languages", weightMap(profile.languages))
+    put("eras", weightMap(profile.eras))
+    put("proxy", buildJsonObject {
+        put("energyPref", buildJsonObject {
+            put("mean", finite(profile.proxy.energyPref.mean))
+            put("std", finite(profile.proxy.energyPref.std))
+        })
+        put("valencePref", buildJsonObject {
+            put("mean", finite(profile.proxy.valencePref.mean))
+            put("std", finite(profile.proxy.valencePref.std))
+        })
+        put("tempoDist", buildJsonObject {
+            put("slow", finite(profile.proxy.tempoDist.slow))
+            put("mid", finite(profile.proxy.tempoDist.mid))
+            put("fast", finite(profile.proxy.tempoDist.fast))
+        })
+    })
+    put("daypart", buildJsonObject {
+        profile.daypart.forEach { (key, cell) ->
+            put(key, buildJsonObject {
+                put("artistWeights", doubleMap(cell.artistWeights))
+                put("genreWeights", doubleMap(cell.genreWeights))
+                put("energyMean", finite(cell.energyMean))
+                put("energyStd", finite(cell.energyStd))
+                put("valenceMean", finite(cell.valenceMean))
+                put("valenceStd", finite(cell.valenceStd))
+                put("sessionCount", cell.sessionCount)
+            })
+        }
+    })
+    put("activities", buildJsonObject {
+        profile.activities.forEach { (key, value) -> put(key, anyToJson(value)) }
+    })
+    put("skipProfiles", buildJsonObject {
+        profile.skipProfiles.forEach { (trackId, entry) ->
+            put(trackId, buildJsonObject {
+                put("buckets", buildJsonArray { entry.buckets.forEach { add(JsonPrimitive(it)) } })
+                put("listens", entry.listens)
+            })
+        }
+    })
+    put("coplayTracks", nestedDoubleMap(profile.coplayTracks))
+    put("coplayArtists", nestedDoubleMap(profile.coplayArtists))
+    put("flowTracks", nestedDoubleMap(profile.flowTracks))
+    put("clusters", buildJsonObject {
+        put("artistClusters", buildJsonArray {
+            profile.clusters.artistClusters.forEach { cluster ->
+                add(buildJsonObject {
+                    put("id", cluster.id)
+                    put("label", cluster.label)
+                    put("artistIds", buildJsonArray {
+                        cluster.artistIds.forEach { add(JsonPrimitive(it)) }
+                    })
+                })
+            }
+        })
+        put("moodCells", buildJsonArray {
+            profile.clusters.moodCells.forEach { cell ->
+                add(buildJsonObject {
+                    put("id", cell.id)
+                    put("label", cell.label)
+                    put("energyCenter", finite(cell.energyCenter))
+                    put("valenceCenter", finite(cell.valenceCenter))
+                    put("trackIds", buildJsonArray {
+                        cell.trackIds.forEach { add(JsonPrimitive(it)) }
+                    })
+                })
+            }
+        })
+    })
+    put("exploration", buildJsonObject {
+        put("epsilon", finite(profile.exploration.epsilon))
+        put("noveltyServed", profile.exploration.noveltyServed)
+        put("noveltyConverted", profile.exploration.noveltyConverted)
+        put("lastScheduleTs", profile.exploration.lastScheduleTs)
+        put("crossLanguageStreak", profile.exploration.crossLanguageStreak)
+    })
+    put("corrections", buildJsonObject {
+        put("mutedArtists", buildJsonArray {
+            profile.corrections.mutedArtists.forEach { add(JsonPrimitive(it)) }
+        })
+        put("mutedTracks", buildJsonArray {
+            profile.corrections.mutedTracks.forEach { add(JsonPrimitive(it)) }
+        })
+        put("boosts", doubleMap(profile.corrections.boosts))
+        put("wrongLabels", buildJsonArray {
+            profile.corrections.wrongLabels.forEach { add(JsonPrimitive(it)) }
+        })
+    })
+    put("boundaries", buildJsonObject {
+        put("weekday", boundaryMap(profile.boundaries.weekday))
+        put("weekend", boundaryMap(profile.boundaries.weekend))
+    })
+}
+
+private fun listenToExportJson(listen: ListenRecord): JsonObject = buildJsonObject {
+    put("trackId", listen.trackId)
+    listen.artistId?.let { put("artistId", it) }
+    put("artist", listen.artist)
+    listen.title?.let { put("title", it) }
+    listen.language?.let { put("language", it) }
+    listen.genre?.let { put("genre", it) }
+    listen.year?.let { put("year", it) }
+    put("energy", finite(listen.energy))
+    put("valence", finite(listen.valence))
+    put("sessionId", listen.sessionId)
+    put("surface", listen.surface.wire)
+    put("startedTs", listen.startedTs)
+    put("listenedMs", finite(listen.listenedMs))
+    put("durationMs", finite(listen.durationMs))
+    put("completionRatio", finite(listen.completionRatio))
+    put("grade", listen.grade.wire)
+    listen.skipBucket?.let { put("skipBucket", it) }
+    put("wasRecommended", listen.wasRecommended)
+    listen.reasonCode?.let { put("reasonCode", it.wire) }
+    put("explorationSlot", listen.explorationSlot)
+}
+
+private fun sessionToExportJson(session: SessionRecord): JsonObject = buildJsonObject {
+    put("id", session.id)
+    put("startTs", session.startTs)
+    session.endTs?.let { put("endTs", it) }
+    put("daypart", session.daypart.wire)
+    put("dayKind", session.dayKind.wire)
+    put("trackCount", session.trackCount)
+    put("totalListenMs", finite(session.totalListenMs))
+}
+
 /**
- * `mindbeat.exportJSON()` parity: profile + 180d listens + 180d sessions +
+ * `mindbeat.exportJSON()` parity: full profile + 180d listens + 180d sessions +
  * exportedAt. Aggregates only — no raw events, no URLs, no device ids (C48/G6).
  */
 fun exportTasteJson(
@@ -191,68 +359,13 @@ fun exportTasteJson(
     sessions: List<SessionRecord>,
     now: Long,
 ): String {
+    val cutoff = now - EXPORT_WINDOW_DAYS * TASTE_EXPORT_DAY_MS
+    val visibleListens = listens.filter { it.startedTs >= cutoff }
+    val visibleSessions = sessions.filter { it.startTs >= cutoff }
     val root = buildJsonObject {
-        put("profile", buildJsonObject {
-            put("builtAt", profile.builtAt)
-            put("sessionCount", profile.sessionCount)
-            put("artists", weightMap(profile.artists))
-            put("genres", weightMap(profile.genres))
-            put("languages", weightMap(profile.languages))
-            put("eras", weightMap(profile.eras))
-            put("proxy", buildJsonObject {
-                put("energyPref", buildJsonObject {
-                    put("mean", finite(profile.proxy.energyPref.mean))
-                    put("std", finite(profile.proxy.energyPref.std))
-                })
-                put("valencePref", buildJsonObject {
-                    put("mean", finite(profile.proxy.valencePref.mean))
-                    put("std", finite(profile.proxy.valencePref.std))
-                })
-            })
-            put("exploration", buildJsonObject {
-                put("epsilon", finite(profile.exploration.epsilon))
-                put("noveltyServed", profile.exploration.noveltyServed)
-                put("noveltyConverted", profile.exploration.noveltyConverted)
-            })
-            put("corrections", buildJsonObject {
-                put("mutedArtists", buildJsonArray { profile.corrections.mutedArtists.forEach { add(JsonPrimitive(it)) } })
-                put("mutedTracks", buildJsonArray { profile.corrections.mutedTracks.forEach { add(JsonPrimitive(it)) } })
-                put("boosts", buildJsonObject { profile.corrections.boosts.forEach { (k, v) -> put(k, finite(v)) } })
-            })
-            put("reasonLines", buildJsonArray { reasonLinesForTaste().forEach { add(JsonPrimitive(it)) } })
-        })
-        put("listens", buildJsonArray {
-            listens.forEach { l ->
-                add(buildJsonObject {
-                    put("trackId", l.trackId)
-                    put("artist", l.artist)
-                    l.title?.let { put("title", it) }
-                    l.year?.let { put("year", it) }
-                    put("energy", finite(l.energy))
-                    put("valence", finite(l.valence))
-                    put("startedTs", l.startedTs)
-                    put("listenedMs", finite(l.listenedMs))
-                    put("completionRatio", finite(l.completionRatio))
-                    put("grade", l.grade.wire)
-                    put("surface", l.surface.wire)
-                    put("wasRecommended", l.wasRecommended)
-                    put("explorationSlot", l.explorationSlot)
-                })
-            }
-        })
-        put("sessions", buildJsonArray {
-            sessions.forEach { s ->
-                add(buildJsonObject {
-                    put("id", s.id)
-                    put("startTs", s.startTs)
-                    s.endTs?.let { put("endTs", it) }
-                    put("daypart", s.daypart.wire)
-                    put("dayKind", s.dayKind.wire)
-                    put("trackCount", s.trackCount)
-                    put("totalListenMs", finite(s.totalListenMs))
-                })
-            }
-        })
+        put("profile", profileToExportJson(profile))
+        put("listens", buildJsonArray { visibleListens.forEach { add(listenToExportJson(it)) } })
+        put("sessions", buildJsonArray { visibleSessions.forEach { add(sessionToExportJson(it)) } })
         put("exportedAt", isoUtc(now))
     }
     return exportJsonEncoder.encodeToString(root)
