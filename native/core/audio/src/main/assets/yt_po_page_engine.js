@@ -4,7 +4,7 @@
   var STATE = { ready: false, minting: false, cb: null, token: null, visitorData: '', expiresAt: 0 };
 
   function send(obj) {
-    try { window.ReactNativeWebView.postMessage(JSON.stringify(obj)); } catch (e) {}
+    try { window.ReactNativeWebView.postMessage(JSON.stringify(obj)); } catch (e) { AndroidPoBridge.reportBridgeError(String(e)); }
   }
   function b64url(u8) {
     var s = '';

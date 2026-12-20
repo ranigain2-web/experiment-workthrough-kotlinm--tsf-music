@@ -2,6 +2,7 @@ package com.tsf.music.core.audio
 
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
+import kotlinx.coroutines.CancellationException
 
 /**
  * D43 — the by-id SaaVN rescue, port of `src/player/saavnRescue.ts`.
@@ -27,6 +28,8 @@ object SaavnRescueCore {
         if (failedIds.contains(rawId)) return null
         val fresh = try {
             fetchById(rawId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             AudioLog.warn("saavn.rescue", e)
             null

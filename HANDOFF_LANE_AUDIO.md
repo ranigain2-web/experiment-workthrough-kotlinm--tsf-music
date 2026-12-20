@@ -1,6 +1,6 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-20T12:17:00Z (UTC)
+**Updated:** 2026-12-20T12:32:00Z (UTC)
 **Branch:** `lane/audio` (local checkpoints only; no lane code pushed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
@@ -27,7 +27,16 @@
   1×1 WebView PO-token host (`HiddenPoWebViewHost.kt` + `yt_po_page_engine.js` asset).
 - **Root-cause fix (P0 #3):** the JS bridge shim's `catch (e) {}` was rewritten to call a real
   `@JavascriptInterface reportBridgeError(...)` reporter on the native side; the exact file/line named
-  by the verifier is repaired, no silent catch remains.
+  by the verifier is repaired. The asset's `send()` helper also routes a failed post to
+  `AndroidPoBridge.reportBridgeError(String(e))`, so no silent catch remains in `.kt` or `.js`.
+- **Cancellation propagation hardening:** explicit `catch (CancellationException) { throw ... }` guards
+  now precede every `catch (Throwable)` in `:core:audio` (94 guards across controller, service, prewarm,
+  persistence, SAAVN rescue, timers/rate, A33 host and Media3 engine); the remaining `onMainSuspend`
+  catch already forwards the exception via `CancellationException`-preserving continuation. Cancellation
+  no longer latches transient state: `playQueue` clears `optimistic`, `notifAsked` resets so the next
+  non-cancelled call retries, `initHeadless` only sets `headlessInitialized` after all steps succeed,
+  `PlaybackRateCore.initPlaybackRate` only sets `booted` after the read/apply completes, and
+  `DebouncedQueueSaver` preserves the pending burst when `flush`/debounced save is cancelled.
 - **Build wiring fix:** added `alias(libs.plugins.kotlin.serialization)` to
   `native/core/audio/build.gradle.kts` — without it, `PersistedQueue` serialization throws at runtime
   (D29/D30/D31 were not genuinely working). Removed the empty `AudioModule.kt` placeholder.
@@ -37,24 +46,27 @@
   (D39–D42), `AudioQueueOptimizerTest` (D11/D12/D15/D44), `AudioControllerTest` (D1–D10/D13/D14),
   `AudioServiceTest` (D16–D19), `HiddenPoWebViewHostTest` (A33, Robolectric). Real shipped logic and
   injected deterministic seams only — no mocked shipped assertions, no vacuous checks.
+- **Cancellation lock tests (additional class, 17 tests):** `AudioCancellationTest` proves cancellation
+  propagation and retryable/unlatched state across controller `playQueue`/`ensureSetup`/`boot`/
+  notification ask/smart-shuffle/background launch, service `onPlaybackError`/`onQueueEnded`/
+  `initHeadless`/`onTick`, prewarm deferred, SAAVN rescue, queue save/load, debounced saver flush,
+  focus phase/haptic, and playback-rate boot. All 17 failed red before the fix and pass after.
 
 ## Build / test status (exact)
 
-- `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL**, **53 passed / 53 total**, 0 failed, 0 skipped.
-- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` → **BUILD SUCCESSFUL** (329 tasks; debug APK assembled).
+- `cd native && ./gradlew :core:audio:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL**, **70 passed / 70 total** across 12 XML reports, 0 failed, 0 skipped.
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` → **BUILD SUCCESSFUL** in 1m 37s (329 tasks: 261 executed, 68 up-to-date; debug APK assembled at `native/app/build/outputs/apk/debug/app-debug.apk`).
 - `python3 .github/scripts/verify_invariants.py` → **exit 0**; `PASS (0 stubs, 0 forbidden RNG)`;
   **176 / 220** verified (`A:46/47 · B:27/27 · C:39/50 · D:44/44 · E:12/12 · F:7/32 · G:1/8`);
-  **384 passed / 384 total** across 71 XML reports, 0 failed, 0 skipped.
+  **401 passed / 401 total** across 72 XML reports, 0 failed, 0 skipped.
 
 ## Unresolved blockers
 
 - **A33 verifier exclusion:** `REVERTED_IDS = {"A33", "G8"}` in `.github/scripts/verify_invariants.py`
   means the A33 lock test is green but the ID is not counted. The verifier and tracker are outside lane
   ownership; factory-side action is required to mark A33 verified. Not a code gap.
-- **CancellationException propagation:** recovered controller/service cores wrap many suspend calls in
-  `catch (Throwable)`; cancellation is logged rather than rethrown. It does not un-cancel the job, but a
-  bounded follow-up should add explicit `catch (CancellationException) { throw }` guards. No new instance
-  was introduced by this slice.
+- *(Resolved in this checkpoint)* `CancellationException` swallowing at audio catch sites; all guards
+  and cancellation-state lock tests are in tree and green. No open `lane:audio` issues remain.
 
 ## P0 #3 closure / WIP cleanup (done)
 
@@ -65,7 +77,7 @@
 
 ## Next bounded task
 
-1. (Factory-side) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the tracker, then re-run the gate
-   to lift the verified count to 177/220. Lane code is complete; no lane-side action remains for Wave 5.
-2. (Optional hardening) explicit CancellationException rethrow in `:core:audio` suspend catch blocks,
-   with a cancellation-propagation lock test.
+1. (Factory-side, outside lane ownership) remove A33 from `REVERTED_IDS` and mark A33 `[x]` in the
+   tracker, then re-run the gate to lift the verified count from 176/220 to 177/220. Lane code for
+   Wave 5 + cancellation hardening is complete; no lane-side action remains.
+2. If a new `lane:audio` issue appears, fix it before any expansion; otherwise leave the lane idle.

@@ -7,6 +7,7 @@ import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.network.refreshStreamUrl
 import com.tsf.music.core.network.resolveStreamUrl
 import com.tsf.music.core.network.ytRefreshStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 data class ServiceDeps(
@@ -69,23 +70,29 @@ class PlaybackServiceCore(
      */
     suspend fun initHeadless() {
         if (headlessInitialized) return
-        headlessInitialized = true
         try {
             smartVolume.init()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.initSmartVolume", t)
         }
         try {
             crossfade.init()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.initCrossfade", t)
         }
         try {
             playbackRate.initPlaybackRate()
             engine.setRate(playbackRate.currentRate())
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.initPlaybackRate", t)
         }
+        headlessInitialized = true
     }
 
     // ── D16 — remote handlers ─────────────────────────────────────────
@@ -93,6 +100,8 @@ class PlaybackServiceCore(
     suspend fun remotePlay() {
         try {
             engine.play()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remotePlay", t)
         }
@@ -101,6 +110,8 @@ class PlaybackServiceCore(
     suspend fun remotePause() {
         try {
             engine.pause()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remotePause", t)
         }
@@ -111,6 +122,8 @@ class PlaybackServiceCore(
             deps.bridge.markPendingSkip()
             pendingSkip = true
             engine.skipToNext()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remoteNext", t)
         }
@@ -119,6 +132,8 @@ class PlaybackServiceCore(
     suspend fun remotePrevious() {
         try {
             engine.skipToPrevious()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remotePrevious", t)
         }
@@ -127,6 +142,8 @@ class PlaybackServiceCore(
     suspend fun remoteSeek(positionMs: Long) {
         try {
             engine.seekTo(positionMs.coerceAtLeast(0L))
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remoteSeek", t)
         }
@@ -136,6 +153,8 @@ class PlaybackServiceCore(
         if (!paused) return
         try {
             engine.pause()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.remoteDuck", t)
         }
@@ -146,6 +165,8 @@ class PlaybackServiceCore(
     private suspend fun applyHeadlessTrack(track: Track, queue: List<Track>, index: Int) {
         try {
             smartVolume.applyForTrack(BakedAudioLookup.energy(track))
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick.smartVolume", t)
         }
@@ -155,18 +176,24 @@ class PlaybackServiceCore(
             } else {
                 ReplayGainCore.applyReplayGainForTrack(BakedAudioLookup.loudness(track))
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick.replayGain", t)
         }
         try {
             playbackRate.initPlaybackRate()
             engine.setRate(playbackRate.currentRate())
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick.rate", t)
         }
         try {
             PrewarmCore.primePrewarm(queue, index)
             com.tsf.music.core.network.primeImagePrewarm(queue, index)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick.prime", t)
         }
@@ -186,6 +213,8 @@ class PlaybackServiceCore(
                     if (OwnershipCore.serviceOwnsTransition(deps.appState())) {
                         try {
                             deps.bridge.trackFinished(false, "jump")
+                        } catch (t: CancellationException) {
+                            throw t
                         } catch (t: Throwable) {
                             AudioLog.warn("service.tick.finish", t)
                         }
@@ -195,6 +224,8 @@ class PlaybackServiceCore(
                                 if (active.isRecommended) SourceSurface.RADIO else SourceSurface.USER_QUEUE,
                                 active.isRecommended,
                             )
+                        } catch (t: CancellationException) {
+                            throw t
                         } catch (t: Throwable) {
                             AudioLog.warn("service.tick.start", t)
                         }
@@ -221,6 +252,8 @@ class PlaybackServiceCore(
                     deps.bridge.heartbeat(heartbeatTotalMs.toDouble())
                 }
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick", t)
         }
@@ -246,10 +279,14 @@ class PlaybackServiceCore(
             } else {
                 engine.skipToNext()
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.playbackError", t)
             try {
                 engine.skipToNext()
+            } catch (skip: CancellationException) {
+                throw skip
             } catch (skip: Throwable) {
                 AudioLog.warn("service.playbackError.skip", skip)
             }
@@ -280,6 +317,8 @@ class PlaybackServiceCore(
 
             var radioTracks: List<Track> = try {
                 deps.bridge.radio(seed, AudioTuning.RADIO_COUNT)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("service.queueEnded.radio", t)
                 emptyList()
@@ -287,6 +326,8 @@ class PlaybackServiceCore(
             if (radioTracks.isEmpty()) {
                 radioTracks = try {
                     deps.bridge.legacyRadio(seed, AudioTuning.RADIO_COUNT)
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("service.queueEnded.legacyRadio", t)
                     emptyList()
@@ -300,6 +341,8 @@ class PlaybackServiceCore(
             val playable = fresh.mapNotNull { t ->
                 val url = try {
                     deps.resolveStreamUrl(t)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     AudioLog.warn("service.queueEnded.resolve", e)
                     null
@@ -310,6 +353,8 @@ class PlaybackServiceCore(
                 engine.add(playable)
                 engine.play()
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             // Offline / API hiccup: stop silently, the user can retry.
             AudioLog.warn("service.queueEnded", t)

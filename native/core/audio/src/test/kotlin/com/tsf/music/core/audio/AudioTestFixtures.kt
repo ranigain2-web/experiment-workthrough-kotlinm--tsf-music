@@ -59,6 +59,10 @@ class FakeAudioEngine : AudioEngine {
     var rate: Double = 1.0
     var setupCalls: Int = 0
     var failSetupOnce: Boolean = false
+    /** Optional next-call failure (used to prove cancellation is not latched as a setup failure). */
+    var setupFailure: Throwable? = null
+    /** Optional next-call failure for setRate (proves headless init stays retryable). */
+    var setRateFailure: Throwable? = null
     val log = ArrayList<String>()
 
     override suspend fun setup() {
@@ -66,6 +70,10 @@ class FakeAudioEngine : AudioEngine {
         if (failSetupOnce) {
             failSetupOnce = false
             throw IllegalStateException("setup boom")
+        }
+        setupFailure?.let {
+            setupFailure = null
+            throw it
         }
     }
     override suspend fun getQueue(): List<Track> = q.toList()
@@ -119,6 +127,10 @@ class FakeAudioEngine : AudioEngine {
         repeat = mode
     }
     override suspend fun setRate(rate: Double) {
+        setRateFailure?.let {
+            setRateFailure = null
+            throw it
+        }
         log.add("rate:$rate")
         this.rate = rate
     }
@@ -130,6 +142,9 @@ class FakeBridge : PlayerMindbeatBridge {
     var shuffleResult: List<Track> = emptyList()
     var radioResult: List<Track> = emptyList()
     var legacyRadioResult: List<Track> = emptyList()
+    /** One-shot suspend failures proving cancellation propagates through bridge calls. */
+    var shuffleFailure: Throwable? = null
+    var radioFailure: Throwable? = null
 
     override fun markPendingSkip() {
         events.add("pendingSkip")
@@ -163,10 +178,18 @@ class FakeBridge : PlayerMindbeatBridge {
     }
     override suspend fun shuffleRecs(upcoming: List<Track>, healFrom: Track?): List<Track> {
         events.add("shuffleRecs:${upcoming.map { it.id }}:${healFrom?.id}")
+        shuffleFailure?.let {
+            shuffleFailure = null
+            throw it
+        }
         return shuffleResult
     }
     override suspend fun radio(seed: Track, count: Int): List<Track> {
         events.add("radio:${seed.id}:$count")
+        radioFailure?.let {
+            radioFailure = null
+            throw it
+        }
         return radioResult
     }
     override suspend fun legacyRadio(seed: Track, count: Int): List<Track> {

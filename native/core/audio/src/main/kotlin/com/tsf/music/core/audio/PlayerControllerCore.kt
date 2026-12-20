@@ -9,6 +9,7 @@ import com.tsf.music.core.network.getSongById
 import com.tsf.music.core.network.primeImagePrewarm
 import com.tsf.music.core.network.resolveStreamUrl
 import com.tsf.music.core.network.ytStreamUrlForTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -108,6 +109,8 @@ class PlayerControllerCore(
     private fun safeFavorites(): Set<String> =
         try {
             deps.store.getFavorites().map { it.id }.toSet()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.favorites.read", t)
             emptySet()
@@ -116,6 +119,8 @@ class PlayerControllerCore(
     private fun toast(message: String, icon: String) {
         try {
             deps.toast(message, icon)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.toast", t)
         }
@@ -131,6 +136,8 @@ class PlayerControllerCore(
             try {
                 engine.setup()
                 setupDone = true
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 setupFailures += 1
                 setupDone = false
@@ -145,6 +152,9 @@ class PlayerControllerCore(
         if (deps.sdkInt < 33) return
         try {
             deps.requestNotificationPermission()
+        } catch (t: CancellationException) {
+            notifAsked = false
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.notificationPermission", t)
         }
@@ -159,6 +169,8 @@ class PlayerControllerCore(
             val active = if (idx != null && idx in q.indices) q[idx] else null
             val playing = engine.isPlaying()
             _ui.update { it.copy(queue = q, active = active, isPlaying = playing) }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.refreshQueue", t)
         }
@@ -176,6 +188,8 @@ class PlayerControllerCore(
     suspend fun boot() {
         try {
             ensureSetup()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.boot.setup", t)
             return
@@ -183,6 +197,8 @@ class PlayerControllerCore(
         refreshQueue()
         val engineQueue = try {
             engine.getQueue()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.boot.queue", t)
             return
@@ -190,6 +206,8 @@ class PlayerControllerCore(
         if (engineQueue.isEmpty()) {
             val saved = try {
                 deps.loadPersistedQueue()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.boot.restore", t)
                 null
@@ -225,6 +243,8 @@ class PlayerControllerCore(
             }
             if (engine.isPlaying()) engine.pause() else engine.play()
             refreshQueue()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.togglePlay", t)
         }
@@ -235,6 +255,8 @@ class PlayerControllerCore(
     private suspend fun primeTransportYt(t: Track): String? {
         val pre = try {
             PrewarmCore.consumePrewarm(t)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             AudioLog.warn("controller.prewarm.consume", e)
             null
@@ -243,6 +265,8 @@ class PlayerControllerCore(
         if (!t.streamUrl.isNullOrEmpty()) return t.streamUrl
         return try {
             deps.ytStreamUrlForTrack(t)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             AudioLog.warn("controller.yt.resolve", e)
             null
@@ -253,6 +277,8 @@ class PlayerControllerCore(
         if (tracks.isEmpty()) return emptyList()
         val downloads = try {
             deps.getDownloadIndex()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.downloads.read", t)
             emptyList()
@@ -305,6 +331,8 @@ class PlayerControllerCore(
             if (url.isNullOrEmpty()) {
                 val pre = try {
                     PrewarmCore.consumePrewarm(t)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     AudioLog.warn("controller.prewarm.consume", e)
                     null
@@ -318,6 +346,8 @@ class PlayerControllerCore(
                 } else {
                     url = try {
                         deps.resolveStreamUrl(t)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Throwable) {
                         AudioLog.warn("controller.stream.resolve", e)
                         null
@@ -330,6 +360,8 @@ class PlayerControllerCore(
                     val freshUrl = preUrl ?: fresh?.let {
                         try {
                             deps.resolveStreamUrl(it)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Throwable) {
                             AudioLog.warn("controller.saavn.rescue", e)
                             null
@@ -424,6 +456,9 @@ class PlayerControllerCore(
             }
             startEngine(playable, wantedId, tracks)
             playable.size
+        } catch (t: CancellationException) {
+            _ui.update { it.copy(optimistic = null) }
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.playQueue", t)
             _ui.update { it.copy(optimistic = null) }
@@ -459,6 +494,8 @@ class PlayerControllerCore(
             _ui.update { state ->
                 state.copy(queue = listOf(q[currentIdx]) + _ui.value.queue.drop(1))
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.shuffle", t)
         }
@@ -475,6 +512,8 @@ class PlayerControllerCore(
             val upcoming = q.drop(currentIdx + 1)
             var recs = try {
                 deps.bridge.shuffleRecs(upcoming, healFrom)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.smartShuffle.recs", t)
                 emptyList()
@@ -482,6 +521,8 @@ class PlayerControllerCore(
             if (recs.isEmpty()) {
                 recs = try {
                     deps.recommendations(base.drop(currentIdx).take(10), 6)
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("controller.smartShuffle.fallback", t)
                     emptyList()
@@ -504,6 +545,8 @@ class PlayerControllerCore(
             }
             refreshQueue()
             deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.smartShuffle", t)
         }
@@ -513,6 +556,8 @@ class PlayerControllerCore(
         _ui.update { it.copy(smartShuffle = on) }
         try {
             deps.store.setSmartShuffle(on)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.smartShuffle.persist", t)
         }
@@ -533,6 +578,8 @@ class PlayerControllerCore(
             }
             val currentIdx = engine.getActiveIndex() ?: 0
             injectRecommendations(currentIdx)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.smartShuffle.toggle", t)
         }
@@ -542,6 +589,8 @@ class PlayerControllerCore(
         _ui.update { it.copy(autoplay = on) }
         try {
             deps.store.setAutoplay(on)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.autoplay.persist", t)
         }
@@ -558,6 +607,8 @@ class PlayerControllerCore(
         _ui.update { it.copy(repeat = next) }
         try {
             engine.setRepeatMode(next)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.repeat", t)
         }
@@ -571,10 +622,14 @@ class PlayerControllerCore(
                 return
             }
             engine.skipToPrevious()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.prev", t)
             try {
                 engine.seekTo(0L)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 AudioLog.warn("controller.prev.seek", e)
             }
@@ -587,14 +642,20 @@ class PlayerControllerCore(
             val current = engine.getPositionMs()
             try {
                 deps.bridge.seek(current, target)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.seek.evidence", t)
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.seek.read", t)
         }
         try {
             engine.seekTo(target)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.seek", t)
         }
@@ -611,6 +672,8 @@ class PlayerControllerCore(
                 if (current.isRecommended && _ui.value.smartShuffle) {
                     try {
                         deps.bridge.trackFinished(true, "skip")
+                    } catch (t: CancellationException) {
+                        throw t
                     } catch (t: Throwable) {
                         AudioLog.warn("controller.next.skipEvidence", t)
                     }
@@ -622,6 +685,8 @@ class PlayerControllerCore(
             }
             engine.skipToNext()
             refreshQueue()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.next", t)
         }
@@ -652,6 +717,8 @@ class PlayerControllerCore(
             toast("Playing next: ${track.title}", "play")
             deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
             true
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.playNext", t)
             toast("Could not queue that song", "alert-outline")
@@ -679,6 +746,8 @@ class PlayerControllerCore(
             toast("Added to queue: ${track.title}", "add")
             deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
             true
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.addToQueue", t)
             toast("Could not queue that song", "alert-outline")
@@ -697,12 +766,16 @@ class PlayerControllerCore(
             refreshQueue()
             try {
                 deps.bridge.queueRemoved(trackId, wasRec)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.queueRemove.evidence", t)
             }
             toast("Removed from queue", "remove")
             deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
             true
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.removeFromQueue", t)
             false
@@ -721,6 +794,8 @@ class PlayerControllerCore(
             for (t in playable) deps.bridge.queueAdded(t, surface)
             deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
             playable.size
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.queueVibeShift", t)
             0
@@ -762,6 +837,8 @@ class PlayerControllerCore(
                 largestStep = result.largestStep,
                 honest = QueueOptimizerCore.stepWithinBound(result.largestStep),
             )
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.optimizeVibe", t)
             VibeSortResult(0, 0.0, true)
@@ -775,6 +852,8 @@ class PlayerControllerCore(
         val meta = track.copy(streamUrl = null, localUri = null, encryptedUrl = null)
         val nowFav = try {
             deps.store.toggleFavorite(meta)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.like.persist", t)
             return false
@@ -786,6 +865,8 @@ class PlayerControllerCore(
         }
         try {
             if (nowFav) deps.bridge.liked(track, surface) else deps.bridge.unliked(track)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.like.evidence", t)
         }
@@ -833,6 +914,8 @@ class PlayerControllerCore(
                     pendingSkip,
                     if (pendingSkip) "skip" else "jump",
                 )
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.active.finish", t)
             }
@@ -844,17 +927,23 @@ class PlayerControllerCore(
             val meta = track.copy(streamUrl = null, localUri = null, encryptedUrl = null)
             try {
                 deps.store.pushRecent(meta)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.recent.push", t)
             }
             try {
                 deps.store.incrementPlayCount(meta)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("controller.playCount", t)
             }
         }
         try {
             deps.bridge.trackStarted(track, surfaceOverride ?: surface, track.isRecommended)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.active.start", t)
         }
@@ -876,6 +965,8 @@ class PlayerControllerCore(
             } else {
                 ReplayGainCore.applyReplayGainForTrack(loudness)
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.active.audio", t)
         }
@@ -889,6 +980,8 @@ class PlayerControllerCore(
                 PrewarmCore.primePrewarm(q, idx)
                 primeImagePrewarm(q, idx)
             }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.primeWave1", t)
         }
@@ -898,6 +991,8 @@ class PlayerControllerCore(
     suspend fun flushQueuePersistence(queueSaver: DebouncedQueueSaver) {
         try {
             queueSaver.flush()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.queue.flush", t)
         }
@@ -909,6 +1004,8 @@ class PlayerControllerCore(
             s.launch {
                 try {
                     block()
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("controller.background", t)
                 }
