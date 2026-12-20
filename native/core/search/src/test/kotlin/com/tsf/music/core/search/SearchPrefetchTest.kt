@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /** B25 prefetch gate / deps / generation discipline / <50ms cache-hit bar. */
 class SearchPrefetchTest {
@@ -210,5 +211,87 @@ class SearchPrefetchTest {
         val coldMs = (System.nanoTime() - t1) / 1_000_000.0
         assertTrue(cold.tracks.isNotEmpty())
         assertTrue(coldMs >= 28.0, "cold path took $coldMs ms")
+    }
+
+    @Test
+    @DisplayName("C50: prefetch is learning-off single-writer — zero kv writes/ledger reads; user-visible search writes lexicon")
+    fun c50PrefetchLearningOffSingleWriter() {
+        class TrackingDeps : EngineDeps {
+            val kv = LinkedHashMap<String, Any?>()
+            val kvSetKeys = Collections.synchronizedList(ArrayList<String>())
+            val kvGetKeys = Collections.synchronizedList(ArrayList<String>())
+            val eventsSinceCalls = AtomicInteger(0)
+
+            @Suppress("UNCHECKED_CAST")
+            override suspend fun <T> kvGet(key: String): T? {
+                kvGetKeys.add(key)
+                return kv[key] as? T
+            }
+
+            override suspend fun kvSet(key: String, value: Any?) {
+                kvSetKeys.add(key)
+                kv[key] = value
+            }
+
+            override suspend fun eventsSince(ts: Long): List<LearnEvent> {
+                eventsSinceCalls.incrementAndGet()
+                return emptyList()
+            }
+
+            override fun disabled(): Boolean = false
+        }
+
+        val searchBody = saavnResultsBody(
+            *Array(8) { i ->
+                saavnSongJson(
+                    "sw-$i",
+                    "Tere Bin",
+                    "Atif Aslam",
+                    playCount = 1000L,
+                    has320 = true,
+                    year = "2020",
+                )
+            },
+        )
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            when {
+                url.contains("search.getResults") -> FetchResponse(200, searchBody)
+                url.contains("autocomplete.get") -> FetchResponse(200, """{"data":{}}""")
+                url.contains("itunes.apple.com") -> FetchResponse(200, """{"results":[]}""")
+                url.contains("lrclib.net") -> FetchResponse(200, "[]")
+                else -> FetchResponse(200, "{}")
+            }
+        }
+        clearSearchCaches()
+
+        val deps = TrackingDeps()
+        // Prefetch wraps the host deps with learning hard-disabled but keeps
+        // the kv read plumbing real (lexicon snapshot restore).
+        val wrapped = prefetchDeps(deps)
+        assertTrue(wrapped.disabled())
+
+        prefetchSearch("tere bin", deps)
+        waitUntil(3000) { !prefetchInFlight() && cacheSize() > 0 }
+        Thread.sleep(120) // let any fire-and-forget engine writes settle
+
+        // Single-writer: the prefetch ran the real orchestrator with the real
+        // deps and wrote nothing — no lexicon snapshot, no fragment resolves,
+        // no ledger/events read, and the caller's deps stay disabled=false.
+        assertFalse(deps.disabled())
+        assertTrue(deps.kvSetKeys.isEmpty(), "prefetch wrote kv keys: ${deps.kvSetKeys}")
+        assertEquals(0, deps.eventsSinceCalls.get(), "prefetch read ledger events")
+        assertFalse(deps.kv.containsKey(SNAPSHOT_KEY))
+        assertFalse(deps.kv.containsKey(FRAGMENT_KEY))
+
+        // The user-visible search is the only writer: same orchestrator,
+        // real deps with disabled=false persists the lexicon snapshot and
+        // reads engagement evidence.
+        clearSearchCaches()
+        val userRes = runBlocking { searchMusicV2("tere bina", SearchV2Options(deps = deps)) }
+        assertTrue(userRes.tracks.isNotEmpty())
+        waitUntil(3000) { deps.kvSetKeys.contains(SNAPSHOT_KEY) }
+        assertEquals(listOf(SNAPSHOT_KEY), deps.kvSetKeys.toList())
+        assertTrue((deps.kv[SNAPSHOT_KEY] as? String).orEmpty().isNotEmpty())
+        assertTrue(deps.eventsSinceCalls.get() >= 1, "user search must perform S5 learning")
     }
 }

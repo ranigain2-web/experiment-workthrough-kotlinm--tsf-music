@@ -1,5 +1,8 @@
 package com.tsf.music.core.mindbeat
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -126,6 +129,58 @@ suspend fun resetProfile(
     clearCaches()
     resetSession()
     return fresh
+}
+
+// ── Cold-start snapshot + deferred rebuild (C49) ───────────────────────
+
+/** Persist the built aggregate profile for the next boot's instant read. */
+suspend fun saveProfileSnapshot(store: LedgerStore, profile: TasteProfile) {
+    store.setKV(TrustKeys.PROFILE_SNAPSHOT, profile)
+}
+
+/**
+ * Instant boot profile: restore the persisted snapshot without scanning
+ * the ledger (TS `init`: `this.profile = snapshot`). Falls back to an
+ * empty profile when no valid snapshot exists yet.
+ */
+suspend fun loadProfileSnapshot(store: LedgerStore, now: Long): TasteProfile {
+    val snapshot = store.getKV<TasteProfile>(TrustKeys.PROFILE_SNAPSHOT)
+    return if (snapshot != null && snapshot.builtAt > 0L) snapshot else emptyProfile(now)
+}
+
+/**
+ * Deferred full rebuild (TS `void this.rebuildProfile()`): runs off the
+ * boot path on [scope], folds the 180-day ledger, persists the new
+ * snapshot and reports it through [onProfile].
+ */
+fun deferProfileRebuild(
+    store: LedgerStore,
+    scope: CoroutineScope,
+    now: Long,
+    onProfile: (TasteProfile) -> Unit = {},
+): Job = scope.launch {
+    val cutoff = now - Retention.SESSION_DAYS * exportDayMs
+    val listens = store.getListens(cutoff)
+    val sessions = store.getSessions(cutoff)
+    val events = store.getEvents(cutoff)
+    val seeds = store.getKV<List<String>>(TrustKeys.ONBOARDING_SEEDS) ?: emptyList()
+    val genres = store.getKV<List<String>>(TrustKeys.ONBOARDING_GENRES) ?: emptyList()
+    val seedTs = store.getKV<Long>(TrustKeys.ONBOARDING_SEED_TS) ?: now
+    val corrections = store.getKV<Corrections>(TrustKeys.CORRECTIONS)
+    val profile = buildProfile(
+        listens = listens,
+        events = events,
+        sessions = sessions,
+        opts = BuildOptions(
+            now = now,
+            onboardingSeeds = seeds,
+            onboardingGenres = genres,
+            onboardingSeedTs = seedTs,
+            corrections = corrections,
+        ),
+    )
+    saveProfileSnapshot(store, profile)
+    onProfile(profile)
 }
 
 // ── Export JSON (profile + 180d listens + sessions) ────────────────────
