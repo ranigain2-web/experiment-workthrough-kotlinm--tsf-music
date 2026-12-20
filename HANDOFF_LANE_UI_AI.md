@@ -542,3 +542,26 @@ Behavior source of truth: `src/ai/mindbeat.ts` `stats()` (`1592-1648`) and `src/
 **Blockers:** none in-lane. App wiring (`:app`) remains runner/integration; no shared contract change was needed.
 
 **Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If requested, the §12 minor gaps (Rewind per-card share busy seam, Taste sync control busy states) remain the only noted in-lane parity follow-ups.
+
+## 14. F22 Taste export full profile shape + 180d window (2026-12-20 16:32 UTC)
+
+**Commit:** `ae94f983c63300caee37e746003ae5cffa8d390d` (`fix(ui-ai): complete Taste DNA export shape and 180d window`). Bounded parity slice from the §12/§13 follow-up audit; no open `lane:ui-ai` issue and no WIP branch existed. No push performed.
+
+Behavior source of truth: `src/ai/mindbeat.ts` `exportJSON()` (`profile + 180d listens + 180d sessions + exportedAt` via `JSON.stringify(..., null, 2)`), `src/ai/core/types.ts` `TasteProfile`/`ListenRecord`/`SessionRecord`, and C48.
+
+- [x] **Full profile export parity** (`TasteLogic.kt`): `exportTasteJson` now serializes every `TasteProfile` field — `proxy.tempoDist`, `daypart` blocks, `activities`, `skipProfiles`, `coplayTracks`, `coplayArtists`, `flowTracks`, `clusters` (`artistClusters` + `moodCells`), full `exploration` (`lastScheduleTs`, `crossLanguageStreak`), full `corrections` (`wrongLabels`), and `boundaries` (`weekday`/`weekend` keyed by `BlockName.wire`). Removed the non-TS `reasonLines` key from `profile` so its keys match the TS object; `reasonLinesForTaste()` remains for the Taste surface. All doubles use JS-finite handling (non-finite → `null`, matching `JSON.stringify`), including nested maps/activities.
+- [x] **Full ledger export parity** (`TasteLogic.kt`): listens now include `artistId`, `language`, `genre`, `sessionId`, `durationMs`, `skipBucket`, `reasonCode` alongside the existing fields; sessions keep exact optional `endTs` omission.
+- [x] **180-day window** (`TasteLogic.kt`): `exportTasteJson` filters supplied listens/sessions to `ts >= now - 180 * 86_400_000L` (inclusive boundary, 181d excluded), reusing `:core:mindbeat` `EXPORT_WINDOW_DAYS` without any shared contract change. C48 privacy still holds: aggregates only, no raw events/URLs/device ids.
+- [x] **Red/Green TDD** (`TasteLogicTest.kt`): added `exportFullShapeAndWindow` covering exact profile key set, nested profile fields, listen/session boundary window, extended listen fields, and NaN→`null`. Focused Red failed with profile keys expected `[..., daypart, ..., boundaries]` vs actual `[builtAt, sessionCount, artists, genres, languages, eras, proxy, exploration, corrections, reasonLines]`; focused Green passed after implementation.
+- [x] **Self-audit:** diff touches only `native/feature/ai/src/main/.../TasteLogic.kt`, `native/feature/ai/src/test/.../TasteLogicTest.kt`, and this handoff; no new catches, stubs, `TODO`/`FIXME`, `NotImplementedError`, RNG, shared contracts, build files, or other lanes; `git diff --check` clean.
+
+**Verification (real output, 2026-12-20 16:32 UTC):**
+- Focused Red: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.TasteLogicTest" --quiet --console=plain` → 7 tests, 1 failed (`exportFullShapeAndWindow`).
+- Focused Green: same command → exit 0.
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit 0; **148 / 148 tests, 0 failed, 0 errors, 0 skipped** across 21 XML reports (was 147).
+- Full gate: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **EXIT=0**, `native/app/build/outputs/apk/debug/app-debug.apk` assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **825 passed / 825 total** (`0 failed`, `0 skipped` across 123 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration; no shared contract change was needed.
+
+**Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If requested, add the Rewind per-card share awaited busy guard (`onShareRewindAsync`) mirroring `src/components/RewindCards.tsx` `busy.current`, then Taste sync control busy/error seams (`toggleRecommendations`/`toggleDataSaver`/`reset`/`export`), keeping all changes inside `native/feature/ai/`.
