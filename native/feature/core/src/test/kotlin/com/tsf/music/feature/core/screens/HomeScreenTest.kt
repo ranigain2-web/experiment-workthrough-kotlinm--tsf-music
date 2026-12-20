@@ -1,6 +1,7 @@
 package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -98,6 +99,9 @@ class HomeScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("home-ticker").assertExists()
         scrollHomeTo("quick-tile")
         compose.onAllNodesWithTag("quick-tile").assertCountEquals(3)
+        val tileBounds = compose.onAllNodesWithTag("quick-tile")[0].getUnclippedBoundsInRoot()
+        val tileWidth = (tileBounds.right - tileBounds.left).value
+        assertEquals(183f, tileWidth, 0.01f) // floor((411 - 36 - 9) / 2)
         // fixture has exactly one mix and zero collections
         compose.onAllNodesWithTag("shelf-card").assertCountEquals(1)
         scrollHomeTo("home-artist")

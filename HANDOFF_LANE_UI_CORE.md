@@ -631,3 +631,80 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     completed F-slice. Integration provider still must back
     `intelligenceEnabled()` and the four shuffle/repeat env members.
     No push performed (runner owns boundary enforcement and publication).
+
+- 2026-12-20T14:28Z — **Twelfth adversarial audit — F17/F18/F19 screen parity
+  and adaptive width math (Red→Green proven; local checkpoint).**
+  - **Adaptive width double-padding defects (F12/F17/F19):**
+    - `HomeScreen` quick tiles: `BoxWithConstraints` was inside the 18dp-padded
+      Column, so `homeQuickTileWidth(maxWidth)` received 375dp at a 411dp
+      window (tile 165dp) instead of the TS `useWindowDimensions` width 411dp
+      (tile `floor((411−36−9)/2) = 183dp`). Moved the constraint box to the
+      full-width item and applied horizontal padding to the inner Column; new
+      Compose test pins `quick-tile` bounds width at 183dp.
+    - `LibraryScreen` grid: `BoxWithConstraints` carried
+      `.padding(horizontal = 18.dp)`, so `gridCellWidth(maxWidth)` saw 375dp
+      (cell 164dp) instead of frame 411dp (cell
+      `floor((411−36−10)/2) = 182dp`). Moved horizontal padding to the inner
+      Column; new assertion pins `library-grid-cell-liked` width at 182dp.
+    - `SearchScreen` browse grid: `BoxWithConstraints` carried
+      `.padding(horizontal = 18.dp)`, so at a 720dp window it measured 684dp
+      and chose 2 columns instead of TS `browseColumnsFor(720)=4` capped to 3.
+      Moved horizontal padding to the inner Column; new `@Config(w720dp)` test
+      proves tiles 0–2 share a row and tile 3 wraps.
+  - **F19 Library parity defects:**
+    - Downloaded `kind == "track"` taps were dead in `openItem` (TS
+      `navigateItem` opens a local Collection with the track). Added the
+      `track` branch calling `onOpenAlbum(item.title, item.tracks)`; new test
+      clicks `Saved Song` and asserts the opened collection name/tracks.
+    - Empty-crate overlay used `playlists.size <= 1`, showing
+      `OPEN YOUR FIRST CRATE` even with one playlist. TS computes
+      `showEmpty = items.length <= 2` over 2 fixed rows (Liked + Stats) + playlists,
+      i.e. only when zero playlists exist. Changed to `== 0`; new test seeds one
+      playlist and asserts `library-empty` / copy absent.
+  - **F18 Search parity defects:**
+    - Typeahead fired for 1-char queries and VIBE mode, was not cleared when a
+      search started, and had no stale-response guard. Effect is now keyed on
+      `(query, mode)`, requires trimmed length ≥ 2 and KEYWORD, clears the rail
+      in VIBE/short/empty states and on fresh search, and guards late
+      suggestions with `requestSeq`. `didYouMean` is tracked separately so the
+      zero-state hint still survives while the rail hides (TS keeps
+      `didYouMean` from the query plan). New test covers 1-char suppression,
+      120ms 2-char fetch, VIBE hide/no fetch, keyword refetch, and clear at
+      700ms search.
+    - Top result was duplicated as the first `SongRow` (two `reason-chip`
+      nodes, wrong play index). Rows now iterate `res.tracks.drop(1)` with
+      `index = i + 1` and `onPlay(res.tracks, i + 1)`, matching TS
+      `rest = results.slice(1)`. New test asserts top title once, one row / one
+      reason chip, and row click plays original index 1.
+    - Zero-state `TRY YOUTUBE` stayed visible after switching to the YouTube
+      source. It now renders only when `sourceFilter != YOUTUBE` (TS
+      `source === 'catalog'`); test asserts it disappears after the fallback
+      search while `FILE THE VIBE` remains.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **136 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL in 2m 45s (**721 passed / 721 total**,
+      0 failed, 0 skipped, 116 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 14:27 UTC`).
+  - **Residual / out-of-lane blockers (unchanged + one noted):**
+    - `LibraryScreen` `stats` item is still a no-op because the feature-local
+      `LibraryScreen` / `PulseLibrarySource` seam has no stats-navigation
+      callback (TS `navigateItem` calls `nav.navigate('Stats')`). Wiring needs
+      an integration/cross-lane callback (or contract extension); no
+      unilateral out-of-lane edit.
+    - Existing provider seams still require integration wiring: SAVE foot →
+      TS `TrackMenu`, SHARE capture-after-2s, queue-sheet SMART VOL / HAPTICS /
+      GENRE + smartShuffle/autoplay persistence, VIBE strip `sessionReadout` /
+      `vibeShift`, `PseudoVisualizer` D28 real-FFT wave, and
+      `PulsePlaybackEnv` shuffle/repeat + `intelligenceEnabled()` provider
+      implementations.
+    - F7/F10/F29/F30/F32 remain `:app`/integration-level and outside this
+      lane's allowed path.
+  - **Next bounded task:** runner boundary enforcement + CI re-run; integration
+    lane adds the `LibraryScreen` stats navigation callback and backs the
+    existing provider seams. No further known in-lane defects; no push
+    performed (runner owns publication).

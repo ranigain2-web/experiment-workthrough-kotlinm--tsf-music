@@ -101,6 +101,7 @@ fun SearchScreen(
     var sourceFilter by remember { mutableStateOf(SearchSourceFilter.ALL) }
     var recents by remember { mutableStateOf(initialRecents) }
     var suggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
+    var didYouMean by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -145,6 +146,7 @@ fun SearchScreen(
             loading = true
             loadingMore = false
             searchError = null
+            suggestions = emptyList()
         } else {
             loadingMore = true
         }
@@ -174,10 +176,37 @@ fun SearchScreen(
         }
     }
 
+    LaunchedEffect(query, mode) {
+        val clean = query.trim()
+        if (clean.length < 2 || mode != SearchMode.KEYWORD) {
+            suggestions = emptyList()
+            didYouMean = null
+            return@LaunchedEffect
+        }
+        val seq = requestSeq
+        didYouMean = null
+        delay(SearchSpec.SUGGEST_DEBOUNCE_MS)
+        try {
+            val next = source.suggestions(clean)
+            if (seq == requestSeq && mode == SearchMode.KEYWORD) {
+                suggestions = next
+                didYouMean = next.firstOrNull()?.text
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            if (seq == requestSeq && mode == SearchMode.KEYWORD) {
+                suggestions = emptyList()
+                didYouMean = null
+            }
+        }
+    }
+
     LaunchedEffect(query) {
         val clean = query.trim()
         if (clean.isEmpty()) {
             suggestions = emptyList()
+            didYouMean = null
             outcome = null
             searchError = null
             loading = false
@@ -185,19 +214,6 @@ fun SearchScreen(
             requestSeq += 1
             return@LaunchedEffect
         }
-        delay(SearchSpec.SUGGEST_DEBOUNCE_MS)
-        try {
-            suggestions = source.suggestions(clean)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            suggestions = emptyList()
-        }
-    }
-
-    LaunchedEffect(query) {
-        val clean = query.trim()
-        if (clean.isEmpty()) return@LaunchedEffect
         delay(SearchSpec.DEBOUNCE_MS)
         performSearch(clean, modeRef.value, filterRef.value, 0, true)
     }
@@ -366,9 +382,12 @@ fun SearchScreen(
             Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
                 SectionLabel("BROWSE THE STACKS")
             }
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val cols = SearchSpec.browseColumns(maxWidth.value.toDouble())
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     SEARCH_GENRES.chunked(cols).forEachIndexed { rowIdx, rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -468,7 +487,7 @@ fun SearchScreen(
             )
         } else {
             // Suggestion rail
-            if (suggestions.isNotEmpty()) {
+            if (mode == SearchMode.KEYWORD && !loading && query.trim().length >= 2 && suggestions.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -588,33 +607,37 @@ fun SearchScreen(
                             size = 9.5.sp,
                             color = PulseColors.ink60,
                         )
-                        suggestions.firstOrNull()?.let { s ->
-                            Spacer(Modifier.height(6.dp))
-                            MonoText(
-                                "DID YOU MEAN ${s.text.uppercase()}?",
-                                modifier = Modifier.clickable {
-                                    fieldText = s.text
-                                    query = s.text
-                                },
-                                size = 9.5.sp,
-                                color = PulseColors.orangeDeep,
-                                bold = true,
-                            )
+                        if (mode == SearchMode.KEYWORD) {
+                            didYouMean?.let { hint ->
+                                Spacer(Modifier.height(6.dp))
+                                MonoText(
+                                    "DID YOU MEAN ${hint.uppercase()}?",
+                                    modifier = Modifier.clickable {
+                                        fieldText = hint
+                                        query = hint
+                                    },
+                                    size = 9.5.sp,
+                                    color = PulseColors.orangeDeep,
+                                    bold = true,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.testTag("zero-actions"),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            PulseChip(
-                                label = "TRY YOUTUBE",
-                                active = false,
-                                onClick = {
-                                    sourceFilter = SearchSourceFilter.YOUTUBE
-                                    performSearch(query, mode, SearchSourceFilter.YOUTUBE, 0, false)
-                                },
-                                testId = "zero-try-youtube",
-                            )
+                            if (sourceFilter != SearchSourceFilter.YOUTUBE) {
+                                PulseChip(
+                                    label = "TRY YOUTUBE",
+                                    active = false,
+                                    onClick = {
+                                        sourceFilter = SearchSourceFilter.YOUTUBE
+                                        performSearch(query, mode, SearchSourceFilter.YOUTUBE, 0, false)
+                                    },
+                                    testId = "zero-try-youtube",
+                                )
+                            }
                             PulseChip(
                                 label = "FILE THE VIBE",
                                 active = false,
@@ -662,12 +685,12 @@ fun SearchScreen(
                             }
                         }
                     }
-                    res.tracks.forEachIndexed { i, track ->
+                    res.tracks.drop(1).forEachIndexed { i, track ->
                         SongRow(
-                            index = i,
+                            index = i + 1,
                             title = track.title,
                             artist = track.artist,
-                            onPress = { onPlay(res.tracks, i) },
+                            onPress = { onPlay(res.tracks, i + 1) },
                             trailing = {
                                 track.reason?.let { reason ->
                                     MonoText(

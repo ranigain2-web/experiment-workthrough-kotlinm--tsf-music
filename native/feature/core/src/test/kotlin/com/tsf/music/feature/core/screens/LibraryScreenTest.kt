@@ -2,6 +2,7 @@ package com.tsf.music.feature.core.screens
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -144,10 +145,16 @@ class LibraryScreenTest : PulseComposeBase() {
         settle()
         assertEquals(listOf("Album X" to listOf(fav)), openedAlbums)
 
-        // downloads chip lists saved tracks
+        // downloads chip lists saved tracks and opens the local collection
         clickTag("library-chip-downloaded")
         compose.onNodeWithText("Saved Song").assertExists()
         compose.onNodeWithText("SONG \u00B7 ASHA").assertExists()
+        compose.onNodeWithText("Saved Song").performScrollTo().performClick()
+        settle()
+        assertEquals(
+            listOf("Album X" to listOf(fav), "Saved Song" to listOf(saved)),
+            openedAlbums,
+        )
 
         // grid toggle renders cover cells and opens a playlist
         clickTag("library-chip-playlists")
@@ -156,6 +163,9 @@ class LibraryScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("library-list").assertDoesNotExist()
         compose.onNodeWithTag("library-grid").performScrollTo().assertExists()
         compose.onNodeWithTag("library-grid-cell-liked").performScrollTo().assertExists()
+        val gridCellBounds = compose.onNodeWithTag("library-grid-cell-liked").getUnclippedBoundsInRoot()
+        val gridCellWidth = (gridCellBounds.right - gridCellBounds.left).value
+        assertEquals(182f, gridCellWidth, 0.01f) // floor((411 - 36 - 10) / 2)
         compose.onNodeWithTag("library-grid-cell-p-new").performScrollTo().performClick()
         settle()
         assertEquals(listOf("p-new", "p-new"), openedPlaylists)
@@ -363,6 +373,31 @@ class LibraryScreenTest : PulseComposeBase() {
         waitLoaded()
         compose.onNodeWithText("Crates unavailable right now").assertDoesNotExist()
         compose.onNodeWithText("Heavy Rotation").assertExists()
+    }
+
+    @Test
+    fun F19_library_emptyPromptOnlyWhenNoPlaylistsExist() {
+        val source = FakeLibrarySource().apply {
+            data = LibraryData(
+                playlists = listOf(fixturePlaylist("only", name = "Only Crate")),
+                favorites = emptyList(),
+            )
+        }
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = {},
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("library-playlist-only").assertExists()
+        compose.onNodeWithTag("library-empty").assertDoesNotExist()
+        compose.onNodeWithText("OPEN YOUR FIRST CRATE").assertDoesNotExist()
     }
 
     @Test
