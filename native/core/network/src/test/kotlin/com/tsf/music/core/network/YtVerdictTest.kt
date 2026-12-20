@@ -586,7 +586,32 @@ class YtVerdictTest {
     fun a25ParamsRotationRetryOnce() = runBlocking {
         val fixed = 22_000_000L
         NetworkRuntime.now = { fixed }
-        val requests = ArrayList<String?>()
+        // The pinned and general probes are launched concurrently; capture
+        // request parameters from a thread-safe list and assert order-free
+        // membership for those two out-of-order probes, while still requiring
+        // the rotation retry to be exactly one later request.
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        fun snapshotRequests(): List<String?> = synchronized(requests) { requests.toList() }
+        fun assertProbeSequence(rotate: Boolean, label: String) {
+            val actual = snapshotRequests()
+            assertEquals(
+                if (rotate) 3 else 2,
+                actual.size,
+                "$label: pinned + general probe, plus at most one rotation retry",
+            )
+            assertEquals(
+                setOf<String?>(SONGS_FILTER_PARAMS, null),
+                actual.take(2).toSet(),
+                "$label: first two concurrent probes are pinned SONGS_FILTER_PARAMS + general null",
+            )
+            if (rotate) {
+                assertEquals(
+                    "ROTATED_PARAMS",
+                    actual[2],
+                    "$label: ONE rotation retry with the general response's chip params (no second retry)",
+                )
+            }
+        }
         var rotatedBody = ytShelfBody(
             listOf(ytRowJson("s0000000009", "Rotated Song", "Artist R • Album • 3:00")),
             "TOK-ROT",
@@ -621,31 +646,27 @@ class YtVerdictTest {
         clearYtCaches()
 
         val rotated = ytSearchMusic("rotate q", 2)
-        assertEquals(
-            listOf(SONGS_FILTER_PARAMS, null, "ROTATED_PARAMS"),
-            requests,
-            "pinned probe empty => ONE rotation retry with the general response's chip params",
-        )
+        assertProbeSequence(rotate = true, label = "rotate q")
         assertEquals(listOf("yt-s0000000009", "yt-v0000000009"), rotated.tracks.map { it.id })
         assertEquals("TOK-ROT", rotated.continuation)
 
         // If the rotated response is also empty, there is NO second retry.
-        requests.clear()
+        synchronized(requests) { requests.clear() }
         rotatedBody = """{"contents":{}}"""
         val stillEmpty = ytSearchMusic("rotate q", 2)
-        assertEquals(listOf(SONGS_FILTER_PARAMS, null, "ROTATED_PARAMS"), requests)
+        assertProbeSequence(rotate = true, label = "rotate q (rotated also empty)")
         assertEquals(listOf("yt-v0000000009"), stillEmpty.tracks.map { it.id })
         assertNull(stillEmpty.continuation)
 
         // Chip params equal to the pinned value => no retry at all.
-        requests.clear()
+        synchronized(requests) { requests.clear() }
         chip = SONGS_FILTER_PARAMS
         rotatedBody = ytShelfBody(
             listOf(ytRowJson("s0000000009", "Rotated Song", "Artist R • Album • 3:00")),
             "TOK-UNUSED",
         )
         val noRetry = ytSearchMusic("same chip", 2)
-        assertEquals(listOf(SONGS_FILTER_PARAMS, null), requests)
+        assertProbeSequence(rotate = false, label = "same chip")
         assertEquals(listOf("yt-v0000000009"), noRetry.tracks.map { it.id })
     }
 
