@@ -45,9 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -70,6 +73,7 @@ import com.tsf.music.core.designsystem.hardShadow
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.LocalPulseImageLoader
 import com.tsf.music.feature.core.components.EqualizerBars
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
@@ -162,6 +166,65 @@ private fun nearestBookmarkAt(
         }
     }
     return best
+}
+
+/** F24/F7 Player backdrop contract from `src/screens/PlayerScreen.tsx`
+ *  lines 874-893: 14% full-screen artwork wash under a full-height
+ *  `[paper, wash@0.55, paper]` gradient at 0 / 0.45 / 1, with one
+ *  screen-level AuraVisualizer above it. */
+internal object PlayerBackdropSpec {
+    const val ART_WASH_ALPHA = 0.14f
+    const val GRADIENT_WASH_ALPHA = 0.55
+    val GRADIENT_LOCATIONS = listOf(0f, 0.45f, 1f)
+
+    fun gradientColors(wash: String): List<Color> = listOf(
+        PulseColors.paper,
+        CssColor.parse(PaletteMath.withAlpha(wash, GRADIENT_WASH_ALPHA)),
+        PulseColors.paper,
+    )
+
+    fun gradientBrush(wash: String): Brush {
+        val colors = gradientColors(wash)
+        return Brush.verticalGradient(
+            *GRADIENT_LOCATIONS.zip(colors) { at, color -> at to color }.toTypedArray(),
+        )
+    }
+}
+
+/** Full-screen artwork wash at 14% through the feature image seam; without
+ *  a loader it falls back to the same diagonal hatch as [Artwork]. */
+@Composable
+private fun PlayerArtWash(uri: String) {
+    val loader = LocalPulseImageLoader.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = PlayerBackdropSpec.ART_WASH_ALPHA }
+            .testTag("player-wash"),
+    ) {
+        when {
+            uri.isNotBlank() && loader != null -> loader.Render(uri, null, Modifier.fillMaxSize())
+            uri.isNotBlank() -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val stroke = 2.dp.toPx()
+                        val step = 10.dp.toPx()
+                        var x = -size.height
+                        while (x < size.width) {
+                            drawLine(
+                                color = PulseColors.ink16,
+                                start = Offset(x, 0f),
+                                end = Offset(x + size.height, size.height),
+                                strokeWidth = stroke,
+                            )
+                            x += step
+                        }
+                    },
+            )
+            else -> Unit
+        }
+    }
 }
 
 /**
@@ -461,67 +524,81 @@ fun PlayerScreen(
             .testTag("player-screen"),
     ) {
         val artSize = Windowing.playerArtSize(maxWidth.value, maxHeight.value).dp
+        // F24 backdrop — 14% artwork wash, full-height paper/wash gradient,
+        // and ONE screen-level Aura layer behind all content.
+        PlayerArtWash(active?.artwork.orEmpty())
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to CssColor.parse(PaletteMath.withAlpha(palette.wash, 0.5)),
-                        0.8f to PulseColors.paper,
-                    ),
-                ),
+                .fillMaxSize()
+                .background(PlayerBackdropSpec.gradientBrush(palette.wash))
+                .testTag("player-gradient"),
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .background(Color(0x24161513))
-                .testTag("player-wash"),
+        AuraVisualizer(
+            palette = palette,
+            energy = active?.let { env.features[it.id] },
+            reduceMotion = reduceMotion,
+            dataSaver = dataSaver,
+            modifier = Modifier.fillMaxSize(),
         )
 
         if (focusArmed) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 42.dp)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 24.dp)
                     .testTag("focus-mode"),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                MonoText(
-                    if (focusState.phase == FocusPhase.BREAK) "BREAK \u2014 BREATHE" else "FOCUS \u2014 FIND YOUR RHYTHM",
-                    size = 9.5.sp,
-                    color = PulseColors.ink60,
-                    bold = true,
-                    letterSpacing = 2.sp,
-                )
-                Spacer(Modifier.height(20.dp))
-                Box(modifier = Modifier.size(artSize * 0.7f).hardShadow(5.dp, PulseColors.ink)) {
-                    AuraVisualizer(
-                        palette = palette,
-                        energy = active?.let { env.features[it.id] } ?: 0.5,
-                        reduceMotion = reduceMotion,
-                        dataSaver = dataSaver,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    MonoText(
+                        if (focusState.phase == FocusPhase.BREAK) "BREAK \u2014 BREATHE" else "FOCUS \u2014 FIND YOUR RHYTHM",
+                        size = 9.5.sp,
+                        color = PulseColors.orange,
+                        bold = true,
+                        letterSpacing = 3.sp,
                     )
+                }
+                Text(
+                    text = focusClock,
+                    modifier = Modifier.padding(top = 8.dp).testTag("focus-clock"),
+                    color = PulseColors.ink,
+                    fontFamily = PulseFonts.display,
+                    fontSize = 64.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 72.sp,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(artSize * 0.72f)
+                        .hardShadow(8.dp, PulseColors.ink)
+                        .border(2.5.dp, PulseColors.ink)
+                        .testTag("focus-artwork"),
+                ) {
                     Artwork(
                         uri = active?.artwork.orEmpty(),
                         seed = active?.id ?: "none",
-                        size = artSize * 0.7f,
+                        size = artSize * 0.72f,
                         bordered = false,
                     )
                 }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = focusClock,
-                    color = PulseColors.ink,
-                    fontFamily = PulseFonts.display,
-                    fontSize = 46.sp,
-                    fontWeight = FontWeight.Bold,
+                Spacer(Modifier.height(16.dp))
+                MonoText(
+                    active?.let { "${it.title.uppercase(Locale.ROOT)} \u00B7 ${it.artist.uppercase(Locale.ROOT)}" } ?: "\u2014",
+                    size = 10.sp,
+                    color = PulseColors.ink60,
+                    letterSpacing = 1.2.sp,
+                    maxLines = 1,
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(24.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Brutal(
                         onClick = { scope.launch { env.controller.togglePlayback(state.isPlaying) } },
@@ -530,24 +607,29 @@ fun PlayerScreen(
                         modifier = Modifier.testTag("focus-toggle"),
                     ) {
                         Box(
-                            modifier = Modifier.size(70.dp).background(PulseColors.ink),
+                            modifier = Modifier.size(66.dp).background(PulseColors.ink),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (loading) {
                                 Text("\u25CC", color = PulseColors.acid, fontSize = 22.sp)
                             } else {
-                                Text(if (state.isPlaying) "\u275A\u275A" else "\u25B6", color = PulseColors.acid, fontSize = 26.sp)
+                                Text(
+                                    if (state.isPlaying) "\u275A\u275A" else "\u25B6",
+                                    modifier = Modifier.padding(start = if (state.isPlaying) 0.dp else 3.dp),
+                                    color = PulseColors.acid,
+                                    fontSize = 26.sp,
+                                )
                             }
                         }
                     }
                     if (focusState.phase == FocusPhase.BREAK) {
-                        PulseActionButton(
+                        FocusActionButton(
                             label = "SKIP BREAK",
                             testId = "focus-skip-break",
                             onClick = { scope.launch { focusEngine.skipPhase(); focusState = focusEngine.state } },
                         )
                     }
-                    PulseActionButton(
+                    FocusActionButton(
                         label = "CANCEL",
                         testId = "focus-cancel",
                         onClick = {
@@ -616,19 +698,13 @@ fun PlayerScreen(
                     Box(
                         modifier = Modifier
                             .size(artSize)
-                            .hardShadow(6.dp, PulseColors.ink)
+                            .hardShadow(8.dp, PulseColors.ink)
+                            .border(2.5.dp, PulseColors.ink)
                             .clickable { toggleLikeOnArt() }
                             .testTag("player-artwork")
                             .semantics { contentDescription = "Now playing artwork. Double-tap to like or unlike this song." },
                     ) {
                         if (active != null) {
-                            AuraVisualizer(
-                                palette = palette,
-                                energy = env.features[active.id] ?: 0.5,
-                                reduceMotion = reduceMotion,
-                                dataSaver = dataSaver,
-                                modifier = Modifier.size(artSize),
-                            )
                             Artwork(
                                 uri = active.artwork,
                                 seed = active.id,
@@ -1517,6 +1593,21 @@ private fun PulseActionButton(
                     .testTag("player-repeat-one"),
             )
         }
+    }
+}
+
+@Composable
+private fun FocusActionButton(label: String, testId: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .background(PulseColors.paper)
+            .border(2.dp, PulseColors.ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .testTag(testId)
+            .semantics { contentDescription = label },
+    ) {
+        MonoText(label, size = 10.sp, color = PulseColors.ink, bold = true)
     }
 }
 

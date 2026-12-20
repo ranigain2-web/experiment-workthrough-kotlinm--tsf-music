@@ -278,3 +278,54 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     instead of one screen-backdrop layer behind all content per TS lines
     892–893. Integration provider still must back `intelligenceEnabled()` with
     the real mindbeat kill switch and the four shuffle/repeat env members.
+
+- 2026-12-20T13:06Z — **Fifth adversarial audit — F24 Player focus layout +
+  backdrop wash/gradient + screen-level Aura parity (Red→Green proven).**
+  - **Defects found vs `src/screens/PlayerScreen.tsx` lines 874–956, 1677–1739,
+    `src/components/AuraVisualizer.tsx` (`StyleSheet.absoluteFill`):**
+    (a) background was two 300dp boxes (a partial gradient 0.5 alpha @0.8 and a
+    flat 14% ink block) — now a full-screen 14% artwork wash through
+    `LocalPulseImageLoader` (hatch fallback when no loader) under a full-height
+    `[paper, withAlpha(palette.wash, 0.55), paper]` gradient at locations
+    `[0, 0.45, 1]` (`internal object PlayerBackdropSpec` exposes the wired
+    constants/colors for the test);
+    (b) `AuraVisualizer` was mounted inside the artwork square (and separately
+    inside the focus art box) — now ONE screen-sized backdrop
+    `AuraVisualizer` above the gradient and behind all content, and its energy
+    now passes `env.features[id]` raw (missing/null ⇒ calmest wash, matching TS
+    `bakedEnergyFor` null instead of the old 0.5 default);
+    (c) focus layout was 46sp clock, 0.70× art, 18dp side padding, ink60 kicker
+    at 2sp, 70dp toggle, missing title line — now clock 64sp `lineHeight 72`
+    `letterSpacing 1` `marginTop 8`, art 0.72× artSize, horizontal padding 24
+    + top 24, orange 9.5sp kicker `letterSpacing 3` centered, `TITLE · ARTIST`
+    10sp ink60 line (marginTop 16), 66dp ink toggle, controls `gap 14` /
+    `marginTop 24`, and dedicated `FocusActionButton` (paper bg, 2dp ink border,
+    18×12 padding, 10sp bold) for SKIP BREAK / CANCEL;
+    (d) artwork cards lacked TS `artCard` framing — wrapper now has 2.5dp ink
+    border + 8dp hard ink shadow for normal and focus art, with `focus-artwork`
+    testTag.
+  - **Red→Green proof:** two new tests in `PlayerScreenTest.kt`
+    (`F24_player_backdropWashGradientAndAuraBackdrop` failed pre-impl at wash
+    bounds/300dp + missing `player-gradient` + aura nested in art;
+    `F24_player_focusLayoutClockArtTitleAndControls` failed pre-impl on kicker
+    style, 64/72 clock style, missing `focus-artwork`/title line and aura
+    bounds). Post-implementation both pass, including `GetTextLayoutResult`
+    style locks and full-screen bounds equality against `player-screen`.
+  - **Verification (real output):** lane
+    `./gradlew :feature:core:testDebugUnitTest --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL (13 XML / **125 tests**, 0 failed, 0 skipped); full
+    `./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace` →
+    BUILD SUCCESSFUL; `python3 .github/scripts/verify_invariants.py` → exit 0 /
+    `PASS (0 stubs, 0 forbidden RNG)`, JUnit **456 passed / 456 total**
+    (0 failed, 0 skipped, 73 XML reports), F `21/32`, total `146/220`.
+  - **Residual / next bounded task:** (1) UI-only F24 Player parity gaps:
+    rotated acid `TSF 320 KBPS` / `TSF 96 SAVER` artwork stamp (58dp, -14dp
+    top/right, 2dp ink border, 8°), title section layout (marginTop 22 + 2dp
+    ink bottom divider, artwork double-tap orange heart burst overlay), and
+    queue-sheet SMART VOL / HAPTICS / GENRE pills + smartShuffle/autoplay
+    persistence (deferred earlier; needs provider contract); (2) VIBE strip
+    (`VIBE · … · E …%` + `SHIFT ▸`) needs a new provider seam for
+    `sessionReadout`/`vibeShift` and is left for integration-backed slice;
+    (3) `PseudoVisualizer` behind art belongs to the D28 real-FFT visualizer
+    wave (other lane), not ui-core. Integration provider still must back
+    `intelligenceEnabled()` and the four shuffle/repeat env members.

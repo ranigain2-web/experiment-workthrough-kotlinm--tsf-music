@@ -1,25 +1,38 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import com.tsf.music.core.designsystem.CssColor
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.Windowing
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.PlaybackSnapshot
 import com.tsf.music.feature.core.FakeBookmarkStore
 import com.tsf.music.feature.core.FakeMemoryStore
 import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.components.ProvidePulseImageLoader
+import com.tsf.music.feature.core.components.PulseImageLoader
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
@@ -29,6 +42,7 @@ import com.tsf.music.feature.core.library.memoryTagId
 import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.player.bookmarkIdOf
 import com.tsf.music.feature.core.player.BookmarksStore
+import com.tsf.music.feature.core.theme.PaletteMath
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -983,5 +997,127 @@ class PlayerScreenTest : PulseComposeBase() {
         settle()
         compose.onNodeWithTag("focus-mode").assertDoesNotExist()
         compose.onNodeWithText("FOCUS CANCELLED \u2014 VOLUME AND UI RESTORED").assertExists()
+    }
+
+    @Test
+    fun F24_player_backdropWashGradientAndAuraBackdrop() {
+        val active = fixtureTrack("b1", title = "Backdrop Song", artist = "Backdrop Artist", artwork = "https://art/b1.jpg")
+        val env = playerEnv(track = active, features = mapOf("b1" to 0.8))
+        val rendered = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                rendered += uri
+                Box(modifier.fillMaxSize().testTag("img-node"))
+            }
+        }
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+            }
+        }
+        settle()
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val rootW = (root.right - root.left).value
+        val rootH = (root.bottom - root.top).value
+        assertTrue("root height $rootH", rootH > 1000f)
+
+        // 14% artwork wash fills the backdrop (was a 300dp ink16 box) and
+        // pulls the active artwork through the image seam.
+        val wash = compose.onNodeWithTag("player-wash").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, wash.left.value, 0.5f)
+        assertEquals(root.top.value, wash.top.value, 0.5f)
+        assertEquals(rootW, (wash.right - wash.left).value, 0.5f)
+        assertEquals(rootH, (wash.bottom - wash.top).value, 0.5f)
+        val imgs = compose.onAllNodesWithTag("img-node", useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(2, imgs.size)
+        val heights = imgs.map { it.boundsInRoot.height }
+        assertTrue("expected full-screen wash image, heights=$heights", heights.max() > heights.min() * 2f)
+        assertEquals(listOf(active.artwork, active.artwork), rendered)
+
+        // Full-screen [paper, wash, paper] gradient layer exists at 0/0.45/1.
+        compose.onNodeWithTag("player-gradient").assertExists()
+        val gradient = compose.onNodeWithTag("player-gradient").getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, gradient.left.value, 0.5f)
+        assertEquals(root.top.value, gradient.top.value, 0.5f)
+        assertEquals(rootW, (gradient.right - gradient.left).value, 0.5f)
+        assertEquals(rootH, (gradient.bottom - gradient.top).value, 0.5f)
+
+        // Aura is one screen-sized backdrop layer, not nested inside the art.
+        compose.onAllNodesWithTag("aura-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        val aura = compose.onNodeWithTag("aura-visualizer", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(root.left.value, aura.left.value, 0.5f)
+        assertEquals(root.top.value, aura.top.value, 0.5f)
+        assertEquals(rootW, (aura.right - aura.left).value, 0.5f)
+        assertEquals(rootH, (aura.bottom - aura.top).value, 0.5f)
+
+        // Exact backdrop contract: 14% wash + [paper, wash@0.55, paper] at 0/0.45/1.
+        assertEquals(0.14f, PlayerBackdropSpec.ART_WASH_ALPHA, 0f)
+        val washHex = "#5B4BC4"
+        assertEquals(
+            listOf(
+                PulseColors.paper,
+                CssColor.parse(PaletteMath.withAlpha(washHex, 0.55)),
+                PulseColors.paper,
+            ),
+            PlayerBackdropSpec.gradientColors(washHex),
+        )
+        assertEquals(listOf(0f, 0.45f, 1f), PlayerBackdropSpec.GRADIENT_LOCATIONS)
+    }
+
+    @Test
+    fun F24_player_focusLayoutClockArtTitleAndControls() {
+        val active = fixtureTrack("f0", title = "Focus Song", artist = "Focus Artist", artwork = "https://art/f0.jpg")
+        val env = playerEnv(track = active, queue = emptyList())
+        env.surprise = fixtureTrack("pick", title = "Calm Pick")
+        val clock = 10_000_000L
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {}, now = { clock })
+        }
+        settle()
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-option-25").performClick()
+        settle()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertExists()
+
+        // Kicker: orange 9.5sp bold letterSpacing 3, centered row.
+        val kickerLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("FOCUS \u2014 FIND YOUR RHYTHM").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(kickerLayouts)
+        }
+        val kickerStyle = kickerLayouts.single().layoutInput.style
+        assertEquals(9.5f, kickerStyle.fontSize.value, 0.01f)
+        assertEquals(3f, kickerStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseColors.orange, kickerStyle.color)
+
+        // Clock: 64sp display, lineHeight 72, letterSpacing 1 (was 46sp).
+        val clockLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("focus-clock").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(clockLayouts)
+        }
+        val clockStyle = clockLayouts.single().layoutInput.style
+        assertEquals(64f, clockStyle.fontSize.value, 0.01f)
+        assertEquals(72f, clockStyle.lineHeight.value, 0.01f)
+        assertEquals(1f, clockStyle.letterSpacing.value, 0.01f)
+
+        // Art is 0.72x artSize (was 0.70x) and carries the TITLE · ARTIST line.
+        val root = compose.onNodeWithTag("player-screen").getUnclippedBoundsInRoot()
+        val rootW = (root.right - root.left).value
+        val rootH = (root.bottom - root.top).value
+        val artSize = Windowing.playerArtSize(rootW.toDouble(), rootH.toDouble()).toFloat()
+        val art = compose.onNodeWithTag("focus-artwork").getUnclippedBoundsInRoot()
+        assertEquals(artSize * 0.72f, (art.right - art.left).value, 1.5f)
+        assertEquals(artSize * 0.72f, (art.bottom - art.top).value, 1.5f)
+        compose.onNodeWithText("FOCUS SONG \u00B7 FOCUS ARTIST").assertExists()
+        compose.onNodeWithTag("focus-toggle").assertExists()
+        compose.onNodeWithTag("focus-cancel").assertExists()
+
+        // Even in focus mode the aura stays a single full-screen backdrop.
+        compose.onAllNodesWithTag("aura-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        val aura = compose.onNodeWithTag("aura-visualizer", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(rootW, (aura.right - aura.left).value, 0.5f)
+        assertEquals(rootH, (aura.bottom - aura.top).value, 0.5f)
     }
 }
