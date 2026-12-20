@@ -57,8 +57,6 @@ class PlaybackServiceCore(
     private var radioServedCount: Int = 0
     private val radioListenRatios = ArrayList<Double>()
     private var pendingSkip: Boolean = false
-    private var heartbeatTotalMs: Long = 0L
-    private var lastHeartbeatSentMs: Long = 0L
 
     val radioListenRatioCount: Int get() = radioListenRatios.size
     val radioServedSnapshot: Int get() = radioServedCount
@@ -121,6 +119,29 @@ class PlaybackServiceCore(
         try {
             deps.bridge.markPendingSkip()
             pendingSkip = true
+            // Seed lastTrackId with the pre-skip active row so the next tick
+            // detects the jump to the new row (TS RemoteNext parity).
+            val idx = try {
+                engine.getActiveIndex()
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                AudioLog.warn("service.remoteNext.index", t)
+                null
+            }
+            if (idx != null) {
+                val current = try {
+                    engine.getQueue().getOrNull(idx)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    AudioLog.warn("service.remoteNext.track", t)
+                    null
+                }
+                if (current != null && current.id.isNotEmpty() && current.id != lastTrackId) {
+                    lastTrackId = current.id
+                }
+            }
             engine.skipToNext()
         } catch (t: CancellationException) {
             throw t
@@ -208,8 +229,6 @@ class PlaybackServiceCore(
                 if (active.id != lastTrackId) {
                     lastTrackId = active.id
                     crossfade.resetRamp()
-                    heartbeatTotalMs = 0L
-                    lastHeartbeatSentMs = 0L
                     if (OwnershipCore.serviceOwnsTransition(deps.appState())) {
                         try {
                             deps.bridge.trackFinished(false, "jump")
@@ -246,11 +265,9 @@ class PlaybackServiceCore(
                 // Crossfade tick is fed from the headless loop so the ramp
                 // survives the UI process being killed.
                 crossfade.tick(positionMs / 1000.0, durationMs / 1000.0)
-                heartbeatTotalMs += AudioTuning.PLAYBACK_TICK_MS
-                if (heartbeatTotalMs - lastHeartbeatSentMs >= AudioTuning.HEARTBEAT_INTERVAL_MS) {
-                    lastHeartbeatSentMs = heartbeatTotalMs
-                    deps.bridge.heartbeat(heartbeatTotalMs.toDouble())
-                }
+                // TS parity: every 1s tick feeds the ledger heartbeat with the
+                // current position in ms; the ledger batches at 10s cadence.
+                deps.bridge.heartbeat(positionMs.toDouble())
             }
         } catch (t: CancellationException) {
             throw t

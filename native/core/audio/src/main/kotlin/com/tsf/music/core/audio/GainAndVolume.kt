@@ -122,9 +122,24 @@ object VolumeBus {
     val COMPOSE_CEILING: Double = SmartVolume.MAX * ReplayGain.MAX_FACTOR
 
     private val factors = LinkedHashMap<String, Double>()
+    @Volatile
     private var multiplier: Double = 1.0
+    @Volatile
     private var rgFactor: Double = 1.0
     private var lastWritten: Double = 1.0
+    private var lastStream: Double = 1.0
+    private var lastDsp: Double = 1.0
+
+    @Volatile
+    private var streamGainFactor: Double = 1.0
+
+    /**
+     * D26 — the portion of the bus product that cannot be expressed as a
+     * player stream volume (>1.0 Smart Volume lift and ReplayGain) is
+     * applied in the DSP gain/limiter stage. `stream × dsp == effective`.
+     */
+    @Volatile
+    private var dspGainFactor: Double = 1.0
 
     /** The single player volume sink — replaced by the Media3 facade in prod. */
     @Volatile
@@ -169,9 +184,18 @@ object VolumeBus {
     fun ownsFade(owner: String): Boolean = activeFadeOwner() == owner
 
     private fun recompute() {
-        val v = composeVolume(multiplier, activeFadeFactor(), rgFactor)
-        if (v == lastWritten) return
+        val fade = activeFadeFactor()
+        val m = multiplier
+        val g = rgFactor
+        val v = composeVolume(m, fade, g)
+        val stream = clamp01(Math.min(m, 1.0) * fade)
+        val dsp = sanitizeFactor(g * Math.max(m, 1.0))
+        if (v == lastWritten && stream == lastStream && dsp == lastDsp) return
         lastWritten = v
+        lastStream = stream
+        lastDsp = dsp
+        streamGainFactor = stream
+        dspGainFactor = dsp
         writeCount += 1
         writer(v)
     }
@@ -183,6 +207,37 @@ object VolumeBus {
 
     fun currentSmartVolumeMultiplier(): Double = multiplier
     fun currentReplayGainFactor(): Double = rgFactor
+
+    /** Stream-volume share of the bus product (bounded [0,1], includes active fade). */
+    fun currentStreamGainFactor(): Double = streamGainFactor
+
+    /** DSP-stage share of the bus product (ReplayGain × >1 Smart Volume lift). */
+    fun currentDspGainFactor(): Double = dspGainFactor
+
+    /**
+     * Stream share excluding a bus-owned crossfade fade, so the dual-player
+     * facade can run one fresh equal-power spatial ramp without double-fading
+     * while retaining Smart Volume ≤1 and higher-precedence sleep/focus fades.
+     */
+    fun currentStreamGainExcludingCrossfade(): Double =
+        if (activeFadeOwner() == "crossfade") {
+            clamp01(Math.min(multiplier, 1.0))
+        } else {
+            streamGainFactor
+        }
+
+    /**
+     * D21/D25 — equal-power outgoing/incoming stream gains for an engine
+     * crossfade, scaled by the non-crossfade base and clamped to [0,1].
+     * The >1 Smart Volume lift and ReplayGain live in the DSP stage, so
+     * both sides compose with [currentDspGainFactor] to preserve the exact
+     * bus product down to progress 1.0 (no division-by-cosine tail drop).
+     */
+    fun crossfadeStreamGains(baseStream: Double, progress: Double): Pair<Double, Double> {
+        val base = clamp01(baseStream)
+        val (outgoing, incoming) = CrossfadeCore.dualPlayerGains(progress)
+        return clamp01(base * outgoing) to clamp01(base * incoming)
+    }
 
     fun setReplayGainFactor(factor: Double) {
         rgFactor = if (factor.isFinite())
@@ -208,6 +263,10 @@ object VolumeBus {
         multiplier = 1.0
         rgFactor = 1.0
         lastWritten = 1.0
+        lastStream = 1.0
+        lastDsp = 1.0
+        streamGainFactor = 1.0
+        dspGainFactor = 1.0
         writer = {}
         writeCount = 0L
     }

@@ -241,6 +241,22 @@ class AudioControllerTest {
     }
 
     @Test
+    fun D37_playback_rate_reapplied_after_queue_reset() = runBlocking {
+        val store = testStore().apply { setPlaybackRate(1.37) } // snaps to 1.25
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(engine, deps(store = store))
+        assertEquals(1, c.playQueue(listOf(audioTrack("a")), 0))
+        assertEquals(1.25, engine.rate, 0.0)
+        // reset/add/skip/play happen first, then the persisted rate is restored
+        assertEquals("rate:1.25", engine.log.last())
+
+        // A queue reset that resets the engine rate still ends at the persisted rate.
+        engine.rate = 1.0
+        assertEquals(1, c.playQueue(listOf(audioTrack("b")), 0))
+        assertEquals(1.25, engine.rate, 0.0)
+    }
+
+    @Test
     fun D14_foreground_only_instruments_transitions() = runBlocking {
         val bridge = FakeBridge()
         val c = PlayerControllerCore(FakeAudioEngine(), deps(bridge = bridge))

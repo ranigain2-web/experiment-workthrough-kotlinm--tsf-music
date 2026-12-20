@@ -287,11 +287,35 @@ class AudioCancellationTest {
             }
         }
         val svc = PlaybackServiceCore(engine, serviceDeps(bridge = bridge))
-        repeat(9) { runBlocking { svc.onTick(100_000L, 200_000L) } }
         val thrown = assertThrows(CancellationException::class.java) {
             runBlocking { svc.onTick(100_000L, 200_000L) }
         }
         assertEquals("heartbeat cancelled", thrown.message)
+    }
+
+    @Test
+    fun cancel_sleep_timer_fire_clears_state_and_propagates() {
+        var now = 0L
+        var pauses = 0
+        val timer = SleepTimerCore(
+            now = { now },
+            onPause = {
+                pauses += 1
+                throw CancellationException("sleep cancelled")
+            },
+            scheduler = noopScheduler(),
+        )
+        timer.arm(1)
+        now = 60_000L - 4_000L
+        timer.tick()
+        assertEquals("sleep", VolumeBus.activeFadeOwner())
+        now = 60_001L
+        val thrown = assertThrows(CancellationException::class.java) { timer.tick() }
+        assertEquals("sleep cancelled", thrown.message)
+        assertEquals(1, pauses)
+        assertNull(timer.state().endAt)
+        assertNull(timer.state().minutes)
+        assertNull(VolumeBus.activeFadeOwner())
     }
 
     @Test

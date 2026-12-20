@@ -170,6 +170,126 @@ class AudioGainVolumeTest {
     }
 
     @Test
+    fun D25_bus_split_preserves_smart_lift_and_redistribution_writes() {
+        val writes = ArrayList<Double>()
+        VolumeBus.writer = { writes.add(it) }
+        VolumeBus.setSmartVolumeMultiplier(1.05)
+        assertEquals(1.05, VolumeBus.currentWrittenVolume(), 1e-12)
+        // Stream volume cannot exceed 1.0, so the >1 Smart Volume lift lives in DSP.
+        assertEquals(1.0, VolumeBus.currentStreamGainFactor(), 1e-12)
+        assertEquals(1.05, VolumeBus.currentDspGainFactor(), 1e-12)
+
+        VolumeBus.setReplayGainFactor(ReplayGain.MAX_FACTOR)
+        val effective = VolumeBus.currentWrittenVolume()
+        val stream = VolumeBus.currentStreamGainFactor()
+        val dsp = VolumeBus.currentDspGainFactor()
+        assertEquals(1.05 * ReplayGain.MAX_FACTOR, effective, 1e-9)
+        assertEquals(effective, stream * dsp, 1e-12)
+        assertTrue(stream <= 1.0 + 1e-12)
+        assertEquals(1.05 * ReplayGain.MAX_FACTOR, dsp, 1e-9)
+        assertEquals(effective, writes.last(), 1e-12)
+
+        VolumeBus.setFadeFactor("sleep", 0.5)
+        assertEquals(
+            VolumeBus.currentWrittenVolume(),
+            VolumeBus.currentStreamGainFactor() * VolumeBus.currentDspGainFactor(),
+            1e-12,
+        )
+        assertEquals(0.5, VolumeBus.currentStreamGainFactor(), 1e-12)
+        VolumeBus.clearFadeFactor("sleep")
+
+        VolumeBus.setSmartVolumeMultiplier(0.82)
+        VolumeBus.setFadeFactor("crossfade", 0.5)
+        assertEquals(0.41, VolumeBus.currentStreamGainFactor(), 1e-12)
+        assertEquals(0.82, VolumeBus.currentStreamGainExcludingCrossfade(), 1e-12)
+        VolumeBus.setFadeFactor("sleep", 0.25)
+        assertEquals(0.205, VolumeBus.currentStreamGainFactor(), 1e-12)
+        // Higher-precedence fade remains part of the base stream factor.
+        assertEquals(0.205, VolumeBus.currentStreamGainExcludingCrossfade(), 1e-12)
+        VolumeBus.clearFadeFactor("sleep")
+        VolumeBus.clearFadeFactor("crossfade")
+
+        VolumeBus.setSmartVolumeMultiplier(0.82)
+        VolumeBus.setReplayGainFactor(0.6309573444801932)
+        assertEquals(0.82, VolumeBus.currentStreamGainFactor(), 1e-12)
+        assertEquals(0.6309573444801932, VolumeBus.currentDspGainFactor(), 1e-12)
+        assertEquals(
+            VolumeBus.currentWrittenVolume(),
+            VolumeBus.currentStreamGainFactor() * VolumeBus.currentDspGainFactor(),
+            1e-12,
+        )
+
+        // A split-only change (product stays 0) must still reach the DSP stage.
+        VolumeBus.setSmartVolumeMultiplier(0.0)
+        val before = VolumeBus.writeCount
+        VolumeBus.setReplayGainFactor(1.5)
+        assertEquals(before + 1, VolumeBus.writeCount)
+        assertEquals(1.5, VolumeBus.currentDspGainFactor(), 1e-12)
+        assertEquals(0.0, VolumeBus.currentStreamGainFactor(), 1e-12)
+    }
+
+    @Test
+    fun D25_crossfade_stream_ramp_keeps_lift_and_tail_from_base() {
+        VolumeBus.setSmartVolumeMultiplier(1.05)
+        VolumeBus.setReplayGainFactor(1.25)
+        val base = VolumeBus.currentStreamGainExcludingCrossfade()
+        assertEquals(1.0, base, 1e-12) // the 1.05 lift stays in DSP
+        val mid = VolumeBus.crossfadeStreamGains(base, 0.5)
+        assertEquals(0.7071067811865476, mid.first, 1e-12)
+        assertEquals(0.7071067811865476, mid.second, 1e-12)
+        val end = VolumeBus.crossfadeStreamGains(base, 1.0)
+        assertEquals(0.0, end.first, 1e-12)
+        assertEquals(1.0, end.second, 1e-12) // incoming never dropped at the tail
+        assertEquals(
+            1.05 * 1.25,
+            VolumeBus.currentDspGainFactor() * end.second,
+            1e-12,
+        )
+
+        // Smart cut applies to both players; a bus-owned crossfade fade is not doubled.
+        VolumeBus.setSmartVolumeMultiplier(0.82)
+        VolumeBus.setFadeFactor("crossfade", 0.25)
+        assertEquals(0.82, VolumeBus.currentStreamGainExcludingCrossfade(), 1e-12)
+        val p = VolumeBus.crossfadeStreamGains(
+            VolumeBus.currentStreamGainExcludingCrossfade(),
+            0.5,
+        )
+        assertEquals(0.82 * 0.7071067811865476, p.first, 1e-12)
+        assertEquals(0.82 * 0.7071067811865476, p.second, 1e-12)
+
+        // Sleep outranks crossfade and attenuates both sides of the ramp.
+        VolumeBus.setFadeFactor("sleep", 0.5)
+        val sleepBase = VolumeBus.currentStreamGainExcludingCrossfade()
+        assertEquals(0.41, sleepBase, 1e-12)
+        val s = VolumeBus.crossfadeStreamGains(sleepBase, 0.5)
+        assertEquals(0.41 * 0.7071067811865476, s.first, 1e-12)
+        assertEquals(0.41 * 0.7071067811865476, s.second, 1e-12)
+    }
+
+    @Test
+    fun D25_dsp_processor_uses_split_dsp_gain_including_smart_lift() {
+        VolumeBus.setSmartVolumeMultiplier(1.05)
+        VolumeBus.setReplayGainFactor(1.25)
+        val proc = GainLimiterAudioProcessor()
+        proc.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(
+                48_000,
+                2,
+                androidx.media3.common.C.ENCODING_PCM_16BIT,
+            ),
+        )
+        val input = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putShort(16384).putShort(0)
+        input.flip()
+        proc.queueInput(input)
+        assertEquals(1.05 * 1.25, proc.lastAppliedGain, 1e-12)
+        val output = proc.output
+        assertTrue(output.remaining() == 4)
+        val out = output.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(21504.toShort(), out.short) // 16384 × 1.05 × 1.25
+    }
+
+    @Test
     fun D26_dsp_gain_and_hard_limiter() {
         assertEquals(1.0, PcmGainCore.limit(2.0), 1e-12)
         assertEquals(-1.0, PcmGainCore.limit(-2.0), 1e-12)

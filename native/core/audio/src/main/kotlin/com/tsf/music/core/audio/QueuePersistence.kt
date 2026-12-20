@@ -238,7 +238,13 @@ fun createQueueSaver(
         debounceMs = debounceMs,
         setTimer = { fn, ms ->
             val id = Any()
-            futures[id] = defaultSaverExecutor.schedule({ fn() }, ms, TimeUnit.MILLISECONDS)
+            synchronized(futures) {
+                val future = defaultSaverExecutor.schedule({
+                    futures.remove(id)
+                    fn()
+                }, ms, TimeUnit.MILLISECONDS)
+                futures[id] = future
+            }
             id
         },
         clearTimer = { handle ->

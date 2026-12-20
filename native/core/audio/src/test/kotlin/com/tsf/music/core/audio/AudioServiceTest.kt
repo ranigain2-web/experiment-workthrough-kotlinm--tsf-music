@@ -88,13 +88,34 @@ class AudioServiceTest {
         assertTrue(bridge.events.contains("finished:false:jump"))
         assertTrue(bridge.events.any { it.startsWith("started:a:") })
         assertEquals(0, svc.radioServedSnapshot) // the active row is not recommended
+        // Every 1s tick feeds the ledger heartbeat with the position in ms;
+        // the ledger batches them at its own 10s cadence (TS parity).
+        assertTrue(bridge.events.contains("heartbeat:100000.0"))
 
         repeat(410) { svc.onTick(100_000L, 200_000L) }
         assertEquals(400, svc.radioListenRatioCount)
-        assertTrue(bridge.events.contains("heartbeat:10000.0"))
+        assertEquals(411, bridge.events.count { it.startsWith("heartbeat:") })
 
         svc.onPlaybackError() // no-op on a fresh saavn row with a null refresh (skips, but safe)
         assertFalse(svc.refreshing)
+    }
+
+    @Test
+    fun D16_remote_next_records_current_track_before_skip() = runBlocking {
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("a"), audioTrack("b")))
+            idx = 0
+        }
+        val bridge = FakeBridge()
+        val svc = PlaybackServiceCore(engine, deps(bridge = bridge, appState = "background"))
+        svc.remoteNext()
+        assertEquals("a", svc.lastTrackId)
+        assertEquals(1, engine.idx)
+        // The next tick instruments b's jump from a (lastTrackId was seeded
+        // with the pre-skip track, not the post-skip one).
+        svc.onTick(1_000L, 200_000L)
+        assertTrue(bridge.events.any { it == "finished:false:jump" })
+        assertTrue(bridge.events.any { it.startsWith("started:b:") })
     }
 
     @Test

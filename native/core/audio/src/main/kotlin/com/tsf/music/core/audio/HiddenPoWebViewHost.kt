@@ -52,6 +52,11 @@ fun isAllowedPoOrigin(url: String?): Boolean {
     val scheme = uri.scheme?.lowercase() ?: return false
     val host = uri.host?.lowercase() ?: return false
     if (scheme != "https" && scheme != "http") return false
+    // Match `new URL(url).origin`: reject non-default explicit ports and
+    // normalize the default port (443 for https, 80 for http).
+    val defaultPort = if (scheme == "https") 443 else 80
+    val port = uri.port
+    if (port != -1 && port != defaultPort) return false
     val origin = "$scheme://$host"
     return YT_PO_ORIGIN_ALLOWLIST.any { it.equals(origin, ignoreCase = true) }
 }

@@ -82,6 +82,55 @@ class AudioVisualizerFftTest {
     }
 
     @Test
+    fun D28_fft_processor_slides_window_and_defers_sub_interval_frames() {
+        val inputFormat = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+            48_000,
+            1,
+            androidx.media3.common.C.ENCODING_PCM_16BIT,
+        )
+        var now = 1_000L
+        val proc = FftVisualizerAudioProcessor(nowMs = { now }, frameIntervalMs = 33L)
+        assertEquals(inputFormat, proc.configure(inputFormat))
+
+        fun pcm(freq: Double, count: Int = PcmFft.FFT_SIZE): java.nio.ByteBuffer {
+            val bytes = java.nio.ByteBuffer.allocate(count * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until count) {
+                val sample = (sin(2.0 * PI * freq * i / 48_000.0) * 12_000.0).toInt().toShort()
+                bytes.putShort(sample)
+            }
+            bytes.flip()
+            return bytes
+        }
+
+        val firstRaw = pcm(440.0)
+        val firstBytes = ByteArray(firstRaw.remaining())
+        firstRaw.duplicate().get(firstBytes)
+        proc.queueInput(firstRaw)
+        // Bit-exact PCM passthrough.
+        val out = proc.output
+        val outBytes = ByteArray(out.remaining())
+        out.get(outBytes)
+        assertTrue(firstBytes.contentEquals(outBytes))
+        val first = proc.spectrum.value
+        assertEquals(1_000L, first.frameAtMs)
+        assertEquals(48_000, first.sampleRate)
+        assertTrue(first.bands.any { it > 0.0 })
+
+        // A frame arriving inside the publish interval must not be dropped.
+        now = 1_010L
+        proc.queueInput(pcm(1_000.0))
+        proc.output
+        assertEquals(1_000L, proc.spectrum.value.frameAtMs)
+
+        // After the interval, even a partial chunk publishes the retained window.
+        now = 1_050L
+        proc.queueInput(pcm(1_000.0, 1024))
+        proc.output
+        assertEquals(1_050L, proc.spectrum.value.frameAtMs)
+        assertTrue(proc.spectrum.value.bands.any { it > 0.0 })
+    }
+
+    @Test
     fun D28_fft_is_power_of_two_only_and_fallback_is_honest() {
         var threw = false
         try {

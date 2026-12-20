@@ -29,7 +29,11 @@ class HiddenPoWebViewHostTest {
         assertTrue(isAllowedPoOrigin("https://youtube.com"))
         assertTrue(isAllowedPoOrigin("https://jnn-pa.googleapis.com/youtubei/v1/player"))
         assertTrue(isAllowedPoOrigin("HTTPS://WWW.YOUTUBE.COM/path")) // case-insensitive
+        assertTrue(isAllowedPoOrigin("https://www.youtube.com:443/embed/abc")) // default port normalized
         assertFalse(isAllowedPoOrigin("http://www.youtube.com"))
+        assertFalse(isAllowedPoOrigin("https://www.youtube.com:444/embed/abc"))
+        assertFalse(isAllowedPoOrigin("https://youtube.com:8443/watch?v=1"))
+        assertFalse(isAllowedPoOrigin("https://www.youtube.com:abc/"))
         assertFalse(isAllowedPoOrigin("https://evil.example"))
         assertFalse(isAllowedPoOrigin("https://www.youtube.com.evil.test"))
         assertFalse(isAllowedPoOrigin("javascript:alert(1)"))
