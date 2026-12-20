@@ -906,3 +906,55 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     with `TITLE · ARTIST` line and art 0.72×, full-height 14% artwork wash +
     `[paper, wash@0.55@0.45, paper]` backdrop, single full-screen
     `AuraVisualizer` layer). No push performed (runner owns publication).
+
+- 2026-12-20T15:36Z — **Fifteenth slice — Collection rows probe
+  `PulseCrateSource.isDownloaded` (Red→Green proven; local checkpoint).**
+  - **Behavior (`screens/CollectionScreen.kt`):** added
+    `downloadedStates: Map<String, Boolean>` and a captured
+    `probeTracks = tracks.orEmpty()` `LaunchedEffect(probeTracks, source)` that
+    probes `source.isDownloaded(track.id)` once per row in order. Each row
+    receives `downloaded = downloadedStates[track.id] ?: (track.localUri non-empty)`,
+    matching TS `TrackRow`: localUri fallback until the async probe resolves,
+    then the probe is authoritative (a false probe overrides stale localUri).
+    Per-row exceptions resolve only that row to false; `CancellationException`
+    is rethrown (with cancellation no probe map is committed). Capturing
+    `probeTracks` before the effect prevents the initial null-tracks launch
+    from reading the later loaded state and double-probing rows.
+  - **Tests:** added `FakeCrateSource` `isDownloadedHook`, `isDownloadedGate`,
+    `isDownloadedCalls` (existing `downloadedIds` behavior retained). Added 3
+    `CollectionScreenTest` locks:
+    `F20_collection_rowsReflectIsDownloadedAndLocalUriFallback` (gated probe:
+    arrow from localUri while pending, then false probe overrides it and true
+    probe shows t2; calls sorted `t1,t2,t3`),
+    `F20_collection_isDownloadedErrorOnlyHidesThatArrow` (t1 throws, t2 true →
+    only t2 arrow) and `F20_collection_isDownloadedCancellationPropagates`
+    (CancellationException on t1 stops before t2/t3). Red proof: first run
+    `:feature:core:testDebugUnitTest --tests ...CollectionScreenTest` → 20
+    tests completed, 3 failed (`isDownloadedCalls` empty / cancellation
+    swallowed would query further). Green targeted rerun → BUILD SUCCESSFUL.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (13 XML / **154 tests**, 0 failed,
+      0 errors, 0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --stacktrace` → BUILD SUCCESSFUL (**764 passed / 764 total**, 0 failed,
+      0 skipped, 118 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-20 15:36 UTC`).
+  - **Residual / out-of-lane blockers:** Collection rows now have real
+    download-arrow parity via in-lane `PulseCrateSource.isDownloaded`; still
+    absent are active/favorite row wiring in Home/Search/Collection/Playlist
+    (no playback/favorites state seam on those screen contracts), TrackMenu
+    long-press on Playlist/Collection, integration provider wiring for
+    `lookupArtistPhoto` and `PulsePlaybackEnv` shuffle/repeat/
+    `intelligenceEnabled()`, Player SAVE→TrackMenu / SHARE capture-after-2s,
+    queue-sheet SMART VOL/HAPTICS/GENRE + smartShuffle/autoplay persistence,
+    VIBE `sessionReadout`/`vibeShift`, `PseudoVisualizer` D28 real-FFT wave,
+    TS `applyMetaOverride`/`armFlight` in-repo seams; F7/F10/F29/F30/F32 are
+    `:app`/integration-level.
+  - **Next bounded task:** MiniPlayer TS layout parity: move the 4dp progress
+    track into normal flow beneath the row instead of overlaying it, and give
+    the icon controls the TS hit-slop equivalent (or next in-lane queue-sheet
+    SMART VOL/HAPTICS/GENRE persistence seam) with focused Compose tests. No
+    push performed (runner owns publication).

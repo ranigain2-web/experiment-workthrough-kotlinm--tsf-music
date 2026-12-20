@@ -105,6 +105,7 @@ fun CollectionScreen(
     var loading by remember(carried, id) { mutableStateOf(carried == null) }
     var failed by remember(carried, id) { mutableStateOf(false) }
     var favorites by remember(seedCollection) { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadedStates by remember(seedCollection.id) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var palette by remember(seedCollection.id, promo) {
         mutableStateOf(PaletteMath.fallbackPalette("collection-${seedCollection.id}"))
     }
@@ -138,6 +139,25 @@ fun CollectionScreen(
         } catch (e: Exception) {
             favorites = emptySet()
         }
+    }
+
+    // TS TrackRow probes real download existence per row; before that async
+    // result lands each row falls back to its own localUri, then the probe
+    // overrides it. A failed row probe hides only that row's arrow.
+    val probeTracks = tracks.orEmpty()
+    LaunchedEffect(probeTracks, source) {
+        val probes = mutableMapOf<String, Boolean>()
+        for (track in probeTracks) {
+            val downloaded = try {
+                source.isDownloaded(track.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                false
+            }
+            probes[track.id] = downloaded
+        }
+        downloadedStates = probes
     }
 
     val isArtist = collection.kind == CollectionKind.ARTIST ||
@@ -607,6 +627,8 @@ fun CollectionScreen(
                         title = track.title,
                         artist = track.artist,
                         track = track,
+                        downloaded = downloadedStates[track.id]
+                            ?: (track.localUri?.isNotEmpty() == true),
                         onPress = { onPlay(trackList, i) },
                     )
                 }

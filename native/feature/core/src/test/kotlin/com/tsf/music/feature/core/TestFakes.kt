@@ -330,6 +330,9 @@ class FakeCrateSource : PulseCrateSource {
 
     val favoriteIds = mutableSetOf<String>()
     var downloadedIds = mutableSetOf<String>()
+    var isDownloadedHook: (String) -> Boolean = { downloadedIds.contains(it) }
+    var isDownloadedGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    val isDownloadedCalls = mutableListOf<String>()
     var downloadHook: (Track) -> Boolean = { true }
     var downloadError: Exception? = null
     var isDownloadedError: Exception? = null
@@ -411,8 +414,10 @@ class FakeCrateSource : PulseCrateSource {
     }
 
     override suspend fun isDownloaded(trackId: String): Boolean {
+        isDownloadedCalls += trackId
+        isDownloadedGate?.await()
         isDownloadedError?.let { throw it }
-        return downloadedIds.contains(trackId)
+        return isDownloadedHook(trackId)
     }
 
     override suspend fun downloadTrack(track: Track): Boolean {
