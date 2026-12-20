@@ -1,18 +1,27 @@
 package com.tsf.music.feature.ai
 
+import com.tsf.music.core.mindbeat.HistoricalTrack
 import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.QueryLadder
 import com.tsf.music.core.mindbeat.SessionRecord
 import com.tsf.music.core.mindbeat.STREAM_COUNT_SECONDS
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.Track
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /** Tri-state rewind: an unavailable ledger is NOT an empty one (F21). */
 enum class RewindState { UNAVAILABLE, EMPTY, SUMMARY }
 
 data class RewindView(val state: RewindState, val summary: WrappedSummary? = null)
+
+/** Top song row: the real playable track plus its counted stream count. */
+data class StatsTopTrack(
+    val track: Track,
+    val plays: Int,
+)
 
 /** The 30-day audit box — exact 30-second stream rule, no new definition. */
 data class StatsAudit(
@@ -219,4 +228,59 @@ fun statsSessionRowLabel(vibeLabel: String, seedCount: Int, dateText: String): S
 fun statsUndatedCount(tracks: List<Track>): Int = tracks.count { track ->
     val year = track.year // captured local: cross-module public property cannot smart-cast
     year == null || year <= 0
+}
+
+// --- F21 Stats screen display helpers (TS StatsScreen/RewindCards parity) ---
+
+/** `fmtMinutes` from `src/screens/StatsScreen.tsx`. */
+fun formatStatsMinutes(minutes: Int): String {
+    if (minutes < 60) return "$minutes min"
+    val hours = minutes / 60
+    val remainder = minutes % 60
+    return if (remainder != 0) "${hours}h ${remainder}m" else "${hours}h"
+}
+
+/** JS `Math.round(skipRate * 100)`; non-finite values fall back to 0%. */
+fun statsSkipPercent(skipRate: Double): Int =
+    if (skipRate.isFinite()) Math.round(skipRate * 100.0).toInt() else 0
+
+/** Exact singular/plural stream count copy used by artists, songs and Time Machine. */
+fun statsStreamsLabel(plays: Int): String = "$plays ${if (plays == 1) "STREAM" else "STREAMS"}"
+
+/**
+ * `Artwork` word initials: ASCII letters/digits only, first two word starts,
+ * uppercased. Non-ASCII names yield empty and render the fallback glyph.
+ */
+fun statsInitials(source: String): String {
+    val cleaned = source.replace(Regex("[^A-Za-z0-9 ]"), " ")
+    return cleaned.split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+        .take(2)
+        .joinToString("") { it[0].uppercaseChar().toString() }
+}
+
+fun statsTimeMachineYear(dayStartTs: Long): Int =
+    Calendar.getInstance().apply { timeInMillis = dayStartTs }.get(Calendar.YEAR)
+
+/** `{year} · {Month day}` in the local calendar, matching `toLocaleDateString('en-US')`. */
+fun statsTimeMachineTitle(dayStartTs: Long): String {
+    val year = statsTimeMachineYear(dayStartTs)
+    val monthDay = SimpleDateFormat("MMMM d", Locale.US).format(Date(dayStartTs))
+    return "$year · $monthDay"
+}
+
+/** `fmtMinutes(Math.round(minutes)) · N STREAMS` for the Time Machine summary. */
+fun statsTimeMachineSub(minutes: Double, streams: Int): String {
+    val rounded = if (minutes.isFinite()) kotlin.math.floor(minutes + 0.5).toInt() else 0
+    return "${formatStatsMinutes(rounded)} · ${statsStreamsLabel(streams)}"
+}
+
+fun statsTimeMachineTrackLine(track: HistoricalTrack): String =
+    "▸ ${track.title} — ${track.artist}"
+
+/** Decade-radio button label: busy, targeted year, or the neutral dial fallback. */
+fun statsDecadeButtonLabel(busy: Boolean, year: Int?): String = when {
+    busy -> STATS_BUSY_DIALING
+    year != null -> "PLAY THE SOUND OF $year"
+    else -> "PLAY THE SOUND OF A DECADE"
 }

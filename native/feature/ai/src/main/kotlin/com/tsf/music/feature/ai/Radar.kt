@@ -27,7 +27,19 @@ val RADAR_AXIS_ORDER: List<String> = listOf(
     "eraSpread",
 )
 
+/** Exact axis labels from `src/components/RadarChart.tsx`. */
+val RADAR_AXIS_LABELS: List<String> = listOf(
+    "ENERGY",
+    "VIBE",
+    "RANGE",
+    "FINDS",
+    "LOYALTY",
+    "ERAS",
+)
+
 data class RadarPoint(val x: Double, val y: Double)
+
+data class RadarLabelPlacement(val left: Double, val top: Double)
 
 data class RadarEdge(
     val left: Double,
@@ -115,8 +127,11 @@ private fun jsNumber(v: Double): String {
     return if (text.endsWith(".0")) text.dropLast(2) else text
 }
 
+fun radarAxisValues(axes: RadarAxes): List<Double> =
+    RADAR_AXIS_ORDER.map { axisValue(axes, it) }
+
 fun computeRadarAxesKey(axes: RadarAxes): String =
-    RADAR_AXIS_ORDER.joinToString("|") { jsNumber(axisValue(axes, it)) }
+    radarAxisValues(axes).joinToString("|") { jsNumber(it) }
 
 private fun pct(v: Double): String {
     val rounded = if (v.isFinite()) floor(v * 100.0 + 0.5).toInt() else 0
@@ -181,4 +196,23 @@ fun radarGeometry(values: List<Double>, size: Double): RadarGeometry {
         spokes = spokes,
         spokeLengths = spokeLengths,
     )
+}
+
+fun radarChartGeometry(axes: RadarAxes, size: Double = RadarConfig.CHART_SIZE.toDouble()): RadarGeometry =
+    radarGeometry(radarAxisValues(axes), size)
+
+/** Axis label placement relative to each frame vertex (`RadarChart.tsx`). */
+fun radarLabelPlacement(point: RadarPoint, size: Double): RadarLabelPlacement {
+    val half = size / 2.0
+    val left = point.x + when {
+        point.x < half -> -34.0
+        point.x > half -> 10.0
+        else -> -14.0
+    }
+    val top = point.y + when {
+        point.y < half -> -16.0
+        point.y > half -> 4.0
+        else -> -6.0
+    }
+    return RadarLabelPlacement(left, top)
 }
