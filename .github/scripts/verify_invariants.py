@@ -266,6 +266,9 @@ def main() -> int:
     if args.update_dashboard:
         update_dashboard(Path(args.tracker_doc), summary_md)
 
+    if native_dir.exists() and junit["total"] == 0:
+        print("ANTI-CHEAT GATE FAILED: no JUnit test cases were found.", file=sys.stderr)
+        return 1
     if violations:
         print(f"\nANTI-CHEAT GATE FAILED: {len(violations)} violation(s) detected.", file=sys.stderr)
         return 1
