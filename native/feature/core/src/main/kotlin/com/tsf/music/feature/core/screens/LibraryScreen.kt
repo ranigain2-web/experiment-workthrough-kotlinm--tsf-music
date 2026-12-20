@@ -14,12 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -500,8 +499,9 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(PulseColors.orange)
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .heightIn(min = 118.dp)
+                            .padding(18.dp),
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -509,8 +509,8 @@ fun LibraryScreen(
                                 "Liked\nSongs",
                                 color = PulseColors.ink,
                                 fontFamily = PulseFonts.display,
-                                fontSize = 24.sp,
-                                lineHeight = 25.sp,
+                                fontSize = 30.sp,
+                                lineHeight = 29.sp,
                             )
                             MonoText(
                                 "${favorites.size} SONGS \u00B7 ON DEVICE",
@@ -523,12 +523,11 @@ fun LibraryScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(PulseColors.ink)
-                                .clip(RoundedCornerShape(999.dp)),
+                                .size(48.dp)
+                                .background(PulseColors.ink),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("\u25B6", color = PulseColors.acid, fontSize = 15.sp)
+                            Text("\u25B6", color = PulseColors.acid, fontSize = 17.sp)
                         }
                     }
                 }
@@ -831,7 +830,7 @@ private fun OverlayDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99161513))
+            .background(PulseColors.overlay)
             .clickable(onClick = onCancel)
             .testTag("$testId-overlay"),
         contentAlignment = Alignment.Center,

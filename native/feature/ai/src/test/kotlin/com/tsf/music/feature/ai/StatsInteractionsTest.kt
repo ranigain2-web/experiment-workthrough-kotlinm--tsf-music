@@ -34,7 +34,7 @@ class StatsInteractionsTest {
 
     @Test
     @DisplayName("F21 · session resume honest failures and cancellation rethrow")
-    fun resumeHonestFailures() = runBlocking {
+    fun resumeHonestFailures(): Unit = runBlocking {
         assertEquals(STATS_SESSION_LOST, resumeStatsSession({ null }) { _, _ -> 0 })
         assertEquals(STATS_SESSION_RESOLVE_FAILED, resumeStatsSession({ listOf(statsTrack("s")) }) { _, _ -> 0 })
         assertEquals(
@@ -90,7 +90,7 @@ class StatsInteractionsTest {
 
     @Test
     @DisplayName("F21 · decade radio failure is honest; cancellation is rethrown")
-    fun decadeFailures() = runBlocking {
+    fun decadeFailures(): Unit = runBlocking {
         val ladder = QueryLadder("1994 hits", "90s hits", "90s bollywood", 1990)
         assertEquals(
             STATS_DECADE_ERROR,

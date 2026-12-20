@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +112,6 @@ fun ToastHost(controller: ToastController, modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .widthIn(max = ToastSpec.MAX_WIDTH_DP.dp)
                         .hardShadow(offset = 3.dp, color = PulseColors.orange)
-                        .clip(RoundedCornerShape(999.dp))
                         .background(PulseColors.ink)
                         .padding(horizontal = ToastSpec.PADDING_H_DP.dp, vertical = ToastSpec.PADDING_V_DP.dp)
                         .testTag("pulse-toast"),

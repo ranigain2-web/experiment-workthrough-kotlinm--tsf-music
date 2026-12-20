@@ -1476,7 +1476,7 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x80161513))
+                    .background(PulseColors.ink.copy(alpha = 0.45f))
                     .clickable { showQueue = false },
             )
             Column(
@@ -2134,7 +2134,7 @@ private fun BoxScope.PlayerSheetCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x80161513))
+            .background(PulseColors.ink.copy(alpha = 0.45f))
             .clickable(onClick = onClose),
     )
     Box(
