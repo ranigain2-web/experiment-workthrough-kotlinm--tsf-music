@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.OkHttpClient
@@ -192,6 +193,8 @@ class Media3AudioEngine(
         mainHandler.post {
             try {
                 block()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("audio.engine.main", t)
             }

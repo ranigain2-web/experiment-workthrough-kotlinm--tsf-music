@@ -1,6 +1,7 @@
 package com.tsf.music.core.audio
 
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,6 +84,8 @@ object QueuePersistenceCore {
         if (raw.isNullOrEmpty()) return null
         val root: JsonElement = try {
             json.parseToJsonElement(raw)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("queue.persist.parse", t)
             return null
@@ -102,6 +105,8 @@ object QueuePersistenceCore {
             if (id == null || title == null || artist == null) continue
             val parsed = try {
                 json.decodeFromJsonElement<Track>(row)
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("queue.persist.row", t)
                 null
@@ -127,6 +132,8 @@ object QueuePersistenceCore {
         val raw = encodePayload(queue, activeId, deps.now())
         try {
             deps.setRaw(QUEUE_KEY, raw)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("queue.persist.write", t)
             return false
@@ -137,6 +144,8 @@ object QueuePersistenceCore {
     suspend fun load(deps: QueuePersistenceDeps): LoadedQueue? {
         val raw = try {
             deps.getRaw(QUEUE_KEY)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("queue.persist.read", t)
             return null
@@ -172,6 +181,9 @@ class DebouncedQueueSaver(
                 scope.launch {
                     try {
                         QueuePersistenceCore.save(deps, p.first, p.second)
+                    } catch (t: CancellationException) {
+                        if (pending == null) pending = p
+                        throw t
                     } catch (t: Throwable) {
                         AudioLog.warn("queue.persist.debounced", t)
                     }
@@ -191,6 +203,9 @@ class DebouncedQueueSaver(
         if (p != null) {
             try {
                 QueuePersistenceCore.save(deps, p.first, p.second)
+            } catch (t: CancellationException) {
+                if (pending == null) pending = p
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("queue.persist.flush", t)
             }

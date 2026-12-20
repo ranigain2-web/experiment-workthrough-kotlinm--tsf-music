@@ -22,6 +22,7 @@ import com.tsf.music.core.network.YT_PO_BASE_URL
 import com.tsf.music.core.network.YT_PO_MULTIPLE_WINDOWS
 import com.tsf.music.core.network.YT_PO_ORIGIN_ALLOWLIST
 import com.tsf.music.core.network.YT_PO_VIEW_SIZE_DP
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -42,6 +43,8 @@ fun isAllowedPoOrigin(url: String?): Boolean {
     if (url.isNullOrEmpty()) return false
     val uri = try {
         Uri.parse(url)
+    } catch (t: CancellationException) {
+        throw t
     } catch (t: Throwable) {
         AudioLog.warn("a33.origin.parse", t)
         return false
@@ -174,6 +177,8 @@ class HiddenPoWebViewHost(
     private fun loadMinterPage(context: Context) {
         val engine = try {
             context.assets.open(PAGE_ENGINE_ASSET).bufferedReader().use { it.readText() }
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("a33.pageEngine.asset", t)
             ""
@@ -260,6 +265,8 @@ class HiddenPoWebViewHost(
         if (raw.isNullOrEmpty()) return
         val obj = try {
             json.parseToJsonElement(raw) as? JsonObject
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("a33.bridge.parse", t)
             return
@@ -313,6 +320,8 @@ class HiddenPoWebViewHost(
                 (container.parent as? ViewGroup)?.removeView(container)
                 container.removeAllViews()
                 webView.destroy()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("a33.release", t)
             }

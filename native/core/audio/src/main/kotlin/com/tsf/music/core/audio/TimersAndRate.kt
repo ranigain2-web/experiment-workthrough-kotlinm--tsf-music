@@ -1,5 +1,6 @@
 package com.tsf.music.core.audio
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
@@ -29,6 +30,8 @@ class DefaultIntervalScheduler : IntervalScheduler {
             {
                 try {
                     fn()
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("timer.interval", t)
                 }
@@ -79,6 +82,8 @@ class SleepTimerCore(
         clearTimers()
         try {
             onPause()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("sleepTimer.pause", t)
         }
@@ -187,6 +192,8 @@ class FocusCore(
             this@FocusCore.scope.launch {
                 try {
                     focusTick(now())
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("focus.tick", t)
                 }
@@ -197,6 +204,8 @@ class FocusCore(
     private suspend fun hapticPulse() {
         try {
             onHapticSuccess()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("focus.haptic", t)
         }
@@ -212,6 +221,8 @@ class FocusCore(
             if (phase == FocusPhase.FOCUS) {
                 try {
                     onPause()
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
                     AudioLog.warn("focus.pause", t)
                 }
@@ -269,6 +280,8 @@ class FocusCore(
         if (resumePlayback) {
             try {
                 onPlay()
+            } catch (t: CancellationException) {
+                throw t
             } catch (t: Throwable) {
                 AudioLog.warn("focus.resume", t)
             }
@@ -330,6 +343,8 @@ class PlaybackRateCore(
         rate = nearestAllowedRate(v)
         try {
             writeSetting(rate)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("playbackRate.persist", t)
         }
@@ -340,6 +355,8 @@ class PlaybackRateCore(
     private fun applySafely() {
         try {
             applyToPlayer(rate)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("playbackRate.apply", t)
         }
@@ -352,9 +369,10 @@ class PlaybackRateCore(
 
     fun initPlaybackRate() {
         if (booted) return
-        booted = true
         val v = try {
             readSetting()
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             AudioLog.warn("playbackRate.read", t)
             null
@@ -363,6 +381,7 @@ class PlaybackRateCore(
             rate = nearestAllowedRate(v)
             applySafely()
         }
+        booted = true
     }
 
     fun reapplyPlaybackRate() {

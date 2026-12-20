@@ -6,6 +6,7 @@ import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.network.getSongById
 import com.tsf.music.core.network.resolveStreamUrl
 import com.tsf.music.core.network.ytStreamUrlForTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +88,8 @@ object PrewarmCore {
                 val url = fresh?.let { resolveStreamUrl(it) }
                 if (fresh != null && !url.isNullOrEmpty()) PrewarmResult(url, fresh) else null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             AudioLog.warn("prewarm.resolve", e)
             null
@@ -113,6 +116,8 @@ object PrewarmCore {
             val job = scope.async {
                 val res = try {
                     resolver(t)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     AudioLog.warn("prewarm.resolver", e)
                     null
@@ -157,6 +162,8 @@ object PrewarmCore {
                 // DNS/TLS + the CDN edge holding the first 64 kB.
                 response.body?.close()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             AudioLog.warn("prewarm.range.fetch", e)
         }
@@ -183,6 +190,8 @@ object PrewarmCore {
         scope.launch {
             try {
                 fetcher(url, PrewarmConfig.RANGE_BYTES)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 AudioLog.warn("prewarm.range", e)
             }
