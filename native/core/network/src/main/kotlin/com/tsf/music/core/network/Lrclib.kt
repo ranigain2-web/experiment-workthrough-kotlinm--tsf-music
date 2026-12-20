@@ -40,25 +40,27 @@ private val inFlight = HashMap<String, Deferred<LyricsEntry>>()
 private val inFlightLock = Any()
 private val netScope = CoroutineScope(Dispatchers.Default)
 
-private fun lruGet(key: String, now: Long): LyricsEntry? {
-    val hit = cache[key] ?: return null
+private fun lruGet(key: String, now: Long): LyricsEntry? = synchronized(inFlightLock) {
+    val hit = cache[key] ?: return@synchronized null
     val hasAny = hit.lyrics != null || hit.synced != null
     val ttl = if (hasAny) HIT_TTL_MS else NULL_TTL_MS
     if (now - hit.at >= ttl) {
         cache.remove(key)
-        return null
+        return@synchronized null
     }
     cache.remove(key)
     cache[key] = hit
-    return hit
+    hit
 }
 
 private fun lruSet(key: String, entry: LyricsEntry) {
-    cache.remove(key)
-    cache[key] = entry
-    if (cache.size > LRU_MAX) {
-        val oldest = cache.keys.firstOrNull()
-        if (oldest != null) cache.remove(oldest)
+    synchronized(inFlightLock) {
+        cache.remove(key)
+        cache[key] = entry
+        if (cache.size > LRU_MAX) {
+            val oldest = cache.keys.firstOrNull()
+            if (oldest != null) cache.remove(oldest)
+        }
     }
 }
 
@@ -130,12 +132,13 @@ private suspend fun resolveBoth(
 ): LyricsEntry {
     if (signal?.aborted == true) return LyricsEntry(NetworkRuntime.nowMs(), null, null)
     val key = "${title.lowercase().trim()}|${artist.lowercase().trim()}"
-    val now = NetworkRuntime.nowMs()
-    val cached = lruGet(key, now)
-    if (cached != null) return cached
-    // Check-and-insert the single-flight slot atomically: two concurrent
-    // callers (plain + synced) must share one fetch even under heavy load.
+    // Check-and-insert the single-flight slot atomically with the cache read:
+    // two concurrent callers (plain + synced) must share one fetch, and a
+    // caller arriving just as the first fetch settles must see the cache write
+    // with a happens-before edge (no duplicate fetch, no stale miss).
     val deferred = synchronized(inFlightLock) {
+        val cached = lruGet(key, NetworkRuntime.nowMs())
+        if (cached != null) return cached
         inFlight[key] ?: netScope.async {
             val entry = fetchBoth(title, artist, signal)
             if (signal?.aborted != true) lruSet(key, entry)
