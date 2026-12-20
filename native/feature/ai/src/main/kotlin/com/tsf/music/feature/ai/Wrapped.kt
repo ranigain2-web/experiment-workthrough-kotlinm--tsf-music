@@ -3,7 +3,11 @@ package com.tsf.music.feature.ai
 import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.STREAM_COUNT_SECONDS
 import com.tsf.music.core.mindbeat.Wrapped as WrappedConfig
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private const val DAY_MS = 86_400_000L
 
@@ -159,4 +163,81 @@ fun buildWrapped(listens: List<ListenRecord>, rangeDays: Int, now: Long): Wrappe
         topArtists = topArtists,
         topTracks = topTracks,
     )
+}
+
+/** One LOCAL REWIND card line (`src/share/cardSpec.ts` `WrappedCardSpec`). */
+data class WrappedCardSpec(
+    val kicker: String,
+    val title: String,
+    val sub: String,
+)
+
+private fun enInt(value: Int): String = NumberFormat.getIntegerInstance(Locale.US).format(value)
+
+private fun shortLocalDate(ts: Long): String =
+    SimpleDateFormat("MMM d", Locale.US).format(Date(ts))
+
+private fun jsPercent(value: Double): Int =
+    if (value.isFinite()) Math.round(value * 100.0).toInt() else 0
+
+/**
+ * The closed five-card rewind sequence. Optional aggregates stay honest:
+ * a missing artist/track/aura/streak says so instead of fabricating data.
+ */
+fun wrappedCardLines(s: WrappedSummary): List<WrappedCardSpec> {
+    val topArtist = s.topArtist
+    val topTrack = s.topTrack
+    val midnight = s.midnight
+    val aura = s.aura
+    val streak = if (s.streakDays > 0 && s.streakEndTs != null) {
+        "${s.streakDays}-day streak thru ${shortLocalDate(s.streakEndTs)}"
+    } else {
+        "no active-day streak"
+    }
+    return listOf(
+        WrappedCardSpec(
+            kicker = "THE HEADLINER",
+            title = topArtist?.artist ?: "—",
+            sub = if (topArtist != null) "${enInt(topArtist.plays)} streams this month" else "nothing filed yet",
+        ),
+        WrappedCardSpec(
+            kicker = "ON REPEAT",
+            title = topTrack?.title ?: "—",
+            sub = if (topTrack != null) "${topTrack.artist} · ${enInt(topTrack.plays)} streams" else "nothing filed yet",
+        ),
+        WrappedCardSpec(
+            kicker = "MIDNIGHT OBSESSION",
+            title = midnight?.title ?: "SLEEP IS SACRED",
+            sub = if (midnight != null) "${midnight.artist} · played after midnight" else "no 12–4am listening on file",
+        ),
+        WrappedCardSpec(
+            kicker = "YOUR AURA",
+            title = aura?.label?.wire?.replace('_', ' ') ?: "—",
+            sub = "energy ${jsPercent(aura?.energy ?: 0.0)}% · warmth ${jsPercent(aura?.valence ?: 0.0)}%",
+        ),
+        WrappedCardSpec(
+            kicker = "THE LEDGER",
+            title = "${enInt(s.streams)} STREAMS",
+            sub = "${enInt(s.minutes)} minutes · $streak",
+        ),
+    )
+}
+
+/** The rewind's deterministic text-share fallback. */
+fun wrappedShareText(s: WrappedSummary): String {
+    val bits = ArrayList<String>()
+    bits.add("MY MONTH IN MUSIC · TSF REWIND")
+    val topArtist = s.topArtist
+    if (topArtist != null) bits.add("Top artist: ${topArtist.artist} (${topArtist.plays} streams)")
+    val topTrack = s.topTrack
+    if (topTrack != null) bits.add("On repeat: ${topTrack.title}")
+    val aura = s.aura
+    if (aura != null) bits.add("Aura: ${aura.label.wire.replace('_', ' ')}")
+    val streak = if (s.streakDays > 0 && s.streakEndTs != null) {
+        "${s.streakDays}-day streak thru ${shortLocalDate(s.streakEndTs)}"
+    } else {
+        "no active-day streak"
+    }
+    bits.add("${s.streams} streams · ${s.minutes} min · $streak")
+    return bits.joinToString("\n")
 }
