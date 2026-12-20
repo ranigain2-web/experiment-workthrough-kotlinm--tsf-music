@@ -2,7 +2,7 @@
 
 - **Branch:** `lane/ui-ai` · **Integration:** `native-kotlin-compose` (do not merge/push; runner owns boundary + publication)
 - **Allowed paths:** `native/feature/ai/`, `HANDOFF_LANE_UI_AI.md` only.
-- **Last updated (UTC):** `2026-12-20 14:22 UTC`
+- **Last updated (UTC):** `2026-12-20 14:34 UTC`
 
 ## 1. P0 recovery (issue #14 — DONE)
 
@@ -78,7 +78,9 @@ Slice 2–5 — the remaining five screens (this checkpoint):
 - [x] F21 **Stats** (`StatsScreen.kt` + `StatsLogic.kt`): The Audit masthead, three-state
       rewind (unavailable ≠ empty), 30-day/30-second audit box, six-axis radar with honest
       cold/unavailable captions and share text, session-memory + decade-radio callbacks,
-      top artists, taste link. `skipRate` = instant/early skips ÷ counted streams.
+      top artists, taste link. `skipRate` = instant/early skips ÷ all window listens
+      (minutes sum only counted 30s+ listens; 30-day window default matches the screen label
+      while TS `stats()` fetches 180d — pass `rangeDays = 180` for raw fetch parity).
 - [x] All screens are callback-driven Composables over `:core:model` / `:core:mindbeat` data;
       no test double exists in any production path (F30). Compose/Robolectric tests cover every
       screen's copy, tags and interactions.
@@ -374,3 +376,34 @@ Behavior source of truth: `src/screens/GenreExplorer.tsx`, `src/ai/genreExplorer
 requests it, the next bounded seam would be app-level wiring of `GenrePlaySource` /
 `GenreArtSource` / `LocalGenreImageLoader` in `:app`, which is outside this lane's allowed
 paths.
+
+## 9. Issue #27 fix — Stats audit minutes/skipRate parity (2026-12-20 14:34 UTC)
+
+Behavior source of truth: `src/ai/mindbeat.ts` `stats()` (`1592-1648`) and
+`src/screens/StatsScreen.tsx` (30-day box labels).
+
+- [x] Minutes sum only counted listens (`listenedMs >= STREAM_COUNT_SECONDS * 1000`), so
+      sub-30s listens contribute 0 minutes; final rounding stays JS `Math.round` half-up.
+- [x] `skipRate` divides instant/early skips over the whole window (including skip grades on
+      sub-30s listens) by **all** window listens (`window.size`, zero-guarded), matching TS
+      `stats()` and the test description.
+- [x] Window default reconciliation: 30-day default is a documented F21 screen-label
+      deviation (`THE 30-DAY AUDIT` / `30-DAY WINDOW`), while TS `stats()` fetches the 180-day
+      retention window into that box. `rangeDays` is unchanged and callers can pass `180` for
+      raw `stats()` fetch parity; no API change and no shared contract change.
+- [x] Tests: `StatsLogicTest.auditExact` now uses 10 short (29s) listens, 10 counted streams
+      with 2 skip grades, 1 short skip grade and 1 out-of-window skip (red first: minutes 15
+      vs 10, skipRate 0.3 vs 0.15); new `auditBoundaries` locks the exact 30s floor
+      (29_999.999s out / 30_000ms in), empty-window zero-guard, default 30d exclusion and
+      explicit `rangeDays = 180`.
+
+**Verification (real output):**
+- Red: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.StatsLogicTest" --no-daemon` → FAILED, 2 tests failed at `StatsLogicTest.kt:89` (minutes) and `:107` (skipRate).
+- Green: same targeted command → BUILD SUCCESSFUL; `:feature:ai:testDebugUnitTest` → BUILD SUCCESSFUL, **102 / 102 tests, 0 failed, 0 skipped** (16 XML reports).
+- `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon` → BUILD SUCCESSFUL, **335 actionable tasks**, debug APK assembled.
+- `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`F:27/32`), **739 passed / 739 total**, 0 failed/0 skipped across 118 XML reports, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `StatsLogic.kt` KDoc/implementation + `StatsLogicTest.kt`; no catches, `TODO`/`FIXME`, `NotImplementedError`, RNG or stubs added. No shared files or other lanes touched.
+- GitHub issue **#27** closed citing the local fix commit SHA.
+
+**Blockers:** none in-lane. App navigation/wiring into `:app` remains runner/integration.
+**Next bounded task:** none open in lane `ui-ai`; await a fresh lane issue.
