@@ -1,6 +1,7 @@
 # 06 — the tour: all four tabs (by their label texts — a11y-safe), the
-# Crates Liked hero (top of screen), the Wire desk, the avatar shortcut
-# into Stats, and back. Proves core navigation survives a full lap.
+# Crates Liked hero (top of screen), the Wire desk, Stats through the
+# Wire's Your-Sound audit box, and back. Proves core navigation survives
+# a full lap. (The avatar shortcut's input dispatch is tracked in #90.)
 appId: com.tsf.music
 name: "06 - tab tour crates wire stats home"
 ---
@@ -23,14 +24,8 @@ name: "06 - tab tour crates wire stats home"
       id: "wire-vibe-input"
     timeout: 15000
 - takeScreenshot: 06-wire
-- tapOn:
-    id: "tab-home"
-- extendedWaitUntil:
-    visible:
-      id: "home-avatar"
-    timeout: 15000
-# Stats via the Wire desk's Your-Sound audit box (a Brutal button; the
-# avatar shortcut's input dispatch is tracked separately)
+# Stats via the Wire desk's Your-Sound audit box (a Brutal button — the
+# same control class proven to dispatch).
 - tapOn:
     id: "wire-sound"
 - extendedWaitUntil:
