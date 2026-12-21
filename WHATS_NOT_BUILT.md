@@ -1,13 +1,21 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-21 17:15 UTC`)
+### Live CI Telemetry (`2026-12-21 17:38 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1104 passed` / `1104 total` (`0 failed`, `0 skipped` across 185 XML reports)
+- **JUnit Suite:** `1109 passed` / `1109 total` (`0 failed`, `0 skipped` across 185 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — data-layer parity (`2026-12-21 17:37 UTC`, 1109 green tests, `d34f246`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL** (494 actionable tasks, both `:app:testDebugUnitTest` and `:app:testReleaseUnitTest` executed), and `python3 .github/scripts/verify_invariants.py --update-dashboard` → exit 0, **220 / 220** invariants, **1109 passed / 1109 total** (`0 failed`, `0 skipped` across 185 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#59 — `TsfStore` parity:** daily-mix day key now formats local `Date.toDateString()` (`EEE MMM dd yyyy`, Locale.US, default timezone) so rollover is local midnight and persisted rows match TS; `getWeeklyCrateCache()` returns `null` for an empty `crate.tracks`; `getChartsCache()` returns `List<ChartShelf>?` (unwrapped shelves); raw settings `getSmartVolumeSetting()` / `getCrossfadeSeconds()` / `getPlaybackRateSetting()` return nullable values with finite validation, while audio feature modules apply `SmartVolume.DEFAULT_ON` / `Crossfade.DEFAULT_SECONDS` / `PlaybackRate.DEFAULT_RATE`. Locked by `StoreOperationsTest.e4DailyMixLocalDateKey`, `StoreOperationsTest.e4WeeklyCrateEmptyGuard`, `StoreOperationsTest.e4Caches`, `StoreOperationsTest.e4Settings`.
+- **#65 — `SqliteLedgerStore` historical summary parity:** `upsertHistoricalDay` persists `encodeMinutes(day.minutes)` and compact tuple arrays via `encodeTrackList`/`encodeArtistList`; `tracksFromJson`/`artistsFromJson` decode `[id,title,artist,plays]` / `[name,plays]` tuples with degraded-parse reporting. Locked by `SqliteLedgerStoreTest.historicalDaysUseCompactTupleEncodingAndReadTsRows` over real SQLite (raw row assertions + TS-format row read-back).
+- **#66 — `OkHttpDownloadHttp` restart progress:** progress baseline is `0` for HTTP 200 restarts (file truncates) and only seeds `existing` on a genuine 206 append; unknown body length (`contentLength <= 0`) skips ratio callbacks instead of dividing by stale bytes. Locked by `DownloadManagerTest.e9RealHttp200RestartProgressStartsNearZero` and `DownloadManagerTest.e9RealHttpUnknownLengthSkipsProgressRatio` over a real JDK `HttpServer`.
 
 ### Post-Wave-7 Integration Drain — real Home surfaces + visualizer (`2026-12-21 17:12 UTC`, 1104 green tests, `4603d9c`)
 
