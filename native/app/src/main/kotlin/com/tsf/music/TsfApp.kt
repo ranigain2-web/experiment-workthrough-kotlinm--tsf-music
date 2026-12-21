@@ -13,6 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -110,6 +112,11 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        // F11/F32: surface every Modifier.testTag to the
+                        // accessibility tree as a resource-id so Maestro (the
+                        // E2E lab) and uiautomator can drive the real app —
+                        // Compose test tags are invisible to them otherwise.
+                        .semantics { testTagsAsResourceId = true }
                         .background(PulseColors.paper),
                 ) {
                     Column(modifier = Modifier.statusBarsPadding()) {

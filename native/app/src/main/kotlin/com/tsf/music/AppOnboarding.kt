@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -343,13 +344,21 @@ private fun OnboardingArtistPicker(
 
 @Composable
 private fun OverlayCard(content: @Composable () -> Unit) {
+    // A real modal: full-screen scrim, the bordered paper card centered.
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .background(PulseColors.paper)
-            .border(width = PulseTokens.BORDER_HARD.dp, color = PulseColors.ink)
+            .fillMaxSize()
+            .background(androidx.compose.ui.graphics.Color(0x66000000))
             .testTag("app-overlay"),
-    ) { content() }
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(PulseColors.paper)
+                .border(width = PulseTokens.BORDER_HARD.dp, color = PulseColors.ink),
+        ) { content() }
+    }
 }
 
 internal const val ONBOARDING_DONE_KEY = "tsf.onboardingDone"

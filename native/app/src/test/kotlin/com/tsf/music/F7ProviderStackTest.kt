@@ -108,6 +108,15 @@ class F7ProviderStackTest {
     fun F7_statusBarIsDarkInkOnPaperAndFontsAreBundledBeforeFirstFrame() {
         val appDir = File(System.getProperty("tsf.app.dir") ?: ".")
         val main = File(appDir, "src/main/kotlin/com/tsf/music/MainActivity.kt").readText()
+        // F11/F32 bridge: the app root surfaces every testTag to the
+        // accessibility tree (resource-id) so the Maestro E2E lab can drive
+        // the real app — locked here because it is part of the provider
+        // stack the app ships.
+        val tsfAppRoot = File(appDir, "src/main/kotlin/com/tsf/music/TsfApp.kt").readText()
+        assertTrue(
+            "the app root must surface testTags as resource-ids for the E2E lab",
+            tsfAppRoot.contains("testTagsAsResourceId = true"),
+        )
         // Edge-to-edge with light (dark-ink) system bars on the paper theme.
         assertTrue(main.contains("enableEdgeToEdge("))
         assertTrue(main.contains("SystemBarStyle.light("))
