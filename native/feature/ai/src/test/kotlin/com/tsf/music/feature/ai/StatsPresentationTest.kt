@@ -4,12 +4,15 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.tsf.music.core.designsystem.PulseTheme
+import com.tsf.music.core.mindbeat.HistoricalDay
 import com.tsf.music.core.mindbeat.SessionSnapshot
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,34 +27,49 @@ class StatsPresentationTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private fun testDayTs(year: Int = 1994): Long =
+        Calendar.getInstance().apply {
+            clear()
+            set(year, Calendar.JUNE, 15, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+    private fun testDay(year: Int = 1994) = HistoricalDay(
+        dayKey = "$year-06-15",
+        dayStartTs = testDayTs(year),
+        minutes = 12.0,
+        streams = 2,
+        topTracks = emptyList(),
+        topArtists = emptyList(),
+    )
+
     @Composable
     private fun UnderTest(
+        audit: StatsAudit? = StatsAudit(10, 10, 10, 2, 0.1, 1),
         byHour: List<Int>? = null,
         sessions: List<SessionSnapshot> = emptyList(),
         resumeBusyId: String? = null,
         onResumeSessionById: (String) -> Unit = {},
-        decadeYear: Int? = null,
         decadeBusy: Boolean = false,
-        onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
+        timeMachine: HistoricalDay? = null,
         onOpenTaste: () -> Unit = {},
         onBack: () -> Unit = {},
     ) {
         StatsScreen(
-            audit = StatsAudit(10, 10, 10, 2, 0.1, 1),
+            audit = audit,
             rewind = RewindView(RewindState.EMPTY),
             radar = null,
             topArtists = emptyList(),
             onOpenTaste = onOpenTaste,
             onShareRadar = {},
-            onResumeSession = onResumeSession,
             onDecadeRadio = onDecadeRadio,
             byHour = byHour,
             sessions = sessions,
             resumeBusyId = resumeBusyId,
             onResumeSessionById = onResumeSessionById,
-            decadeYear = decadeYear,
             decadeBusy = decadeBusy,
+            timeMachine = timeMachine,
             onBack = onBack,
         )
     }
@@ -97,11 +115,29 @@ class StatsPresentationTest {
         compose.setContent {
             PulseTheme { UnderTest(sessions = testSessions(), onResumeSessionById = { clicks += it }) }
         }
-        compose.onNodeWithTag("stats-session-memory").assertExists()
+        compose.onNodeWithTag("session-memory-card").assertExists()
         compose.onNodeWithText("FLOW · 3 TRACKS", substring = true).assertExists()
         compose.onNodeWithTag("resume-session-s-new").performScrollTo().performClick()
         compose.onNodeWithTag("resume-session-s-old").performScrollTo().performClick()
         assertEquals(listOf("s-new", "s-old"), clicks)
+    }
+
+    @Test
+    fun emptySessionMemoryIsHiddenEntirely() {
+        compose.setContent { PulseTheme { UnderTest(sessions = emptyList()) } }
+        compose.onNodeWithTag("session-memory-card").assertDoesNotExist()
+        compose.onNodeWithTag("stats-session-memory").assertDoesNotExist()
+        compose.onNodeWithTag("stats-resume").assertDoesNotExist()
+        assertEquals(0, compose.onAllNodesWithText("RESUME A SESSION").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("SESSION MEMORY").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun loadingAuditShowsHonestCrunchingCopyAndNoZeroAuditBox() {
+        compose.setContent { PulseTheme { UnderTest(audit = null) } }
+        compose.onNodeWithText("CRUNCHING YOUR LISTENING DATA…").assertExists()
+        compose.onNodeWithTag("stats-audit-box").assertDoesNotExist()
+        compose.onNodeWithTag("stats-radar").assertDoesNotExist()
     }
 
     @Test
@@ -121,10 +157,15 @@ class StatsPresentationTest {
     fun decadeButtonShowsYearAndWiresOnce() {
         val clicks = mutableListOf<String>()
         compose.setContent {
-            PulseTheme { UnderTest(decadeYear = 1994, onDecadeRadio = { clicks += "decade" }) }
+            PulseTheme {
+                UnderTest(
+                    timeMachine = testDay(1994),
+                    onDecadeRadio = { clicks += "decade" },
+                )
+            }
         }
         compose.onNodeWithText("PLAY THE SOUND OF 1994").assertExists()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertEquals(listOf("decade"), clicks)
     }
 
@@ -132,11 +173,26 @@ class StatsPresentationTest {
     fun decadeBusyShowsDialingAndLocksInput() {
         val clicks = mutableListOf<String>()
         compose.setContent {
-            PulseTheme { UnderTest(decadeBusy = true, onDecadeRadio = { clicks += "decade" }) }
+            PulseTheme {
+                UnderTest(
+                    timeMachine = testDay(),
+                    decadeBusy = true,
+                    onDecadeRadio = { clicks += "decade" },
+                )
+            }
         }
         compose.onNodeWithText("DIALING THE DECADE…").assertExists()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertTrue("no second dial while the ladder runs", clicks.isEmpty())
+    }
+
+    @Test
+    fun timeMachineEmptyHasNoDecadeButton() {
+        compose.setContent { PulseTheme { UnderTest(timeMachine = null) } }
+        compose.onNodeWithTag("time-machine-card").assertExists()
+        compose.onNodeWithTag("time-machine-empty").assertExists()
+        compose.onNodeWithTag("decade-radio-btn").assertDoesNotExist()
+        compose.onNodeWithTag("stats-decade").assertDoesNotExist()
     }
 
     @Test

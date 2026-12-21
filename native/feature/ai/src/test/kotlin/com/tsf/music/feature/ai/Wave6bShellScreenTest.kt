@@ -9,6 +9,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.tsf.music.core.designsystem.PulseTheme
+import com.tsf.music.core.mindbeat.HistoricalDay
+import com.tsf.music.core.mindbeat.HistoricalTrack
+import com.tsf.music.core.mindbeat.SessionSnapshot
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -123,6 +127,20 @@ class Wave6bShellScreenTest {
             topArtists = listOf(ArtistPlay("Arijit Singh", 4)), topTracks = emptyList(),
         )
         val audit = StatsAudit(minutes = 10, streams = 10, songs = 10, streakDays = 2, skipRate = 0.1, sessions = 1)
+        val session = SessionSnapshot("s-shell", "FLOW", listOf("a", "b"), 2_000L, 2_000L)
+        val dayTs = Calendar.getInstance().apply {
+            clear()
+            set(2025, Calendar.JUNE, 15, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val day = HistoricalDay(
+            dayKey = "2025-06-15",
+            dayStartTs = dayTs,
+            minutes = 12.0,
+            streams = 2,
+            topTracks = listOf(HistoricalTrack("t1", "Kesariya", "Arijit Singh", 2)),
+            topArtists = emptyList(),
+        )
         compose.setContent {
             PulseTheme {
                 StatsScreen(
@@ -132,8 +150,10 @@ class Wave6bShellScreenTest {
                     topArtists = listOf(ArtistPlay("Arijit Singh", 4)),
                     onOpenTaste = { events += "taste" },
                     onShareRadar = { events += "share" },
-                    onResumeSession = { events += "resume" },
                     onDecadeRadio = { events += "decade" },
+                    sessions = listOf(session),
+                    onResumeSessionById = { events += "resume:$it" },
+                    timeMachine = day,
                 )
             }
         }
@@ -145,9 +165,9 @@ class Wave6bShellScreenTest {
         compose.onNodeWithTag("stats-artist-0").assertExists()
         compose.onNodeWithTag("stats-taste").performClick()
         compose.onNodeWithTag("stats-radar-share").performScrollTo().performClick()
-        compose.onNodeWithTag("stats-resume").performScrollTo().performClick()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
-        assertEquals(listOf("taste", "share", "resume", "decade"), events)
+        compose.onNodeWithTag("resume-session-s-shell").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
+        assertEquals(listOf("taste", "share", "resume:s-shell", "decade"), events)
     }
 
     @Test

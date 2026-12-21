@@ -1,6 +1,8 @@
 package com.tsf.music.feature.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,20 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.Brutal
-import com.tsf.music.core.designsystem.Kicker
 import com.tsf.music.core.designsystem.MonoText
 import com.tsf.music.core.designsystem.OutlineText
 import com.tsf.music.core.designsystem.PulseColors
-import com.tsf.music.core.designsystem.PulseTokens
-import com.tsf.music.core.designsystem.PulseTypeStyles
+import com.tsf.music.core.designsystem.PulseFonts
 
 /** Verbatim bundle from `src/screens/PremiumScreen.tsx` (F28). */
 val PREMIUM_FEATURES: List<String> = listOf(
@@ -39,6 +44,28 @@ const val PREMIUM_GET_COPY = "GET PREMIUM ▸"
 const val PREMIUM_UNLOCK_TOAST = "PREMIUM — 1 MONTH FREE UNLOCKED"
 const val PREMIUM_SEE_SOUND = "SEE YOUR SOUND — THE AUDIT"
 
+private val PremiumHeroTitleStyle = TextStyle(
+    fontFamily = PulseFonts.display,
+    fontWeight = FontWeight.W400,
+    fontSize = 52.sp,
+    lineHeight = 54.sp,
+    letterSpacing = (-0.5).sp,
+)
+
+private val PremiumFeatureStyle = TextStyle(
+    fontFamily = PulseFonts.archivo,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 14.sp,
+)
+
+private val PremiumFineStyle = TextStyle(
+    fontFamily = PulseFonts.spaceMono,
+    fontWeight = FontWeight.W400,
+    fontSize = 9.sp,
+    lineHeight = 15.sp,
+    letterSpacing = 0.6.sp,
+)
+
 /** F28 — the honest subscription desk: nothing to pay, no fabricated paywall. */
 @Composable
 fun PremiumScreen(
@@ -52,69 +79,173 @@ fun PremiumScreen(
             modifier = modifier
                 .fillMaxSize()
                 .background(PulseColors.paper)
-                .verticalScroll(rememberScrollState())
-                .padding(PulseTokens.SPACING_LG.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            Brutal(
-                onClick = onBack,
-                shadow = 0.dp,
-                modifier = Modifier.size(38.dp).testTag("premium-back"),
-            ) { MonoText("←", color = PulseColors.ink) }
-
-            Spacer(Modifier.height(PulseTokens.SPACING_XL.dp))
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).background(PulseColors.orange))
-                Spacer(Modifier.size(8.dp))
-                MonoText("THE SUBSCRIPTION DESK", color = PulseColors.ink60, bold = true)
-            }
-            OutlineText("Premium", outline = 1.8.dp, style = PulseTypeStyles.heroDisplay)
-            MonoText(
-                PREMIUM_HONEST_COPY,
-                modifier = Modifier.fillMaxWidth().testTag("premium-copy"),
-                color = PulseColors.ink60,
-            )
-
-            Spacer(Modifier.height(PulseTokens.SPACING_XL.dp))
-            Kicker("INCLUDED IN TSF MUSIC")
-            Spacer(Modifier.height(PulseTokens.SPACING_SM.dp))
-            PREMIUM_FEATURES.forEachIndexed { index, feature ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .testTag("premium-feature-$index"),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Brutal(
+                    onClick = onBack,
+                    shadow = 0.dp,
+                    pressOffset = 1.dp,
+                    modifier = Modifier.size(38.dp).testTag("premium-back"),
                 ) {
-                    Box(Modifier.size(20.dp).background(PulseColors.acid)) {
-                        MonoText("✓", color = PulseColors.ink, bold = true)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(PulseColors.paper)
+                            .border(2.dp, PulseColors.ink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MonoText("←", color = PulseColors.ink, size = 16.sp)
                     }
-                    Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
-                    MonoText(feature, color = PulseColors.ink, size = PulseTokens.TYPE_BODY.sp)
                 }
             }
 
-            Spacer(Modifier.height(PulseTokens.SPACING_XL.dp))
-            Brutal(
-                onClick = onGetPremium,
-                onInk = true,
-                modifier = Modifier.fillMaxWidth().testTag("premium-cta"),
-            ) {
-                MonoText(PREMIUM_GET_COPY, color = PulseColors.acid, bold = true)
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().testTag("premium-hero")) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(7.dp).background(PulseColors.orange))
+                            Spacer(Modifier.size(10.dp))
+                            MonoText(
+                                "THE SUBSCRIPTION DESK",
+                                color = PulseColors.ink60,
+                                bold = true,
+                                size = 9.5.sp,
+                                letterSpacing = 1.8.sp,
+                            )
+                        }
+                        Spacer(Modifier.size(10.dp))
+                        OutlineText("PREMIUM", outline = 1.8.dp, style = PremiumHeroTitleStyle)
+                        Spacer(Modifier.size(12.dp))
+                        MonoText(
+                            PREMIUM_HONEST_COPY,
+                            modifier = Modifier
+                                .widthIn(max = 320.dp)
+                                .fillMaxWidth()
+                                .testTag("premium-copy"),
+                            color = PulseColors.ink60,
+                            size = 11.sp,
+                            letterSpacing = 0.4.sp,
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(PulseColors.ink))
+                }
             }
-            Spacer(Modifier.height(PulseTokens.SPACING_SM.dp))
-            MonoText(
-                "TERMS APPLY. TSF MUSIC STREAMS VIA PUBLIC CATALOGS AND PERSONALIZES ENTIRELY ON YOUR DEVICE.",
-                color = PulseColors.ink40,
-            )
 
-            Spacer(Modifier.height(PulseTokens.SPACING_LG.dp))
-            Brutal(
-                onClick = onSeeYourSound,
-                modifier = Modifier.fillMaxWidth().testTag("premium-sound"),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MonoText(PREMIUM_SEE_SOUND, color = PulseColors.ink, bold = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MonoText(
+                        "INCLUDED IN TSF MUSIC",
+                        color = PulseColors.ink60,
+                        bold = true,
+                        size = 9.5.sp,
+                        letterSpacing = 2.2.sp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .testTag("premium-sec-rule")
+                            .weight(1f)
+                            .height(2.dp)
+                            .background(PulseColors.ink),
+                    )
+                }
+
+                PREMIUM_FEATURES.forEachIndexed { index, feature ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .testTag("premium-feature-$index"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .testTag("premium-check-$index")
+                                .size(20.dp)
+                                .background(PulseColors.acid)
+                                .border(1.5.dp, PulseColors.ink),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MonoText("✓", color = PulseColors.ink, bold = true, size = 12.sp)
+                        }
+                        Spacer(Modifier.size(12.dp))
+                        androidx.compose.material3.Text(
+                            feature,
+                            style = PremiumFeatureStyle,
+                            color = PulseColors.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Brutal(
+                    onClick = onGetPremium,
+                    onInk = true,
+                    modifier = Modifier.fillMaxWidth().testTag("premium-cta"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PulseColors.ink)
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MonoText(
+                            PREMIUM_GET_COPY,
+                            color = PulseColors.acid,
+                            bold = true,
+                            size = 11.5.sp,
+                            letterSpacing = 2.sp,
+                        )
+                    }
+                }
+
+                androidx.compose.material3.Text(
+                    "TERMS APPLY. TSF MUSIC STREAMS VIA PUBLIC CATALOGS AND PERSONALIZES ENTIRELY ON YOUR DEVICE.",
+                    style = PremiumFineStyle,
+                    color = PulseColors.ink40,
+                )
+
+                Brutal(
+                    onClick = onSeeYourSound,
+                    shadow = 3.dp,
+                    modifier = Modifier.testTag("premium-sound"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(PulseColors.paper)
+                            .border(1.5.dp, PulseColors.ink)
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MonoText("◉", color = PulseColors.ink, size = 16.sp)
+                        MonoText(
+                            PREMIUM_SEE_SOUND,
+                            color = PulseColors.ink,
+                            bold = true,
+                            size = 10.sp,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(170.dp))
         }
     }
 }

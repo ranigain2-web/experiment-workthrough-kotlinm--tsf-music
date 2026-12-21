@@ -1,11 +1,13 @@
 package com.tsf.music.feature.ai
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,16 +27,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.Brutal
+import com.tsf.music.core.designsystem.MonoText
 import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.topArtists
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Callbacks only — the app owns effects/navigation; no hidden DI or test doubles. */
@@ -106,7 +115,9 @@ fun TasteScreen(
             blending = true
             scope.launch {
                 try {
-                    actions.onCreateBlend(submitted)
+                    // TS `createBlend` catches seam failures and always clears
+                    // `blending` in `finally`; cancellation still propagates.
+                    tasteActionSafely { actions.onCreateBlend(submitted) }
                 } finally {
                     blending = false
                 }
@@ -117,146 +128,182 @@ fun TasteScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(PulseColors.paper)
-                .verticalScroll(rememberScrollState())
-                .padding(PulseTokens.SPACING_LG.dp),
+                .background(PulseColors.paper),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Brutal(
-                    onClick = actions.onBack,
-                    shadow = 0.dp,
-                    modifier = Modifier.testTag("taste-back").size(38.dp),
-                ) {
-                    Text("←", color = PulseColors.ink, style = PulseTypeStyles.headline)
-                }
-                Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
-                Text("Taste DNA", style = PulseTypeStyles.headline, color = PulseColors.ink)
-            }
-
-            if (windowClass == AiWindowSizeClass.EXPANDED) {
-                Row(horizontalArrangement = Arrangement.spacedBy(PulseTokens.SPACING_LG.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
-                    }
-                    Box(Modifier.weight(1f)) { GlanceCard(profile) }
-                }
-            } else {
-                BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
-                GlanceCard(profile)
-            }
-
-            AiSection("Artists")
-            val artists = topArtists(profile, System.currentTimeMillis(), 8)
-            if (artists.isEmpty()) {
-                AiBody("Play a few songs — the model builds itself from your listens.")
-            } else {
-                val peak = artists.maxOf { it.w }.coerceAtLeast(0.001)
-                artists.forEach { artist ->
-                    val muted = artist.artist in profile.corrections.mutedArtists
-                    ArtistRow(
-                        name = artist.artist,
-                        fraction = (artist.w / peak).toFloat(),
-                        muted = muted,
-                        enabled = !actionBusy,
-                        onBoost = {
-                            if (!actionBusy) {
-                                startAction { actions.onBoostArtistAsync(artist.artist) }
-                            }
-                        },
-                        onMute = {
-                            if (!actionBusy) {
-                                startAction { actions.onMuteArtistAsync(artist.artist, !muted) }
-                            }
-                        },
-                    )
-                }
-            }
-
-            val genres = profile.genres.entries
-                .filter { !it.key.startsWith("__") }
-                .sortedByDescending { it.value.w }
-                .take(5)
-                .map { it.key to it.value.w }
-            val languages = profile.languages.entries
-                .sortedByDescending { it.value.w }
-                .take(4)
-                .map { it.key to it.value.w }
-            if (genres.isNotEmpty() || languages.isNotEmpty()) {
-                if (genres.isNotEmpty()) {
-                    AiSection("Moods & genres")
-                    ChunkedGrid(genres, columns) { (name, weight) -> Pill(name, weight) }
-                }
-                if (languages.isNotEmpty()) {
-                    AiSection("Languages")
-                    ChunkedGrid(languages, columns) { (name, weight) -> Pill(name, weight) }
-                }
-            }
-
-            AiSection("Your day, by sound")
-            ChunkedGrid(DAYPART_LABELS, columns) { (block, label) ->
-                val cell = profile.daypart["$block|weekday"]
-                val top = cell?.artistWeights?.entries
-                    ?.sortedByDescending { it.value }
-                    ?.take(2)
-                    ?.map { titleCaseDisplay(it.key) }
-                    .orEmpty()
-                DaypartCard(label, top, cell?.energyMean, cell?.sessionCount, block)
-            }
-
-            AiSection("How TSF AI explains picks")
-            reasonLinesForTaste().forEachIndexed { index, line ->
+            Column(modifier = Modifier.fillMaxWidth().testTag("taste-top-bar")) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .testTag("taste-reason-$index"),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(8.dp).background(PulseColors.acid))
-                    Spacer(Modifier.size(8.dp))
-                    Text("\"$line\"", style = PulseTypeStyles.caption, color = PulseColors.ink)
+                    Brutal(
+                        onClick = actions.onBack,
+                        shadow = 0.dp,
+                        pressOffset = 1.dp,
+                        modifier = Modifier.testTag("taste-back").size(26.dp),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                "←",
+                                color = PulseColors.ink,
+                                style = PulseTypeStyles.headline.copy(fontSize = 18.sp),
+                            )
+                        }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            "TASTE DNA",
+                            style = TextStyle(
+                                fontFamily = PulseFonts.display,
+                                fontWeight = FontWeight.W400,
+                                fontSize = 16.sp,
+                                letterSpacing = 0.2.sp,
+                            ),
+                            color = PulseColors.ink,
+                            modifier = Modifier.testTag("taste-top-label"),
+                        )
+                    }
+                    Spacer(Modifier.size(26.dp))
                 }
+                Box(Modifier.fillMaxWidth().height(2.dp).background(PulseColors.ink))
             }
-            AiMeta(
-                "Every line is backed by evidence the app actually has. No \"fans also like\" — there are no other fans, and fake social proof is banned.",
-            )
 
-            AiSection("Controls")
-            ControlRow(
-                tag = "taste-disable-recs",
-                title = "Disable all recommendations",
-                sub = "Classic shuffle + your own music only. Nothing changes until you turn it back on.",
-                on = recommendationsOff,
-                onClick = { startAction { actions.onToggleRecommendationsAsync() } },
-            )
-            ControlRow(
-                tag = "taste-export",
-                title = "Export my data",
-                sub = "Full taste profile + listening ledger as JSON — your data, literally.",
-                on = null,
-                onClick = {
-                    scope.launch { tasteActionSafely { actions.onExportAsync() } }
-                },
-            )
-            ControlRow(
-                tag = "taste-data-saver",
-                title = "Data saver",
-                sub = if (dataSaver) {
-                    "Streaming at the catalog's native 96/160 kbps. Your mobile data says thanks."
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp),
+            ) {
+                Spacer(Modifier.height(18.dp))
+
+                if (windowClass == AiWindowSizeClass.EXPANDED) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(PulseTokens.SPACING_LG.dp),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
+                        }
+                        Box(Modifier.weight(1f)) { GlanceCard(profile) }
+                    }
                 } else {
-                    "Streaming at full 320 kbps. Turn on to use about a third of the data."
-                },
-                on = dataSaver,
-                onClick = { startAction { actions.onToggleDataSaverAsync() } },
-            )
-            ControlRow(
-                tag = "taste-reset",
-                title = "Reset taste model",
-                sub = "Forgets everything learned. Playlists, likes and downloads stay.",
-                on = null,
-                onClick = { resetPrompt = true },
-            )
-            Spacer(Modifier.height(80.dp))
+                    BlendCard(pastedCode, { pastedCode = it }, blending, actions.onShareDna, createBlend)
+                    GlanceCard(profile)
+                }
+
+                TasteSection("Artists")
+                val artists = topArtists(profile, System.currentTimeMillis(), 8)
+                if (artists.isEmpty()) {
+                    AiBody("Play a few songs — the model builds itself from your listens.")
+                } else {
+                    val peak = artists.maxOf { it.w }.coerceAtLeast(0.001)
+                    artists.forEach { artist ->
+                        val muted = artist.artist in profile.corrections.mutedArtists
+                        ArtistRow(
+                            name = artist.artist,
+                            fraction = (artist.w / peak).toFloat(),
+                            muted = muted,
+                            enabled = !actionBusy,
+                            onBoost = {
+                                if (!actionBusy) {
+                                    startAction { actions.onBoostArtistAsync(artist.artist) }
+                                }
+                            },
+                            onMute = {
+                                if (!actionBusy) {
+                                    startAction { actions.onMuteArtistAsync(artist.artist, !muted) }
+                                }
+                            },
+                        )
+                    }
+                }
+
+                val genres = profile.genres.entries
+                    .filter { !it.key.startsWith("__") }
+                    .sortedByDescending { it.value.w }
+                    .take(5)
+                    .map { it.key to it.value.w }
+                val languages = profile.languages.entries
+                    .sortedByDescending { it.value.w }
+                    .take(4)
+                    .map { it.key to it.value.w }
+                if (genres.isNotEmpty() || languages.isNotEmpty()) {
+                    if (genres.isNotEmpty()) {
+                        TasteSection("Moods & genres")
+                        ChunkedGrid(genres, columns) { (name, weight) -> Pill(name, weight) }
+                    }
+                    if (languages.isNotEmpty()) {
+                        TasteSection("Languages")
+                        ChunkedGrid(languages, columns) { (name, weight) -> Pill(name, weight) }
+                    }
+                }
+
+                TasteSection("Your day, by sound")
+                ChunkedGrid(DAYPART_LABELS, columns) { (block, label) ->
+                    val cell = profile.daypart["$block|weekday"]
+                    val top = cell?.artistWeights?.entries
+                        ?.sortedByDescending { it.value }
+                        ?.take(2)
+                        ?.map { titleCaseDisplay(it.key) }
+                        .orEmpty()
+                    DaypartCard(label, top, cell?.energyMean, cell?.sessionCount, block)
+                }
+
+                TasteSection("How TSF AI explains picks")
+                reasonLinesForTaste().forEachIndexed { index, line ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .testTag("taste-reason-$index"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(8.dp).background(PulseColors.acid))
+                        Spacer(Modifier.size(8.dp))
+                        Text("\"$line\"", style = PulseTypeStyles.caption, color = PulseColors.ink)
+                    }
+                }
+                AiMeta(
+                    "Every line is backed by evidence the app actually has. No \"fans also like\" — there are no other fans, and fake social proof is banned.",
+                )
+
+                TasteSection("Controls")
+                ControlRow(
+                    tag = "taste-disable-recs",
+                    title = "Disable all recommendations",
+                    sub = "Classic shuffle + your own music only. Nothing changes until you turn it back on.",
+                    on = recommendationsOff,
+                    onClick = { startAction { actions.onToggleRecommendationsAsync() } },
+                )
+                ControlRow(
+                    tag = "taste-export",
+                    title = "Export my data",
+                    sub = "Full taste profile + listening ledger as JSON — your data, literally.",
+                    on = null,
+                    onClick = {
+                        scope.launch { tasteActionSafely { actions.onExportAsync() } }
+                    },
+                )
+                ControlRow(
+                    tag = "taste-data-saver",
+                    title = "Data saver",
+                    sub = if (dataSaver) {
+                        "Streaming at the catalog's native 96/160 kbps. Your mobile data says thanks."
+                    } else {
+                        "Streaming at full 320 kbps. Turn on to use about a third of the data."
+                    },
+                    on = dataSaver,
+                    onClick = { startAction { actions.onToggleDataSaverAsync() } },
+                )
+                ControlRow(
+                    tag = "taste-reset",
+                    title = "Reset taste model",
+                    sub = "Forgets everything learned. Playlists, likes and downloads stay.",
+                    on = null,
+                    titleColor = PulseColors.orangeDeep,
+                    onClick = { resetPrompt = true },
+                )
+                Spacer(Modifier.height(170.dp))
+            }
         }
     }
     if (resetPrompt) {
@@ -306,15 +353,33 @@ private fun BlendCard(
     onShareDna: () -> Unit,
     onCreateBlend: () -> Unit,
 ) {
-    AiCard(Modifier.fillMaxWidth().testTag("taste-blend-card")) {
-        Text("Taste DNA Blend", style = PulseTypeStyles.title, color = PulseColors.ink)
-        AiBody("Share your DNA code with a friend — the blend is computed on both phones, never on a server")
-        Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
+    AiCard(Modifier.fillMaxWidth().testTag("taste-blend-card"), background = PulseColors.paper) {
+        TasteCardTitle("Taste DNA Blend")
+        Spacer(Modifier.height(8.dp))
+        MonoText(
+            "Share your DNA code with a friend — the blend is computed on both phones, never on a server",
+            color = PulseColors.ink60,
+            size = 10.sp,
+            letterSpacing = 0.5.sp,
+        )
+        Spacer(Modifier.height(10.dp))
         Brutal(
             onClick = onShareDna,
+            shadow = 0.dp,
             modifier = Modifier.fillMaxWidth().testTag("taste-share-dna"),
-        ) { Text("SHARE MY DNA CODE", color = PulseColors.ink, style = PulseTypeStyles.monoMeta) }
-        Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PulseColors.orangeDeep)
+                    .border(1.5.dp, PulseColors.ink)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("SHARE MY DNA CODE", color = PulseColors.ink, style = BlendButtonTextStyle)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = code,
             onValueChange = onCodeChange,
@@ -322,33 +387,76 @@ private fun BlendCard(
             singleLine = false,
             modifier = Modifier.fillMaxWidth().testTag("taste-blend-input"),
         )
-        Spacer(Modifier.height(PulseTokens.SPACING_MD.dp))
+        Spacer(Modifier.height(10.dp))
         Brutal(
             onClick = onCreateBlend,
+            shadow = 0.dp,
             modifier = Modifier.fillMaxWidth().testTag("taste-create-blend"),
         ) {
-            Text(
-                if (blending) "BLENDING…" else "CREATE BLEND PLAYLIST",
-                color = PulseColors.ink,
-                style = PulseTypeStyles.monoMeta,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PulseColors.acid)
+                    .border(1.5.dp, PulseColors.ink)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (blending) "BLENDING…" else "CREATE BLEND PLAYLIST",
+                    color = PulseColors.ink,
+                    style = BlendButtonTextStyle,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun GlanceCard(profile: TasteProfile) {
-    AiCard(Modifier.fillMaxWidth().testTag("taste-glance")) {
-        Text("What TSF AI believes about you", style = PulseTypeStyles.title, color = PulseColors.ink)
+    AiCard(Modifier.fillMaxWidth().testTag("taste-glance"), background = PulseColors.paper) {
+        TasteCardTitle("What TSF AI believes about you")
+        Spacer(Modifier.height(8.dp))
         val epsilon = profile.exploration.epsilon
         val percent = explorationPercent(epsilon)
-        AiMeta("${profile.sessionCount} sessions learned · ${profile.artists.size} artists · $percent% exploration")
-        Spacer(Modifier.height(PulseTokens.SPACING_SM.dp))
-        Row(Modifier.fillMaxWidth().height(14.dp)) {
-            Box(Modifier.weight(epsilon.coerceAtLeast(0.08).toFloat()).background(PulseColors.acid))
-            Box(Modifier.weight((1 - epsilon).coerceAtLeast(0.08).toFloat()).background(PulseColors.ink16))
+        val safeEpsilon = if (epsilon.isFinite()) epsilon.coerceIn(0.0, 1.0) else 0.0
+        MonoText(
+            "${profile.sessionCount} sessions learned · ${profile.artists.size} artists · $percent% exploration",
+            color = PulseColors.ink60,
+            size = 10.sp,
+            letterSpacing = 0.5.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .testTag("taste-exploration-bar")
+                .fillMaxWidth()
+                .height(10.dp)
+                .background(PulseColors.paper2)
+                .border(1.5.dp, PulseColors.ink)
+                .padding(1.5.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+                Box(
+                    Modifier
+                        .weight(safeEpsilon.coerceAtLeast(0.08).toFloat())
+                        .fillMaxHeight()
+                        .background(PulseColors.orange),
+                )
+                Box(
+                    Modifier
+                        .weight((1 - safeEpsilon).coerceAtLeast(0.08).toFloat())
+                        .fillMaxHeight()
+                        .background(PulseColors.paper2),
+                )
+            }
         }
-        AiMeta("Exploration $percent% — how often the engine risks a fresh find for you")
+        Spacer(Modifier.height(8.dp))
+        MonoText(
+            "Exploration $percent% — how often the engine risks a fresh find for you",
+            color = PulseColors.ink40,
+            size = 9.5.sp,
+            letterSpacing = 0.6.sp,
+        )
     }
 }
 
@@ -364,61 +472,117 @@ private fun ArtistRow(
     AiCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(bottom = 8.dp)
             .testTag("taste-artist-$name"),
+        background = PulseColors.paper,
+        shadow = 0.dp,
+        borderWidth = 1.5.dp,
+        padding = 0.dp,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = titleCaseDisplay(name),
-                    style = PulseTypeStyles.subhead,
-                    color = if (muted) PulseColors.ink40 else PulseColors.ink,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (muted) {
-                    Spacer(Modifier.size(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "MUTED",
-                        style = PulseTypeStyles.monoMeta,
-                        color = PulseColors.orange,
-                        modifier = Modifier.testTag("taste-muted-$name"),
+                        text = titleCaseDisplay(name),
+                        style = PulseTypeStyles.subhead.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp,
+                        ),
+                        color = if (muted) PulseColors.ink40 else PulseColors.ink,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (muted) {
+                        Spacer(Modifier.size(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .testTag("taste-muted-$name")
+                                .background(PulseColors.ink)
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        ) {
+                            MonoText(
+                                "MUTED",
+                                color = PulseColors.paper,
+                                size = 8.sp,
+                                bold = true,
+                                letterSpacing = 1.sp,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                AiWeightBar(fraction, Modifier.testTag("taste-weight-$name"))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Brutal(
+                    onClick = onBoost,
+                    enabled = enabled,
+                    shadow = 0.dp,
+                    modifier = Modifier.size(34.dp).testTag("taste-boost-$name"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(PulseColors.paper)
+                            .border(1.5.dp, PulseColors.ink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("+", color = PulseColors.orange, style = PulseTypeStyles.subhead)
+                    }
+                }
+                Brutal(
+                    onClick = onMute,
+                    enabled = enabled,
+                    shadow = 0.dp,
+                    modifier = Modifier.size(34.dp).testTag("taste-mute-$name"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(PulseColors.paper)
+                            .border(1.5.dp, PulseColors.ink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (muted) "◉" else "○",
+                            color = if (muted) PulseColors.orange else PulseColors.ink40,
+                        )
+                    }
                 }
             }
-            Brutal(
-                onClick = onBoost,
-                enabled = enabled,
-                shadow = 0.dp,
-                modifier = Modifier.size(34.dp).testTag("taste-boost-$name"),
-            ) {
-                Text("+", color = PulseColors.orange, style = PulseTypeStyles.subhead)
-            }
-            Spacer(Modifier.size(6.dp))
-            Brutal(
-                onClick = onMute,
-                enabled = enabled,
-                shadow = 0.dp,
-                modifier = Modifier.size(34.dp).testTag("taste-mute-$name"),
-            ) {
-                Text(if (muted) "◉" else "○", color = if (muted) PulseColors.orange else PulseColors.ink40)
-            }
         }
-        Spacer(Modifier.height(6.dp))
-        AiWeightBar(fraction)
     }
 }
 
 @Composable
 private fun Pill(name: String, weight: Double) {
-    AiCard(Modifier.padding(end = 6.dp, bottom = 6.dp)) {
-        Row {
-            Text(titleCaseDisplay(name), style = PulseTypeStyles.caption, color = PulseColors.ink)
+    AiCard(
+        modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
+        background = PulseColors.paper,
+        shadow = 0.dp,
+        borderWidth = 1.5.dp,
+        padding = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                titleCaseDisplay(name),
+                style = PulseTypeStyles.caption.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
+                color = PulseColors.ink,
+            )
             Spacer(Modifier.size(6.dp))
-            Text(String.format(java.util.Locale.ROOT, "%.1f", weight), style = PulseTypeStyles.monoMeta, color = PulseColors.ink60)
+            MonoText(
+                String.format(Locale.ROOT, "%.1f", weight),
+                color = PulseColors.ink40,
+                size = 10.sp,
+                bold = true,
+            )
         }
     }
 }
@@ -431,28 +595,114 @@ private fun DaypartCard(
     sessions: Int?,
     block: String,
 ) {
-    AiCard(Modifier.testTag("taste-daypart-$block")) {
-        Text(label, style = PulseTypeStyles.subhead, color = PulseColors.ink)
+    AiCard(
+        modifier = Modifier.testTag("taste-daypart-$block"),
+        background = PulseColors.paper2,
+        shadow = 0.dp,
+        borderWidth = 1.5.dp,
+        padding = 12.dp,
+    ) {
+        MonoText(
+            label,
+            color = PulseColors.orangeDeep,
+            bold = true,
+            size = 9.5.sp,
+            letterSpacing = 1.4.sp,
+        )
         if (top.isEmpty()) {
-            AiMeta("Not learned yet")
+            Spacer(Modifier.height(4.dp))
+            MonoText("Not learned yet", color = PulseColors.ink40, size = 10.5.sp)
         } else {
-            AiBody(top.joinToString(" · "))
-            AiMeta("energy ${String.format(java.util.Locale.ROOT, "%.2f", energy ?: 0.0)} · ${sessions ?: 0} sessions")
+            Spacer(Modifier.height(4.dp))
+            Text(
+                top.joinToString(" · "),
+                style = PulseTypeStyles.body.copy(fontWeight = FontWeight.Bold),
+                color = PulseColors.ink,
+            )
+            Spacer(Modifier.height(4.dp))
+            MonoText(
+                "energy ${String.format(Locale.ROOT, "%.2f", energy ?: 0.0)} · ${sessions ?: 0} sessions",
+                color = PulseColors.ink40,
+                size = 9.5.sp,
+                letterSpacing = 0.4.sp,
+            )
         }
     }
 }
 
 @Composable
-private fun ControlRow(tag: String, title: String, sub: String, on: Boolean?, onClick: () -> Unit) {
-    Brutal(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag)) {
-        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+private fun ControlRow(
+    tag: String,
+    title: String,
+    sub: String,
+    on: Boolean?,
+    onClick: () -> Unit,
+    titleColor: Color = PulseColors.ink,
+) {
+    Brutal(
+        onClick = onClick,
+        shadow = 0.dp,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag(tag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(PulseColors.paper)
+                .border(1.5.dp, PulseColors.ink)
+                .padding(14.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = PulseTypeStyles.subhead, color = PulseColors.ink, modifier = Modifier.weight(1f))
+                Text(
+                    title.uppercase(Locale.US),
+                    style = PulseTypeStyles.subhead.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                    ),
+                    color = titleColor,
+                    modifier = Modifier.weight(1f),
+                )
                 if (on != null) AiSwitch(on)
             }
-            AiMeta(sub)
+            Spacer(Modifier.height(3.dp))
+            MonoText(sub, color = PulseColors.ink60, size = 10.5.sp, letterSpacing = 0.3.sp)
         }
     }
+}
+
+private val BlendButtonTextStyle = TextStyle(
+    fontFamily = PulseFonts.spaceMono,
+    fontWeight = FontWeight.Bold,
+    fontSize = 11.sp,
+    letterSpacing = 1.sp,
+)
+
+@Composable
+private fun TasteSection(text: String) {
+    Text(
+        text = text.uppercase(Locale.US),
+        style = TextStyle(
+            fontFamily = PulseFonts.display,
+            fontWeight = FontWeight.W400,
+            fontSize = 14.sp,
+            lineHeight = 17.sp,
+        ),
+        color = PulseColors.ink,
+        modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun TasteCardTitle(text: String) {
+    Text(
+        text = text.uppercase(Locale.US),
+        style = TextStyle(
+            fontFamily = PulseFonts.display,
+            fontWeight = FontWeight.W400,
+            fontSize = 15.sp,
+            lineHeight = 18.sp,
+        ),
+        color = PulseColors.ink,
+    )
 }
 
 @Composable

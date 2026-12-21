@@ -1,7 +1,11 @@
 package com.tsf.music.feature.ai
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -12,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Dp
 import com.tsf.music.core.designsystem.PulseTheme
 import com.tsf.music.core.mindbeat.HistoricalDay
 import com.tsf.music.core.mindbeat.HistoricalTrack
@@ -89,13 +94,11 @@ class StatsFidelityPresentationTest {
         onOpenTaste: () -> Unit = {},
         onShareRadar: (String) -> Unit = {},
         onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
-        onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
         byHour: List<Int>? = null,
         sessions: List<com.tsf.music.core.mindbeat.SessionSnapshot> = emptyList(),
         resumeBusyId: String? = null,
         onResumeSessionById: (String) -> Unit = {},
-        decadeYear: Int? = null,
         decadeBusy: Boolean = false,
         topTracks: List<StatsTopTrack> = emptyList(),
         onPlayTopTracks: (List<Track>, Int) -> Unit = { _, _ -> },
@@ -104,6 +107,7 @@ class StatsFidelityPresentationTest {
         timeMachine: HistoricalDay? = null,
         timeMachineLoading: Boolean = false,
         onBack: () -> Unit = {},
+        resolveArtistPhoto: suspend (String) -> String = { "" },
     ) {
         StatsScreen(
             audit = audit,
@@ -113,13 +117,11 @@ class StatsFidelityPresentationTest {
             onOpenTaste = onOpenTaste,
             onShareRadar = onShareRadar,
             onShareRadarAsync = onShareRadarAsync,
-            onResumeSession = onResumeSession,
             onDecadeRadio = onDecadeRadio,
             byHour = byHour,
             sessions = sessions,
             resumeBusyId = resumeBusyId,
             onResumeSessionById = onResumeSessionById,
-            decadeYear = decadeYear,
             decadeBusy = decadeBusy,
             topTracks = topTracks,
             onPlayTopTracks = onPlayTopTracks,
@@ -128,7 +130,84 @@ class StatsFidelityPresentationTest {
             timeMachine = timeMachine,
             timeMachineLoading = timeMachineLoading,
             onBack = onBack,
+            resolveArtistPhoto = resolveArtistPhoto,
         )
+    }
+
+    @Test
+    fun topArtistRowsResolveLivePhotosForFirstEightAndFallBackHonestly() {
+        val calls = mutableListOf<String>()
+        val renders = mutableListOf<String>()
+        val loader = object : AiImageLoader {
+            @Composable
+            override fun Render(uri: String, seed: String, size: Dp, modifier: Modifier) {
+                renders += "$uri|$seed|${size.value}"
+                Box(modifier.testTag("stats-photo"))
+            }
+        }
+        val artists = (1..9).map { ArtistPlay("Artist $it", 10 - it) }
+        compose.setContent {
+            PulseTheme {
+                ProvideAiImageLoader(loader) {
+                    screen(
+                        topArtists = artists,
+                        resolveArtistPhoto = { name ->
+                            calls += name
+                            when (name) {
+                                "Artist 1" -> "https://cdn/artist-1.jpg"
+                                "Artist 2" -> throw IllegalStateException("offline")
+                                "Artist 3" -> "   "
+                                else -> ""
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertEquals("TS resolves photos for top 8 artists only", (1..8).map { "Artist $it" }.toSet(), calls.toSet())
+        assertEquals(8, calls.size)
+        assertEquals(
+            listOf("https://cdn/artist-1.jpg|Artist 1|44.0"),
+            renders,
+        )
+        compose.onAllNodesWithTag("stats-photo", useUnmergedTree = true).assertCountEquals(1)
+        // Lookup failure and blank results keep the initials stamp, never a crash.
+        compose.onNodeWithText("A2").assertExists()
+        compose.onNodeWithText("A3").assertExists()
+        compose.onNodeWithTag("stats-artist-artwork-2").assertExists()
+    }
+
+    @Test
+    fun topSongRowsRenderTrackArtworkThroughTheImageLoader() {
+        val renders = mutableListOf<String>()
+        val loader = object : AiImageLoader {
+            @Composable
+            override fun Render(uri: String, seed: String, size: Dp, modifier: Modifier) {
+                renders += "$uri|$seed|${size.value}"
+                Box(modifier.testTag("stats-photo"))
+            }
+        }
+        val withArt = fidelityTrack("t1", "Kesariya", "Arijit Singh").copy(artwork = "https://cdn/t1.jpg")
+        val hatchOnly = fidelityTrack("t2", "Apna Bana Le", "Arijit Singh")
+        compose.setContent {
+            PulseTheme {
+                ProvideAiImageLoader(loader) {
+                    screen(
+                        topTracks = listOf(
+                            StatsTopTrack(withArt, 9),
+                            StatsTopTrack(hatchOnly, 4),
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertEquals(listOf("https://cdn/t1.jpg|t1|44.0"), renders)
+        compose.onAllNodesWithTag("stats-photo", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithTag("stats-track-artwork-1", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -391,7 +470,7 @@ class StatsFidelityPresentationTest {
         compose.onNodeWithText("31 MIN · 1 STREAM", ignoreCase = true).assertExists()
         for (i in 0 until 3) compose.onNodeWithTag("time-machine-track-$i").assertExists()
         compose.onNodeWithTag("time-machine-track-3").assertDoesNotExist()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertEquals(listOf("decade"), clicks)
     }
 
@@ -408,7 +487,7 @@ class StatsFidelityPresentationTest {
             }
         }
         compose.onNodeWithText("DIALING THE DECADE…", ignoreCase = true).assertExists()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertEquals(emptyList<String>(), clicks)
     }
 
@@ -417,6 +496,8 @@ class StatsFidelityPresentationTest {
         compose.setContent { PulseTheme { screen(timeMachine = null) } }
         compose.onNodeWithTag("time-machine-card").assertExists()
         compose.onNodeWithTag("time-machine-empty").assertExists()
+        compose.onNodeWithTag("decade-radio-btn").assertDoesNotExist()
+        compose.onNodeWithTag("stats-decade").assertDoesNotExist()
         compose.onNodeWithText(
             "NOT ENOUGH HISTORY YET — THIS CARD FILLS AS THE DAYS STACK UP",
             ignoreCase = true,
