@@ -1,13 +1,22 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-21 17:38 UTC`)
+### Live CI Telemetry (`2026-12-21 18:08 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1109 passed` / `1109 total` (`0 failed`, `0 skipped` across 185 XML reports)
+- **JUnit Suite:** `1129 passed` / `1129 total` (`0 failed`, `0 skipped` across 194 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — trust reset, surprise probes, cancellation safety, smart crates (`2026-12-21 18:08 UTC`, 1129 green tests, `1c6cb6a`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 1m 7s** (494 actionable tasks, both `:app:testDebugUnitTest` and `:app:testReleaseUnitTest` executed), and `python3 .github/scripts/verify_invariants.py --update-dashboard` → exit 0, **220 / 220** invariants, **1129 passed / 1129 total** (`0 failed`, `0 skipped` across 194 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#71 — trust reset parity:** `Runtime.resetProfileAndOnboarding()` clears `ONBOARDING_DONE_KEY`, `USER_NAME_KEY` and ledger `ONBOARDING_DONE_LEDGER_KEY` (null), runs `resetProfile` with real cache hooks (`TsfStore.clearCaches()` + `AppHomeSource.clearCaches()` dropping mixes/Now Sound/On The Rise caches and the endless pager) and `SessionBrain.reset`, then publishes the fresh profile; `TsfTasteScreen` reset uses this runtime path. Locked by `AppProfileResetTest.resetClearsOnboardingMarkersCachesProfileAndSessionAndGateReopens` (gate recomposes to `onb-name-input`, SessionBrain fresh warmup, listens/caches/profile cleared).
+- **#77 — production Surprise Me probes:** `AppPlaybackEnv.surprisePick()` builds off-top-5 genres (up to 3, normalized, insertion order) plus `indie india songs`/`lofi songs`/`regional hits`, issues `catalog.search(q, 15)` for each, dedupes by id, skips and reports dead probes (`env.surprise.probe`) while rethrowing cancellation, passes current queue ids via `SurpriseOpts(excludeIds=...)`, and returns null honestly when disabled/empty. Locked by `AppSurprisePickTest` (4 tests: probes/limit, queue exclusion/dedupe, probe failure reporting + cancellation, kill switch).
+- **#78 — cancellation-safe `:app` wiring:** new `bestEffortSuspend(stage, fallback, block)` rethrows `CancellationException` and reports real failures through `NetworkRuntime.bestEffortFailure`; all 15 `runCatching` sites in `AppSources`/`AppAiScreens`/`AppOnboarding` now use it (including extracted onboarding artist helpers), and `AppPlaybackEnv` `setPlaybackRate`/`startRadio` catches rethrow cancellation. Locked by `AppCancellationPropagationTest.loadHomeSuggestionsLoadCollectionAndOnboardingSearchPropagateCancellation` (loadHome, suggestions, loadCollection, onboarding search/trending) and `.realProviderFailuresStillUseHonestFallbacksAndReportStages`.
+- **#88 — smart crates parity:** `:core:mindbeat` now has pure `SmartFolders.kt` (local recording-identity fold with title bucket/nested credit sets/singleton guard, full-track enrichment from recents/playCounts/favorites, seconds duration, `filterClean` + recording reconciliation); `AppLibrarySource.smartCrates()` fetches 90d ledger + favorites + playCounts + recents with no empty-listens early return and returns all four crates with 20-row caps: Heavy Rotation 14d/≥10 clean plays, Graveyard 90d/≥3 attempts/ratio >0.6, Forgotten Gems newest of `playCounts.lastAt` or ledger last listen with no-play-evidence excluded, Recently Rescued = rescued recents filtered clean. Locked by `AppSmartCratesTest` (8 app-level tests) and `SmartFoldersTest` (5 `:core:mindbeat` parity tests).
 
 ### Post-Wave-7 Integration Drain — data-layer parity (`2026-12-21 17:37 UTC`, 1109 green tests, `d34f246`)
 
