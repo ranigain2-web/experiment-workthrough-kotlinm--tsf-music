@@ -721,3 +721,30 @@ Behavior source of truth: `src/ai/genreExplorer.ts` (`genreMapLayout`: `(genres 
 **Known remaining minor gaps:** Stats/Taste text glyphs approximate Ionicons and some shadows/borders remain close but not pixel-identical; `WireResult.tracks` empty summary-only count fallback remains the documented deliberate legacy seam. No other behavioral gaps identified in this slice.
 
 **Next bounded task:** no open `lane:ui-ai` issues and no known behavioral in-lane gaps; await a fresh lane issue.
+
+## 21. Taste switch chrome parity + Stats full top-artists render (2026-12-21 02:34 UTC)
+
+**Code commit:** `dd53fc2ba1cd77a4b8078127ec134a1a25c372ff` (`fix(ui-ai): align Taste switches and render full Stats top-artist list`), followed by this handoff docs commit. Bounded parity audit against `src/screens/TasteScreen.tsx` and `src/screens/StatsScreen.tsx`; no lane issue was open, no WIP branch existed, and no push was performed.
+
+Behavior source of truth: `src/screens/TasteScreen.tsx` (`switchTrack` is 40×22 paper2 with 1.5 ink border and 2 padding, `switchOn` fills acid, `switchThumb` is 15×15 ink with `alignSelf: 'flex-end'` always pinned right and switches to `colors.accentBright` when on) and `src/screens/StatsScreen.tsx` (renders `stats.topArtists.map(...)` without a display cap while only the photo lookup uses `merged.topArtists.slice(0, 8)`).
+
+- [x] **Taste switch geometry/colors** (`AiPrimitives.kt`, `TasteScreen.kt`): `AiSwitch` now always pins the 15dp thumb to the right (`Alignment.CenterEnd`), keeping track paper2 off / acid on, with thumb ink off and `PulseColors.accentBright` on, matching TS `switchThumb alignSelf: 'flex-end'` and its conditional `accentBright` fill. Added `$tag-switch` test tags to the two switch-bearing control rows (`taste-disable-recs-switch`, `taste-data-saver-switch`) so pixel geometry can be locked without altering behavior.
+- [x] **Stats renders every top artist** (`StatsScreen.kt`): removed the UI-only `topArtists.take(8)` cap from the row loop so host-supplied lists of more than 8 artists all render with rank/photo/name/plays/trophy tags, matching TS `stats.topArtists.map`. The photo-resolution `take(8)` remains because TS caps only the lookup at 8.
+- [x] **Tests added:** `TastePremiumVisualFidelityTest.tasteSwitchesMatchTsTrackAndThumbChrome` (+1 Robolectric native-graphics pixel lock asserting 40×22 switch size, ink border, off thumb ink on the right with paper2 interior, and acid on-state track with `accentBright` thumb instead of ink); `StatsFidelityPresentationTest.topArtistRowsResolveLivePhotosForFirstEightAndFallBackHonestly` extended with `stats-artist-8` / `stats-artist-name-8` assertions for the 9th artist. Lane tests: 179 → **180**.
+- [x] **Red/Green TDD (honest log):**
+  - Initial focused Red for the new tests: **2 tests completed, 2 failed** — Stats missing `stats-artist-8` (display cap), Taste could not capture the untagged switch node.
+  - Added only the switch tags (production layout unchanged) and reran Taste focused: failed on real behavior — `off thumb stays pinned right as ink ... but was paper2` (old thumb sat at the left when off).
+  - Implemented both parity fixes; focused Green: `:feature:ai:testDebugUnitTest --tests TastePremiumVisualFidelityTest.tasteSwitchesMatchTsTrackAndThumbChrome --tests StatsFidelityPresentationTest.topArtistRowsResolveLivePhotosForFirstEightAndFallBackHonestly` → exit **0**.
+
+**Verification (real output, 2026-12-21 02:34 UTC):**
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0**; **180 / 180 tests, 0 failed, 0 errors, 0 skipped** across 22 XML reports (was 179).
+- Lint: `cd native && ./gradlew :feature:ai:lintDebug --quiet --console=plain` → exit **0**.
+- Full gate (run once at end): `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **GRADLE_EXIT=0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled (24,372,494 bytes).
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **943 passed / 943 total** (`0 failed`, `0 skipped` across 133 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` production/tests + this handoff; no shared contracts, build files, workflows, or other lanes; no new catches, `TODO`/`FIXME`, `NotImplementedError`, RNG, or stubs; `git diff --check` clean.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration; it should supply the full host stats list to `StatsScreen` and keep passing player/kill-switch state to Taste.
+
+**Known remaining minor gaps:** Taste Control rows still use the compact title/switch + sub layout without Ionicons and text glyphs approximate Ionicons elsewhere; some card shadows/borders remain close but not pixel-identical. No other behavioral gaps identified in this slice.
+
+**Next bounded task:** no open `lane:ui-ai` issues and no known behavioral in-lane gaps; await a fresh lane issue.
