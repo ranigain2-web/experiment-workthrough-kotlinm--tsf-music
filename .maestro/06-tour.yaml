@@ -25,7 +25,12 @@ name: "06 - tab tour crates wire stats home"
     timeout: 15000
 - takeScreenshot: 06-wire
 # Stats via the Wire desk's Your-Sound audit box (a Brutal button — the
-# same control class proven to dispatch).
+# same control class proven to dispatch). It sits below the fold on the
+# long wire screen, so scroll it into view first.
+- scrollUntilVisible:
+    element:
+      id: "wire-sound"
+    timeout: 20000
 - tapOn:
     id: "wire-sound"
 - extendedWaitUntil:
