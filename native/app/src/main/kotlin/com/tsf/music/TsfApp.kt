@@ -90,11 +90,6 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
     val scope = rememberCoroutineScope()
     val env = runtime.playback
 
-    fun play(tracks: List<Track>, index: Int) {
-        if (tracks.isEmpty()) return
-        scope.launch { runtime.audio.controller.playQueue(tracks, index) }
-    }
-
     fun navigate(route: String) {
         if (route == currentRoute) return
         navController.navigate(route) {
@@ -103,6 +98,14 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
             restoreState = true
         }
     }
+    fun play(tracks: List<Track>, index: Int) {
+        if (tracks.isEmpty()) return
+        scope.launch { runtime.audio.controller.playQueue(tracks, index) }
+        // TS F9 parity: pressing a track opens the now-playing screen; the
+        // mini player keeps serving background playback after dismissal.
+        navigate(TsfRoutes.PLAYER)
+    }
+
 
     ProvidePulseImageLoader(runtime.imageLoader) {
         ProvideAiImageLoader(runtime.aiImageLoader) {

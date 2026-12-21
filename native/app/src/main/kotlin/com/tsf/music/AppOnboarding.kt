@@ -241,6 +241,12 @@ private fun AppOnboardingFlow(
                     Kicker(text = "ONBOARDING · 3 OF 3", dot = true)
                     Spacer(Modifier.height(10.dp))
                     OutlineText(text = "PICK YOUR GENRES", outline = 1.2.dp)
+                    Spacer(Modifier.height(8.dp))
+                    MonoText(
+                        text = "PICKED ${genres.size}",
+                        size = PulseTokens.TYPE_MONO_SM.sp,
+                        color = PulseColors.ink60,
+                    )
                     Spacer(Modifier.height(12.dp))
                     SEARCH_GENRES.forEach { genre ->
                         val picked = genre.label in genres
