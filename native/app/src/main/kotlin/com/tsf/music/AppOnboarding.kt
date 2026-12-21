@@ -35,7 +35,9 @@ import com.tsf.music.core.designsystem.MonoText
 import com.tsf.music.core.designsystem.OutlineText
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseTokens
+import com.tsf.music.core.mindbeat.CatalogApi
 import com.tsf.music.core.mindbeat.TrustKeys
+import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.contracts.SEARCH_GENRES
 import androidx.compose.ui.unit.sp
@@ -295,12 +297,7 @@ private fun OnboardingArtistPicker(
     // Auto-offered trending artists (the TS onboarding default pool) — real
     // catalog candidates, no fabricated rows.
     LaunchedEffect(Unit) {
-        found = runCatching { runtime.catalog.trending(20) }
-            .getOrDefault(emptyList())
-            .map { it.artist }
-            .distinct()
-            .filter { it.isNotBlank() }
-            .take(12)
+        found = onboardingTrendingArtistNames(runtime.catalog)
     }
 
     OutlinedTextField(
@@ -320,12 +317,7 @@ private fun OnboardingArtistPicker(
         onClick = {
             if (query.trim().length >= 3) {
                 scope.launch {
-                    found = runCatching { runtime.catalog.search(query.trim(), 20) }
-                        .getOrDefault(emptyList())
-                        .map { it.artist }
-                        .distinct()
-                        .filter { it.isNotBlank() }
-                        .take(12)
+                    found = onboardingSearchArtistNames(runtime.catalog, query.trim())
                 }
             }
         },
@@ -369,6 +361,20 @@ private fun OverlayCard(content: @Composable () -> Unit) {
         ) { content() }
     }
 }
+
+internal suspend fun onboardingTrendingArtistNames(catalog: CatalogApi): List<String> =
+    bestEffortSuspend("onboarding.trending.artists", emptyList<Track>()) { catalog.trending(20) }
+        .map { it.artist }
+        .distinct()
+        .filter { it.isNotBlank() }
+        .take(12)
+
+internal suspend fun onboardingSearchArtistNames(catalog: CatalogApi, query: String): List<String> =
+    bestEffortSuspend("onboarding.search.artists", emptyList<Track>()) { catalog.search(query, 20) }
+        .map { it.artist }
+        .distinct()
+        .filter { it.isNotBlank() }
+        .take(12)
 
 internal const val ONBOARDING_DONE_KEY = "tsf.onboardingDone"
 internal const val ONBOARDING_DONE_LEDGER_KEY = "onboardingDone"

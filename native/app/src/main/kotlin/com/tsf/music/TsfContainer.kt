@@ -43,6 +43,7 @@ import com.tsf.music.core.mindbeat.deferProfileRebuild
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.loadProfileSnapshot
+import com.tsf.music.core.mindbeat.resetProfile
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
@@ -327,6 +328,30 @@ object TsfContainer {
         suspend fun setIntelligenceEnabled(enabled: Boolean) {
             killSwitch.setDisabled(!enabled)
             brainDisabled = !enabled
+        }
+
+        /**
+         * Trust reset: wipe the model, cached surfaces and SessionBrain, and
+         * clear both onboarding-done markers + stored name so onboarding runs
+         * again (TS `resetProfile` + `kvSet('onboardingDone', false)`).
+         */
+        suspend fun resetProfileAndOnboarding() {
+            val stamp = now()
+            val fresh = withProfileWrite {
+                resetProfile(
+                    store = ledgerStore,
+                    now = stamp,
+                    clearCaches = {
+                        store.clearCaches()
+                        homeSource.clearCaches()
+                    },
+                    resetSession = { session.reset(stamp) },
+                )
+            }
+            profile.value = fresh
+            kv.remove(ONBOARDING_DONE_KEY)
+            kv.remove(USER_NAME_KEY)
+            ledgerStore.setKV<String?>(ONBOARDING_DONE_LEDGER_KEY, null)
         }
     }
 

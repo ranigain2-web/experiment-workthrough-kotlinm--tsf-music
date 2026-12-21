@@ -14,8 +14,8 @@ import com.tsf.music.core.mindbeat.SurfaceCtx
 import com.tsf.music.core.mindbeat.buildDailyMixesV2
 import com.tsf.music.core.mindbeat.buildNowSound
 import com.tsf.music.core.mindbeat.buildOnTheRise
+import com.tsf.music.core.mindbeat.buildSmartFolders
 import com.tsf.music.core.mindbeat.localHourOf
-import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.mindbeat.SessionBrain
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.model.Collection
@@ -84,7 +84,15 @@ class AppHomeSource(
     private val riseCache = OnTheRiseCache()
 
     private val feedLock = Mutex()
-    private var pager: EndlessFeedPager? = null
+    @Volatile private var pager: EndlessFeedPager? = null
+
+    /** Trust reset: drop in-memory surface caches and the endless feed pager. */
+    fun clearCaches() {
+        mixesCache.clear()
+        nowSoundCache.clear()
+        riseCache.clear()
+        pager = null
+    }
 
     override suspend fun loadHome(): PulseHomeData = loadHome(force = false)
 
@@ -94,9 +102,11 @@ class AppHomeSource(
     private suspend fun loadHome(force: Boolean): PulseHomeData = withContext(Dispatchers.IO) {
         val favorites = store.getFavorites()
         val recents = store.getRecents()
-        val charts = runCatching { getCharts() }.getOrDefault(emptyList())
-        val trending = runCatching { catalog.trending(12) }.getOrDefault(emptyList())
-        val feed = runCatching { getHomepageFeed() }.getOrNull()
+        val charts = bestEffortSuspend("home.charts", emptyList<Collection>()) { getCharts() }
+        val trending = bestEffortSuspend("home.trending", emptyList<Track>()) { catalog.trending(12) }
+        val feed = bestEffortSuspend<com.tsf.music.core.network.HomepageFeed?>("home.feed", null) {
+            getHomepageFeed()
+        }
         val userName = kv.get(USER_NAME_KEY)?.trim().orEmpty()
         val nowSound = loadNowSound(force)
         val onTheRise = loadOnTheRise(force)
@@ -215,7 +225,9 @@ class AppHomeSource(
                 // The PULSE home feed walks songs; album batches surface their
                 // first tracks so the feed never renders a placeholder row.
                 val tracks = batch.albums.mapNotNull { album ->
-                    runCatching { getCollectionTracks(album.id) }.getOrNull()?.firstOrNull()
+                    bestEffortSuspend("home.feed.album", emptyList<Track>()) {
+                        getCollectionTracks(album.id)
+                    }.firstOrNull()
                 }
                 FeedPage(tracks = tracks, hasMore = true)
             }
@@ -236,7 +248,10 @@ class AppSearchSource(
     fun bind(runtime: TsfContainer.Runtime) { this.runtime = runtime }
 
     override suspend fun suggestions(prefix: String): List<SearchSuggestion> {
-        val bundle = runCatching { getAutocomplete(prefix) }.getOrNull() ?: return emptyList()
+        val bundle = bestEffortSuspend<com.tsf.music.core.network.AutocompleteBundle?>(
+            "search.suggestions",
+            null,
+        ) { getAutocomplete(prefix) } ?: return emptyList()
         val rows = (bundle.artists + bundle.songs).distinctBy { it.id }
         return rows.take(8).map { row ->
             SearchSuggestion(text = row.title, topQuery = bundle.topQuery?.id == row.id)
@@ -297,12 +312,13 @@ class AppSearchSource(
     }
 
     override suspend fun charts(): List<Collection> =
-        runCatching { getCharts() }.getOrDefault(emptyList())
+        bestEffortSuspend("search.charts", emptyList<Collection>()) { getCharts() }
 }
 
 class AppLibrarySource(
     private val store: TsfStore,
     private val ledger: EventLedger,
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) : PulseLibrarySource {
 
     override suspend fun loadLibrary(): LibraryData =
@@ -315,33 +331,28 @@ class AppLibrarySource(
             downloads = store.getDownloadIndex(),
         )
 
-    /** Real smart crates over the 90-day ledger: heavy rotation, forgotten gems, graveyard. */
+    /**
+     * Real smart crates over the device's own evidence (exact
+     * `smartFolders.ts` parity): Heavy Rotation, Forgotten Gems, Graveyard
+     * and Recently Rescued, built in `:core:mindbeat`.
+     */
     override suspend fun smartCrates(): SmartCrates {
         val listens = ledger.getListens(90)
-        if (listens.isEmpty()) return SmartCrates()
-        val byCount = listens.groupBy { it.trackId }.mapValues { (_, rows) -> rows.size }
-        val heavy = byCount.entries
-            .filter { it.value >= 3 }
-            .sortedByDescending { it.value }
-            .mapNotNull { entry -> listens.firstOrNull { it.trackId == entry.key }?.toTrack() }
-        val graveyard = listens
-            .groupBy { it.trackId }
-            .map { (trackId, rows) ->
-                trackId to rows.count {
-                    it.grade == ListenGrade.INSTANT_REJECT || it.grade == ListenGrade.EARLY_SKIP ||
-                        it.grade == ListenGrade.MID_SKIP || it.grade == ListenGrade.LATE_SKIP
-                }
-            }
-            .filter { it.second >= 3 }
-            .sortedByDescending { it.second }
-            .mapNotNull { (trackId, _) -> listens.firstOrNull { it.trackId == trackId }?.toTrack() }
         val favorites = store.getFavorites()
-        val playedRecently = listens.map { it.trackId }.toSet()
-        val forgotten = favorites.filter { it.id !in playedRecently }
+        val playCounts = store.getPlayCounts()
+        val recents = store.getRecents()
+        val folders = buildSmartFolders(
+            listens = listens,
+            favorites = favorites,
+            playCounts = playCounts,
+            recents = recents,
+            now = now(),
+        )
         return SmartCrates(
-            heavyRotation = heavy.take(20),
-            forgottenGems = forgotten.take(20),
-            graveyard = graveyard.take(20),
+            heavyRotation = folders.heavyRotation.take(20),
+            forgottenGems = folders.forgottenGems.take(20),
+            graveyard = folders.graveyard.take(20),
+            recentlyRescued = folders.recentlyRescued.take(20),
         )
     }
 
@@ -362,17 +373,6 @@ class AppLibrarySource(
         return true
     }
 }
-
-private fun com.tsf.music.core.mindbeat.ListenRecord.toTrack(): Track = Track(
-    id = trackId,
-    title = title ?: "Unknown",
-    artist = artist,
-    artwork = "",
-    duration = durationMs.takeIf { it > 0.0 } ?: 0.0,
-    source = com.tsf.music.core.model.TrackSource.SAAVN,
-    artistId = artistId,
-    album = null,
-)
 
 class AppCrateSource(
     private val store: TsfStore,
@@ -399,10 +399,18 @@ class AppCrateSource(
     override suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection =
         withContext(Dispatchers.IO) {
             val tracks = when (kind) {
-                CollectionKind.CHART -> runCatching { getCollectionTracks(id) }.getOrDefault(emptyList())
-                CollectionKind.ALBUM -> runCatching { getAlbumTracks(id, title) }.getOrDefault(emptyList())
-                CollectionKind.ARTIST -> runCatching { getArtistTracks(title, 24) }.getOrDefault(emptyList())
-                CollectionKind.SEARCH -> runCatching { searchSaavn(title, 30) }.getOrDefault(emptyList())
+                CollectionKind.CHART -> bestEffortSuspend("crate.chart", emptyList<Track>()) {
+                    getCollectionTracks(id)
+                }
+                CollectionKind.ALBUM -> bestEffortSuspend("crate.album", emptyList<Track>()) {
+                    getAlbumTracks(id, title)
+                }
+                CollectionKind.ARTIST -> bestEffortSuspend("crate.artist", emptyList<Track>()) {
+                    getArtistTracks(title, 24)
+                }
+                CollectionKind.SEARCH -> bestEffortSuspend("crate.search", emptyList<Track>()) {
+                    searchSaavn(title, 30)
+                }
             }
             CrateCollection(
                 collection = Collection(
@@ -419,10 +427,10 @@ class AppCrateSource(
         }
 
     override suspend fun search(query: String, limit: Int): List<Track> =
-        runCatching { searchSaavn(query, limit) }.getOrDefault(emptyList())
+        bestEffortSuspend("crate.search.query", emptyList<Track>()) { searchSaavn(query, limit) }
 
     override suspend fun artistTracks(artist: String): List<Track> =
-        runCatching { getArtistTracks(artist, 24) }.getOrDefault(emptyList())
+        bestEffortSuspend("crate.artist.tracks", emptyList<Track>()) { getArtistTracks(artist, 24) }
 
     override suspend fun favoriteIds(): Set<String> =
         store.getFavorites().map { it.id }.toSet()

@@ -12,8 +12,6 @@ import com.tsf.music.core.mindbeat.MoodPoint
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.buildMoodJourney
 import com.tsf.music.core.mindbeat.generatePlaylistV2
-import com.tsf.music.core.mindbeat.resetProfile
-import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.resumeSession
 import com.tsf.music.core.mindbeat.topArtists
 import com.tsf.music.core.model.Track
@@ -232,7 +230,9 @@ fun TsfStatsScreen(
                 val snapshot = runtime.content.allSnapshots().firstOrNull { it.id == id } ?: return@launch
                 val known = runtime.store.getRecents() + runtime.store.getFavorites()
                 val seeds = snapshot.seedTrackIds.mapNotNull { seedId -> known.firstOrNull { it.id == seedId } }
-                val fresh = runCatching { runtime.catalog.trending(20) }.getOrDefault(emptyList())
+                val fresh = bestEffortSuspend("stats.resume.trending", emptyList<Track>()) {
+                    runtime.catalog.trending(20)
+                }
                 val resumed = resumeSession(runtime.surfaceCtx(), seeds, fresh)
                 if (resumed != null && resumed.isNotEmpty()) {
                     onPlay(resumed, 0)
@@ -328,10 +328,13 @@ fun TsfTasteScreen(
             },
             onReset = {
                 scope.launch {
-                    resetProfile(runtime.ledgerStore, runtime.now())
-                    runtime.profile.value = emptyProfile(runtime.now())
+                    runtime.resetProfileAndOnboarding()
                     toast.show("PROFILE RESET")
                 }
+            },
+            onResetAsync = {
+                runtime.resetProfileAndOnboarding()
+                toast.show("PROFILE RESET")
             },
         )
     }

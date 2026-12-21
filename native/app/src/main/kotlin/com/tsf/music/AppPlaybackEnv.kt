@@ -13,7 +13,9 @@ import com.tsf.music.core.database.StoreKeys
 import com.tsf.music.core.mindbeat.CatalogApi
 import com.tsf.music.core.mindbeat.Corrections
 import com.tsf.music.core.mindbeat.MindbeatKillSwitch
+import com.tsf.music.core.mindbeat.SURPRISE_TOP_GENRE_COUNT
 import com.tsf.music.core.mindbeat.SessionBrain
+import com.tsf.music.core.mindbeat.SurpriseOpts
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.TempoClass
 import com.tsf.music.core.mindbeat.TrustKeys
@@ -22,7 +24,9 @@ import com.tsf.music.core.mindbeat.estimateFeatures
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.pickSurprise
 import com.tsf.music.core.mindbeat.saveProfileSnapshot
+import com.tsf.music.core.mindbeat.topGenres
 import com.tsf.music.core.mindbeat.vibeShift
+import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.audio.RepeatMode
 import com.tsf.music.core.audio.SmartVolume
 import com.tsf.music.core.model.SourceSurface
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -172,8 +177,10 @@ class AppPlaybackEnv(
         store.setPlaybackRateSetting(rate)
         try {
             audio.engine.setRate(rate)
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
-            com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.setRate", t)
+            NetworkRuntime.bestEffortFailure("env.setRate", t)
         }
     }
 
@@ -194,13 +201,39 @@ class AppPlaybackEnv(
     // ── Intelligence surfaces (real MINDBEAT calls) ────────────────────
 
     override suspend fun surprisePick(): Track? {
-        val rt = runtimeRef ?: return null
         if (brainFlag.disabled) return null
-        val currentQueue = core.ui.value.queue
+        // Probe away from the top-5 genre bubble + fixed discovery ladder
+        // (TS `Mindbeat.surprisePick`), then let the pure picker enforce the
+        // constraints and exclude the current queue ids.
+        val top = topGenres(profile.value, SURPRISE_TOP_GENRE_COUNT).toSet()
+        val away = profile.value.genres.keys
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() && it !in top }
+            .take(3)
+        val probes = away + listOf("indie india songs", "lofi songs", "regional hits")
+        val pool = mutableListOf<Track>()
+        val seen = HashSet<String>()
+        for (query in probes) {
+            val rows = try {
+                catalog.search(query, 15)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                NetworkRuntime.bestEffortFailure("env.surprise.probe", t)
+                emptyList()
+            }
+            for (track in rows) {
+                if (seen.add(track.id)) pool.add(track)
+            }
+        }
+        if (pool.isEmpty()) return null
+        val excludeIds = core.ui.value.queue.map { it.id }
         return pickSurprise(
             profile = profile.value,
             session = session.state,
-            catalog = currentQueue.ifEmpty { return null },
+            catalog = pool,
+            opts = SurpriseOpts(now = System.currentTimeMillis(), excludeIds = excludeIds),
+            disabled = brainFlag.disabled,
         )
     }
 
@@ -432,15 +465,19 @@ class AppPlaybackEnv(
         if (brainFlag.disabled) return PulseRadioOutcome.NoSongs
         val primary = try {
             buildRadioV2(rt.surfaceCtx7d(), track, 12)
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
-            com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.radio.v2", t)
+            NetworkRuntime.bestEffortFailure("env.radio.v2", t)
             emptyList()
         }
         val recs = primary.ifEmpty {
             try {
                 legacyRadio(catalog, track, 12)
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
-                com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.radio.legacy", t)
+                NetworkRuntime.bestEffortFailure("env.radio.legacy", t)
                 emptyList()
             }
         }
@@ -457,8 +494,10 @@ class AppPlaybackEnv(
                 core.playQueue(recs, 0)
             }
             PulseRadioOutcome.Queued(recs.size)
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
-            com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.radio.queue", t)
+            NetworkRuntime.bestEffortFailure("env.radio.queue", t)
             PulseRadioOutcome.NoSongs
         }
     }

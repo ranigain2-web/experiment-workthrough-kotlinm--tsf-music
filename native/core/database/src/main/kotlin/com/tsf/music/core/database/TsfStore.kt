@@ -290,6 +290,15 @@ class TsfStore(
     @Synchronized
     fun setWeeklyCrateCache(cache: WeeklyCrateCache) = write(StoreKeys.WEEKLY_CRATE, cache)
 
+    /** Trust reset: drop persisted home/mixes/crate caches so nothing pre-reset survives. */
+    @Synchronized
+    fun clearCaches() {
+        kv.remove(StoreKeys.CHARTS_CACHE)
+        kv.remove(StoreKeys.HOME_FEED_CACHE)
+        kv.remove(StoreKeys.DAILY_MIXES)
+        kv.remove(StoreKeys.WEEKLY_CRATE)
+    }
+
     /**
      * Local JS `Date.prototype.toDateString()` equivalent (e.g. "Mon Dec 21 2026",
      * zero-padded day like "Sun Dec 06 2026"): daily mixes roll over at local

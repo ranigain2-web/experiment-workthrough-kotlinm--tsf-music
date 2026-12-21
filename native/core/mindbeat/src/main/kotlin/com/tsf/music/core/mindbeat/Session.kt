@@ -56,20 +56,13 @@ data class StormProtocol(
 )
 
 class SessionBrain(startTs: Long, id: String = "s-live") {
-    val state: SessionState = SessionState(
-        id = id,
-        startTs = startTs,
-        daypart = blockOf(startTs),
-        dayKind = dayKindOf(startTs),
-        window = mutableListOf(),
-        sessionArtists = LinkedHashMap(),
-        sessionGenres = LinkedHashMap(),
-        energyTrajectory = mutableListOf(),
-        instantRejects = mutableListOf(),
-        completionRate = 0.0,
-        dedupSet = LinkedHashMap(),
-        vibe = VibeState.WARMUP,
-    )
+    var state: SessionState = freshState(startTs, id)
+        private set
+
+    /** Trust reset: replace the session brain state with a fresh warmup session. */
+    fun reset(startTs: Long, id: String = state.id) {
+        state = freshState(startTs, id)
+    }
 
     /** Feed a finalized listen; recomputes the vibe. */
     fun push(listen: ListenRecord): VibeState {
@@ -225,6 +218,21 @@ class SessionBrain(startTs: Long, id: String = "s-live") {
         return count >= horizon
     }
 }
+
+private fun freshState(startTs: Long, id: String): SessionState = SessionState(
+    id = id,
+    startTs = startTs,
+    daypart = blockOf(startTs),
+    dayKind = dayKindOf(startTs),
+    window = mutableListOf(),
+    sessionArtists = LinkedHashMap(),
+    sessionGenres = LinkedHashMap(),
+    energyTrajectory = mutableListOf(),
+    instantRejects = mutableListOf(),
+    completionRate = 0.0,
+    dedupSet = LinkedHashMap(),
+    vibe = VibeState.WARMUP,
+)
 
 /** newest third ×3, middle ×2, oldest ×1 (§7.1 recency tiers). */
 internal fun tierOf(indexInWindow: Int, windowLength: Int): Int {
