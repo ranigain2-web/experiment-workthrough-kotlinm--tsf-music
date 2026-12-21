@@ -9,6 +9,7 @@ import com.tsf.music.core.model.Playlist
 import com.tsf.music.core.model.PlayerController
 import com.tsf.music.core.model.TopArtist
 import com.tsf.music.core.model.Track
+import com.tsf.music.feature.core.player.VisualizerFeatures
 import com.tsf.music.feature.core.theme.DynamicPalette
 import kotlinx.coroutines.flow.StateFlow
 
@@ -95,6 +96,13 @@ interface PulsePlaybackEnv {
     val repeatMode: StateFlow<PulseRepeatMode>
     val lyrics: PulseLyricsSource
     val features: Map<String, Double> get() = emptyMap()
+    /**
+     * F11 pseudo-visualizer baked/proxy features for the active track (TS
+     * `mindbeat.featuresForTrack(active)`). Null means no baked row is
+     * available: the visualizer falls to the calmest wash rather than
+     * inventing energy/valence/tempo it cannot read.
+     */
+    fun visualizerFeatures(track: Track): VisualizerFeatures? = null
     val pinnedQueueIds: Set<String> get() = emptySet()
     suspend fun toggleFavorite(track: Track)
     suspend fun replaceQueue(tracks: List<Track>)

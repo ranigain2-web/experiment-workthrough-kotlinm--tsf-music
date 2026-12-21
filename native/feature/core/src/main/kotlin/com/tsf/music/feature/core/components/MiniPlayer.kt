@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,11 +39,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsf.music.core.designsystem.CssColor
@@ -70,6 +78,9 @@ object MiniPlayerSpec {
     const val ART_BORDER = "rgba(244,241,234,0.4)"
     const val SPINNER_TRACK = "rgba(244,241,234,0.3)"
     const val HORIZONTAL_MARGIN_DP = 12
+
+    /** TS MiniPlayer.tsx `hitSlop={10}` vertical expansion on icon controls. */
+    const val HIT_SLOP_VERTICAL_DP = 10
 }
 
 fun miniProgressPct(positionMs: Long, durationMs: Long): Double =
@@ -318,6 +329,15 @@ fun MiniPlayer(
     }
 }
 
+/**
+ * Overrides only the touch target height so hitSlop stays virtual: layout
+ * bounds, visual bounds and the 48dp horizontal minimum are preserved.
+ */
+private class MiniHitSlopViewConfiguration(
+    private val delegate: ViewConfiguration,
+    override val minimumTouchTargetSize: DpSize,
+) : ViewConfiguration by delegate
+
 @Composable
 private fun MiniIconButton(
     testId: String,
@@ -326,15 +346,35 @@ private fun MiniIconButton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Box(
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(7.dp)
-            .testTag(testId)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
+    val baseConfig = LocalViewConfiguration.current
+    val density = LocalDensity.current
+    var layoutHeightPx by remember { mutableIntStateOf(0) }
+    val hitConfig = remember(baseConfig, density, layoutHeightPx) {
+        val base = baseConfig.minimumTouchTargetSize
+        val expandedHeight = if (layoutHeightPx > 0) {
+            with(density) { layoutHeightPx.toDp() } + MiniPlayerSpec.HIT_SLOP_VERTICAL_DP.dp * 2
+        } else {
+            base.height
+        }
+        MiniHitSlopViewConfiguration(baseConfig, DpSize(base.width, expandedHeight))
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides hitConfig) {
+        Box(
+            modifier = Modifier.onSizeChanged {
+                if (layoutHeightPx != it.height) layoutHeightPx = it.height
+            },
+        ) {
+            Box(
+                modifier = modifier
+                    .clickable(onClick = onClick)
+                    .testTag(testId)
+                    .semantics { contentDescription = label }
+                    .padding(7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                content()
+            }
+        }
     }
 }
 

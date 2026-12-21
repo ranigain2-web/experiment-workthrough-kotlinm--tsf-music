@@ -89,6 +89,7 @@ import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
 import com.tsf.music.feature.core.components.LocalPulseImageLoader
 import com.tsf.music.feature.core.components.EqualizerBars
+import com.tsf.music.feature.core.components.PseudoVisualizer
 import com.tsf.music.feature.core.components.PulseTrackMenu
 import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.components.ToastHost
@@ -346,6 +347,23 @@ fun PlayerScreen(
     val shuffleOn by env.shuffle.collectAsState()
     val repeatMode by env.repeatMode.collectAsState()
     val active = state.currentTrack
+
+    // F11 — the track's baked/proxy features feed the pseudo-visualizer
+    // behind the art. TS effect guard: empty title/artist → null (calm wash).
+    val visualizerFeatures = remember(active?.id, env) {
+        val track = active
+        if (track == null || track.title.isEmpty() || track.artist.isEmpty()) {
+            null
+        } else {
+            try {
+                env.visualizerFeatures(track)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
 
     var palette by remember { mutableStateOf(PaletteMath.fallbackPalette("player-none")) }
     var showQueue by remember { mutableStateOf(false) }
@@ -1034,6 +1052,15 @@ fun PlayerScreen(
                                 .testTag("player-artwork")
                                 .semantics { contentDescription = "Now playing artwork. Double-tap to like or unlike this song." },
                         ) {
+                            // F11 — the pseudo-visualizer lives BEHIND the
+                            // art (drawn first, non-interactive, mounts with
+                            // the Player only; no baked features → calm wash).
+                            PseudoVisualizer(
+                                features = visualizerFeatures,
+                                tint = CssColor.parse(palette.glow),
+                                height = artSize,
+                                reduceMotion = reduceMotion,
+                            )
                             if (active != null) {
                                 Artwork(
                                     uri = active.artwork,

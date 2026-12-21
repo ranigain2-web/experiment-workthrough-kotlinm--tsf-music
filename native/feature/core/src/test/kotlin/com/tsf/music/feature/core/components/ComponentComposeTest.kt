@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -272,6 +275,60 @@ class ComponentComposeTest : PulseComposeBase() {
     }
 
     @Test
+    fun F25_miniPlayer_controlsExpandVerticalTouchTargetBy10dp() {
+        val track = fixtureTrack("slop", title = "Slop Track", artist = "Artist Slop")
+        var likes = 0
+        var plays = 0
+        var nexts = 0
+        setPulseContent {
+            MiniPlayer(
+                active = track,
+                optimistic = null,
+                isPlaying = true,
+                loading = false,
+                favorites = emptySet(),
+                positionMs = 0L,
+                durationMs = 1000L,
+                onOpen = {},
+                onToggleLike = { likes += 1 },
+                onTogglePlay = { plays += 1 },
+                onNext = { nexts += 1 },
+            )
+        }
+        fun controlBounds(tag: String) =
+            compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        fun tapAt(tag: String, offsetDp: Float) {
+            val bounds = controlBounds(tag)
+            val x = (bounds.left + bounds.right) / 2
+            val y = if (offsetDp < 0f) bounds.top + offsetDp.dp else bounds.bottom + offsetDp.dp
+            compose.onRoot().performTouchInput { click(Offset(x.toPx(), y.toPx())) }
+            settle()
+        }
+
+        // TS MiniPlayer.tsx hitSlop={10}: 9dp outside fires, 11dp outside does not.
+        tapAt("mini-like", -9f)
+        assertEquals(1, likes)
+        tapAt("mini-toggle", 9f)
+        assertEquals(1, plays)
+        tapAt("mini-next", -9f)
+        assertEquals(1, nexts)
+
+        tapAt("mini-like", -11f)
+        assertEquals(1, likes)
+        tapAt("mini-like", 11f)
+        assertEquals(1, likes)
+        tapAt("mini-toggle", -11f)
+        assertEquals(1, plays)
+        tapAt("mini-toggle", 11f)
+        assertEquals(1, plays)
+        tapAt("mini-next", -11f)
+        assertEquals(1, nexts)
+        tapAt("mini-next", 11f)
+        assertEquals(1, nexts)
+        assertEquals(10, MiniPlayerSpec.HIT_SLOP_VERTICAL_DP)
+    }
+
+    @Test
     fun F25_pulseMiniPlayer_envFlowsAndCommands() {
         val track = fixtureTrack("live", title = "Live Track", artist = "Live Artist")
         val controller = RecordingController(
@@ -339,6 +396,28 @@ class ComponentComposeTest : PulseComposeBase() {
         compose.runOnIdle { controller.show("COULD NOT ADD", "alert-outline", 500L) }
         settle()
         compose.onNodeWithText("!", useUnmergedTree = true).assertExists()
+        controller.hide()
+        settle()
+        compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun F25_toastHost_omitsIconWhenMessageHasNone() {
+        val controller = ToastController()
+        setPulseContent { ToastHost(controller) }
+        compose.runOnIdle { controller.show("NOTHING TO SHARE YET") }
+        settle()
+        compose.onNodeWithTag("pulse-toast", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("NOTHING TO SHARE YET", useUnmergedTree = true).assertExists()
+        // TS Toast renders the Ionicons only when `toast.icon` is truthy —
+        // no bullet or placeholder glyph when the caller omits an icon.
+        compose.onAllNodesWithTag("toast-icon", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("\u2022", useUnmergedTree = true).assertCountEquals(0)
+
+        compose.runOnIdle { controller.show("SAVED TO CRATE", "heart", 500L) }
+        settle()
+        compose.onNodeWithTag("toast-icon", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
         controller.hide()
         settle()
         compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
