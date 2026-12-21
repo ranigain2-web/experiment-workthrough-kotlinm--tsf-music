@@ -15,10 +15,11 @@ name: Android E2E Lab
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'evolve/**']
+    branches: [native-kotlin-compose, main]
     paths:
       - 'src/**'
       - 'App.tsx'
+      - 'native/**'
       - '.maestro/**'
       - 'scripts/e2e/**'
       - '.github/workflows/android-e2e.yml'

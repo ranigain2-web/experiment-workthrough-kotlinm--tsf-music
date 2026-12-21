@@ -1,49 +1,49 @@
 package com.tsf.music
 
-import androidx.compose.foundation.Canvas
+import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.tsf.music.core.designsystem.BrutalSpec
-import com.tsf.music.core.designsystem.Kicker
-import com.tsf.music.core.designsystem.MonoText
-import com.tsf.music.core.designsystem.OutlineText
 import com.tsf.music.core.designsystem.PulseColors
-import com.tsf.music.core.designsystem.PulseTokens
+import com.tsf.music.core.model.Collection
+import com.tsf.music.core.model.CollectionKind
+import com.tsf.music.core.model.Track
+import com.tsf.music.feature.ai.AIScreen
+import com.tsf.music.feature.ai.ProvideAiImageLoader
+import com.tsf.music.feature.core.components.PulseMiniPlayer
+import com.tsf.music.feature.core.components.ProvidePulseImageLoader
+import com.tsf.music.feature.core.components.ToastController
+import com.tsf.music.feature.core.components.ToastHost
+import com.tsf.music.feature.core.screens.CollectionScreen
+import com.tsf.music.feature.core.screens.HomeScreen
+import com.tsf.music.feature.core.screens.LibraryScreen
+import com.tsf.music.feature.core.screens.PlaylistScreen
+import com.tsf.music.feature.core.screens.PlayerScreen
+import com.tsf.music.feature.core.screens.SearchScreen
+import com.tsf.music.feature.core.ui.PulseScaffold
+import com.tsf.music.feature.core.ui.PulseTab
+import kotlinx.coroutines.launch
 
+/**
+ * The real TSF v6 PULSE shell (issue #24): the 12-screen production navigation
+ * over the real [TsfContainer] graph — real screens from `:feature:core` and
+ * `:feature:ai`, real playback env, real data sources, the shared toast host
+ * and the onboarding/whats-new gate (F10).
+ */
 enum class TsfTab(val route: String, val label: String, val testTag: String) {
     HOME("home", "Front", "tab-home"),
     SEARCH("search", "Index", "tab-search"),
@@ -51,197 +51,275 @@ enum class TsfTab(val route: String, val label: String, val testTag: String) {
     WIRE("wire", "Wire", "tab-wire"),
 }
 
+private fun pulseTabOf(route: String): PulseTab = when (route) {
+    TsfTab.SEARCH.route -> PulseTab.SEARCH
+    TsfTab.LIBRARY.route -> PulseTab.LIBRARY
+    TsfTab.WIRE.route -> PulseTab.WIRE
+    else -> PulseTab.HOME
+}
+
+object TsfRoutes {
+    const val HOME = "home"
+    const val SEARCH = "search"
+    const val LIBRARY = "library"
+    const val WIRE = "wire"
+    const val AI = "ai"
+    const val MINDBEAT_WIRE = "mindbeat-wire"
+    const val STATS = "stats"
+    const val TASTE = "taste"
+    const val GENRE = "genre"
+    const val PREMIUM = "premium"
+    const val PLAYER = "player"
+    const val LIKED = "liked"
+    const val PLAYLIST = "playlist/{id}"
+    const val COLLECTION = "collection/{kind}/{id}/{title}"
+
+    fun playlist(id: String) = "playlist/${Uri.encode(id)}"
+    fun collection(kind: CollectionKind, id: String, title: String) =
+        "collection/${kind.wire}/${Uri.encode(id)}/${Uri.encode(title)}"
+}
+
 @Composable
-fun TsfApp() {
+fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TsfTab.HOME.route
+    val toast = remember { ToastController() }
+    val scope = rememberCoroutineScope()
+    val env = runtime.playback
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PulseColors.paper)
-            .statusBarsPadding(),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            NavHost(
-                navController = navController,
-                startDestination = TsfTab.HOME.route,
+    fun play(tracks: List<Track>, index: Int) {
+        if (tracks.isEmpty()) return
+        scope.launch { runtime.audio.controller.playQueue(tracks, index) }
+    }
+
+    fun navigate(route: String) {
+        if (route == currentRoute) return
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    ProvidePulseImageLoader(runtime.imageLoader) {
+        ProvideAiImageLoader(runtime.aiImageLoader) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.tsf.music.feature.ai.LocalGenreImageLoader provides runtime.genreImageLoader,
             ) {
-                composable(TsfTab.HOME.route) { ShellScreen("Front", "THE FRONT PAGE") }
-                composable(TsfTab.SEARCH.route) { ShellScreen("Index", "THE INDEX") }
-                composable(TsfTab.LIBRARY.route) { ShellScreen("Crates", "YOUR CRATES") }
-                composable(TsfTab.WIRE.route) { ShellScreen("Wire", "THE WIRE") }
-            }
-        }
-        TsfTabBar(
-            currentRoute = currentRoute,
-            onSelect = { tab ->
-                if (tab.route != currentRoute) {
-                    navController.navigate(tab.route) {
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ShellScreen(title: String, eyebrow: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PulseColors.paper)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-    ) {
-        Kicker(text = eyebrow, dot = true)
-        Spacer(Modifier.height(10.dp))
-        OutlineText(text = title, outline = 1.5.dp)
-        Spacer(Modifier.height(10.dp))
-        MonoText(
-            text = "TSF MUSIC · v6.0.0",
-            size = PulseTokens.TYPE_MONO_SM.sp,
-            color = PulseColors.ink60,
-        )
-    }
-}
-
-@Composable
-private fun TsfTabBar(
-    currentRoute: String,
-    onSelect: (TsfTab) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(PulseColors.paper)
-            .drawBehind {
-                val stroke = PulseTokens.BORDER_HARD.dp.toPx()
-                drawRect(
-                    color = PulseColors.ink,
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, stroke),
-                )
-            }
-            .navigationBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(66.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TsfTab.entries.forEach { tab ->
-                val selected = tab.route == currentRoute
-                val tint = if (selected) PulseColors.ink else PulseColors.ink40
-                val interactionSource = remember { MutableInteractionSource() }
-                Column(
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag(tab.testTag)
-                        .selectable(
-                            selected = selected,
-                            interactionSource = interactionSource,
-                            indication = null,
-                            role = Role.Tab,
-                            onClick = { onSelect(tab) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                        .fillMaxSize()
+                        .background(PulseColors.paper),
                 ) {
-                    TabGlyph(
-                        tab = tab,
-                        tint = tint,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    MonoText(
-                        text = tab.label,
-                        size = PulseTokens.TYPE_MONO_SM.sp,
-                        color = tint,
-                        bold = true,
-                        letterSpacing = BrutalSpec.TICKER_LETTER_SPACING.sp,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .background(PulseColors.orange),
-                        )
-                    } else {
-                        Spacer(Modifier.size(5.dp))
+                    Column(modifier = Modifier.statusBarsPadding()) {
+                        PulseScaffold(
+                            activeTab = pulseTabOf(currentRoute),
+                            onSelectTab = { tab ->
+                                navigate(
+                                    when (tab) {
+                                        PulseTab.HOME -> TsfTab.HOME.route
+                                        PulseTab.SEARCH -> TsfTab.SEARCH.route
+                                        PulseTab.LIBRARY -> TsfTab.LIBRARY.route
+                                        PulseTab.WIRE -> TsfTab.WIRE.route
+                                    },
+                                )
+                            },
+                            miniPlayer = {
+                                PulseMiniPlayer(env = env, onOpen = { navigate(TsfRoutes.PLAYER) })
+                            },
+                        ) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = TsfTab.HOME.route,
+                            ) {
+                                composable(TsfRoutes.HOME) {
+                                    HomeScreen(
+                                        source = runtime.homeSource,
+                                        onPlay = ::play,
+                                        onGoAI = { navigate(TsfRoutes.MINDBEAT_WIRE) },
+                                        onOpenCollection = { collection: Collection ->
+                                            navigate(
+                                                TsfRoutes.collection(
+                                                    collection.kind ?: CollectionKind.CHART,
+                                                    collection.id,
+                                                    collection.title,
+                                                ),
+                                            )
+                                        },
+                                        onOpenArtist = { artist ->
+                                            navigate(TsfRoutes.collection(CollectionKind.ARTIST, artist, artist))
+                                        },
+                                        env = env,
+                                    )
+                                }
+                                composable(TsfRoutes.SEARCH) {
+                                    SearchScreen(
+                                        source = runtime.searchSource,
+                                        onPlay = ::play,
+                                        onOpenCollection = { collection: Collection ->
+                                            navigate(
+                                                TsfRoutes.collection(
+                                                    collection.kind ?: CollectionKind.CHART,
+                                                    collection.id,
+                                                    collection.title,
+                                                ),
+                                            )
+                                        },
+                                        onRecentsChanged = { recents ->
+                                            // The store owns single-query pushes (E4); the newest
+                                            // entry is the submitted search.
+                                            recents.lastOrNull()?.let { runtime.store.pushRecentSearch(it) }
+                                        },
+                                        env = env,
+                                    )
+                                }
+                                composable(TsfRoutes.LIBRARY) {
+                                    LibraryScreen(
+                                        source = runtime.librarySource,
+                                        onOpenPlaylist = { id ->
+                                            navigate(TsfRoutes.playlist(id))
+                                        },
+                                        onOpenLiked = { _ ->
+                                            navigate(TsfRoutes.LIKED)
+                                        },
+                                        onOpenArtist = { artist ->
+                                            navigate(TsfRoutes.collection(CollectionKind.ARTIST, artist, artist))
+                                        },
+                                        onOpenAlbum = { albumId, tracks ->
+                                            val albumTitle = tracks.firstOrNull()?.album ?: "ALBUM"
+                                            navigate(TsfRoutes.collection(CollectionKind.ALBUM, albumId, albumTitle))
+                                        },
+                                        onOpenGenreMap = { navigate(TsfRoutes.GENRE) },
+                                        onOpenPremium = { navigate(TsfRoutes.PREMIUM) },
+                                        toast = toast,
+                                    )
+                                }
+                                composable(TsfRoutes.WIRE) {
+                                    AIScreen(
+                                        onBack = { navController.navigateUp() },
+                                        onOpenWire = { navigate(TsfRoutes.MINDBEAT_WIRE) },
+                                    )
+                                }
+                                composable(TsfRoutes.MINDBEAT_WIRE) {
+                                    TsfWireScreen(
+                                        runtime = runtime,
+                                        toast = toast,
+                                        onOpenStats = { navigate(TsfRoutes.STATS) },
+                                        onOpenPlayer = { navigate(TsfRoutes.PLAYER) },
+                                        onPlay = ::play,
+                                    )
+                                }
+                                composable(TsfRoutes.STATS) {
+                                    TsfStatsScreen(
+                                        runtime = runtime,
+                                        toast = toast,
+                                        onOpenTaste = { navigate(TsfRoutes.TASTE) },
+                                        onPlay = ::play,
+                                    )
+                                }
+                                composable(TsfRoutes.TASTE) {
+                                    TsfTasteScreen(
+                                        runtime = runtime,
+                                        toast = toast,
+                                        onBack = { navController.navigateUp() },
+                                    )
+                                }
+                                composable(TsfRoutes.GENRE) {
+                                    TsfGenreExplorerScreen(
+                                        runtime = runtime,
+                                        toast = toast,
+                                        onBack = { navController.navigateUp() },
+                                    )
+                                }
+                                composable(TsfRoutes.PREMIUM) {
+                                    com.tsf.music.feature.ai.PremiumScreen(
+                                        onBack = { navController.navigateUp() },
+                                        onGetPremium = {
+                                            toast.show("TSF MUSIC IS FREE · NOTHING TO PAY")
+                                        },
+                                        onSeeYourSound = { navigate(TsfRoutes.STATS) },
+                                    )
+                                }
+                                composable(TsfRoutes.PLAYLIST) { entry ->
+                                    val id = entry.arguments?.getString("id") ?: ""
+                                    val decoded = remember(id) { Uri.decode(id) }
+                                    PlaylistScreen(
+                                        source = runtime.crateSource,
+                                        playlistId = decoded,
+                                        onBack = { navController.navigateUp() },
+                                        onPlay = ::play,
+                                        toast = toast,
+                                        env = env,
+                                        bookmarks = runtime.bookmarks,
+                                    )
+                                }
+                                composable(TsfRoutes.COLLECTION) { entry ->
+                                    val kindWire = entry.arguments?.getString("kind") ?: "chart"
+                                    val id = entry.arguments?.getString("id") ?: ""
+                                    val title = entry.arguments?.getString("title") ?: ""
+                                    val kind = remember(kindWire) {
+                                        CollectionKind.entries.firstOrNull { it.wire == kindWire }
+                                            ?: CollectionKind.CHART
+                                    }
+                                    val decodedId = remember(id) { Uri.decode(id) }
+                                    val decodedTitle = remember(title) { Uri.decode(title) }
+                                    CollectionScreen(
+                                        source = runtime.crateSource,
+                                        kind = kind,
+                                        id = decodedId,
+                                        title = decodedTitle,
+                                        onBack = { navController.navigateUp() },
+                                        onPlay = ::play,
+                                        toast = toast,
+                                        env = env,
+                                        bookmarks = runtime.bookmarks,
+                                        paletteSource = runtime.paletteSource,
+                                    )
+                                }
+                                composable(TsfRoutes.LIKED) {
+                                    val favorites = remember { runtime.store.getFavorites() }
+                                    CollectionScreen(
+                                        source = runtime.crateSource,
+                                        kind = CollectionKind.SEARCH,
+                                        id = "liked",
+                                        title = "LIKED",
+                                        onBack = { navController.navigateUp() },
+                                        onPlay = ::play,
+                                        toast = toast,
+                                        env = env,
+                                        bookmarks = runtime.bookmarks,
+                                        paletteSource = runtime.paletteSource,
+                                        initialCollection = Collection(
+                                            id = "liked",
+                                            title = "LIKED",
+                                            artwork = "",
+                                            subtitle = "YOUR FAVORITES",
+                                            kind = null,
+                                        ),
+                                        initialTracks = favorites,
+                                    )
+                                }
+                                composable(TsfRoutes.PLAYER) {
+                                    PlayerScreen(
+                                        env = env,
+                                        memoryService = runtime.memoryService,
+                                        onDismiss = { navController.navigateUp() },
+                                        paletteSource = runtime.paletteSource,
+                                        bookmarks = runtime.bookmarks,
+                                        toast = toast,
+                                        onShare = { text ->
+                                            toast.show(text.take(80))
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
+                    // F7 provider order: toast above every screen + player.
+                    ToastHost(controller = toast, modifier = Modifier.testTag("app-toast-host"))
+                    AppWhatsNewOnboardingGate(runtime = runtime, toast = toast)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TabGlyph(
-    tab: TsfTab,
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val unit = size.minDimension / 20f
-        val stroke = Stroke(width = 1.9f * unit, cap = StrokeCap.Round)
-        fun p(x: Float, y: Float) = Offset(x * unit, y * unit)
-        when (tab) {
-            TsfTab.HOME -> {
-                val path = Path().apply {
-                    moveTo(3f * unit, 10.5f * unit)
-                    lineTo(10f * unit, 3.5f * unit)
-                    lineTo(17f * unit, 10.5f * unit)
-                    moveTo(5f * unit, 9f * unit)
-                    lineTo(5f * unit, 17f * unit)
-                    lineTo(15f * unit, 17f * unit)
-                    lineTo(15f * unit, 9f * unit)
-                }
-                drawPath(path = path, color = tint, style = stroke)
-            }
-            TsfTab.SEARCH -> {
-                drawCircle(
-                    color = tint,
-                    radius = 5.5f * unit,
-                    center = p(8.5f, 8.5f),
-                    style = stroke,
-                )
-                drawLine(
-                    color = tint,
-                    start = p(12.5f, 12.5f),
-                    end = p(17f, 17f),
-                    strokeWidth = stroke.width,
-                    cap = StrokeCap.Round,
-                )
-            }
-            TsfTab.LIBRARY -> {
-                drawLine(tint, p(5f, 4f), p(5f, 17f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(tint, p(10f, 4f), p(10f, 17f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(tint, p(15f, 4f), p(15f, 17f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            }
-            TsfTab.WIRE -> {
-                val star = Path().apply {
-                    moveTo(10f * unit, 2.5f * unit)
-                    lineTo(12.2f * unit, 7.8f * unit)
-                    lineTo(17.5f * unit, 10f * unit)
-                    lineTo(12.2f * unit, 12.2f * unit)
-                    lineTo(10f * unit, 17.5f * unit)
-                    lineTo(7.8f * unit, 12.2f * unit)
-                    lineTo(2.5f * unit, 10f * unit)
-                    lineTo(7.8f * unit, 7.8f * unit)
-                    close()
-                }
-                drawPath(path = star, color = tint, style = stroke)
             }
         }
     }

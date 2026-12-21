@@ -3,19 +3,58 @@ package com.tsf.music
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Looper
+import com.tsf.music.core.audio.ControllerDeps
+import com.tsf.music.core.audio.DebouncedQueueSaver
+import com.tsf.music.core.audio.EventLedgerPlayerBridge
+import com.tsf.music.core.audio.HiddenPoWebViewHost
+import com.tsf.music.core.audio.Media3AudioEngine
+import com.tsf.music.core.audio.PlaybackServiceCore
+import com.tsf.music.core.audio.PlayerControllerCore
+import com.tsf.music.core.audio.ServiceDeps
+import com.tsf.music.core.audio.createAndroidQueueSaver
+import com.tsf.music.core.audio.restorePersistedQueue
 import com.tsf.music.core.database.AndroidSqliteDriver
 import com.tsf.music.core.database.AppContentDb
 import com.tsf.music.core.database.ContentStore
 import com.tsf.music.core.database.ContentStoreImpl
+import com.tsf.music.core.database.DatabaseRuntime
 import com.tsf.music.core.database.DownloadManager
 import com.tsf.music.core.database.KeyValueStore
+import com.tsf.music.core.database.MindbeatDb
 import com.tsf.music.core.database.OkHttpDownloadHttp
 import com.tsf.music.core.database.TsfStore
+import com.tsf.music.core.mindbeat.BanditStore
+import com.tsf.music.core.mindbeat.EventLedger
+import com.tsf.music.core.mindbeat.ListenRecord
+import com.tsf.music.core.mindbeat.MindbeatKillSwitch
+import com.tsf.music.core.mindbeat.SessionBrain
+import com.tsf.music.core.mindbeat.SurfaceCtx
+import com.tsf.music.core.mindbeat.TasteProfile
+import com.tsf.music.core.mindbeat.buildRadioV2
+import com.tsf.music.core.mindbeat.buildShuffleRecs
+import com.tsf.music.core.mindbeat.deferProfileRebuild
+import com.tsf.music.core.mindbeat.emptyProfile
+import com.tsf.music.core.mindbeat.legacyRadio
+import com.tsf.music.core.mindbeat.loadProfileSnapshot
+import com.tsf.music.core.network.CipherCacheDeps
 import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.network.NetworkState
+import com.tsf.music.core.network.YtPoTokenBridge
 import com.tsf.music.core.network.networkStateProvider
 import com.tsf.music.core.network.refreshNetworkKind
+import com.tsf.music.feature.core.library.MemoryTagsService
+import com.tsf.music.feature.core.player.BookmarkService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Real Android KV backend — SharedPreferences, not a test double. */
 class AndroidKeyValueStore(context: Context) : KeyValueStore {
@@ -25,32 +64,162 @@ class AndroidKeyValueStore(context: Context) : KeyValueStore {
     @Synchronized override fun remove(key: String) { prefs.edit().remove(key).apply() }
 }
 
+/** YT cipher cache persisted through the shared app KV file (A24 RAM→KV→fetch order). */
+private class AppCipherCacheDeps(private val kv: KeyValueStore) : CipherCacheDeps {
+    override suspend fun getRaw(key: String): String? = kv.get(key)
+    override suspend fun setRaw(key: String, value: String) = kv.set(key, value)
+    override fun now(): Long = System.currentTimeMillis()
+}
+
+/** Volatile kill-switch flag shared by the non-suspend seams (search/bridge). */
+class BrainFlag {
+    @Volatile var disabled: Boolean = false
+}
+
+/** The real audio stack over the Media3 engine + ledger bridge. */
+class AudioGraph(
+    val engine: Media3AudioEngine,
+    val bridge: EventLedgerPlayerBridge,
+    val controller: PlayerControllerCore,
+    val serviceCore: PlaybackServiceCore,
+    val queueSaver: DebouncedQueueSaver,
+)
+
 /**
- * P0 #3 — the single app-owned graph. It installs the real Android SQLite
- * driver, creates the real store/content/download facades and wires a real
- * ConnectivityManager network-state provider. Nothing here is a mock, and
- * no shipped path swaps in an in-memory backend.
+ * The single app-owned production graph (Wave 7 / issues #24 + #9).
+ *
+ * It installs the real Android SQLite driver, creates the real store/content/
+ * download facades, the real MINDBEAT ledger (events, listens, KV through the
+ * fixed typed codec), the stateful bandit, the session brain, the trust
+ * profile snapshot, the real search engine deps, the Media3 audio engine with
+ * its ledger bridge, the foreground-capable playback service core and the
+ * hidden PO-token WebView host — nothing in here is a mock, and no shipped
+ * path swaps in an in-memory backend.
  */
 object TsfContainer {
+
     class Runtime(
+        val appContext: Context,
         val store: TsfStore,
         val content: ContentStore,
         val downloads: DownloadManager,
-    )
+        val kv: KeyValueStore,
+        val contentDb: AppContentDb,
+        val ledgerStore: SqliteLedgerStore,
+        val ledger: EventLedger,
+        val bandit: BanditStore,
+        val killSwitch: MindbeatKillSwitch,
+        val brainFlag: BrainFlag,
+        val session: SessionBrain,
+        val profile: MutableStateFlow<TasteProfile>,
+        val catalog: AppCatalogApi,
+        val searchDeps: AppSearchDeps,
+        val audio: AudioGraph,
+        val playback: AppPlaybackEnv,
+        val memoryService: MemoryTagsService,
+        val bookmarks: BookmarkService,
+        val paletteSource: AppPaletteSource,
+        val imageLoader: AppImageLoader,
+        val aiImageLoader: AppAiImageLoader,
+        val genreImageLoader: AppGenreImageLoader,
+        val homeSource: AppHomeSource,
+        val searchSource: AppSearchSource,
+        val librarySource: AppLibrarySource,
+        val crateSource: AppCrateSource,
+        val scope: CoroutineScope,
+    ) {
+        var brainDisabled: Boolean
+            get() = brainFlag.disabled
+            set(value) { brainFlag.disabled = value }
+
+        fun now(): Long = System.currentTimeMillis()
+
+        /** Session push keeps the brain warm whenever a listen finalizes. */
+        fun pushListen(listen: ListenRecord) {
+            session.push(listen)
+        }
+
+        fun currentProfile(): TasteProfile = profile.value
+
+        /** Fresh surface context for every recommendation surface call. */
+        fun surfaceCtx(
+            listens: List<ListenRecord> = emptyList(),
+        ): SurfaceCtx = SurfaceCtx(
+            api = catalog,
+            profile = profile.value,
+            session = session.state,
+            now = now(),
+            listens = listens,
+            disabled = brainFlag.disabled,
+        )
+
+        private val warmLock = Mutex()
+        private val warmed = AtomicBoolean(false)
+
+        /**
+         * Idempotent boot: ledger recovery + compaction, kill-switch hydrate,
+         * bandit hydrate, profile snapshot restore, deferred full rebuild and
+         * the forced network-kind refresh (A47).
+         */
+        suspend fun warmUp() = warmLock.withLock {
+            if (!warmed.get()) {
+                ledger.init()
+                brainDisabled = killSwitch.hydrate()
+                bandit.hydrate()
+                profile.value = loadProfileSnapshot(ledgerStore, now())
+                warmed.set(true)
+            }
+            refreshNetworkKind(force = true)
+            // Full rebuild runs off the boot path and persists the new snapshot.
+            deferProfileRebuild(ledgerStore, scope, now()) { rebuilt ->
+                profile.value = rebuilt
+            }
+        }
+
+        /** A47 — real boot refresh with force=true (player setup seam). */
+        suspend fun refreshAtBoot() {
+            warmUp()
+        }
+
+        /** Trust data control: toggle the persisted intelligence kill switch. */
+        suspend fun setIntelligenceEnabled(enabled: Boolean) {
+            killSwitch.setDisabled(!enabled)
+            brainDisabled = !enabled
+        }
+    }
 
     @Volatile private var instance: Runtime? = null
+    @Volatile private var poBridge: YtPoTokenBridge? = null
 
     @Synchronized
     fun init(context: Context): Runtime {
         instance?.let { return it } // idempotent: never leak a second DB graph
         AndroidSqliteDriver.install()
         val app = context.applicationContext
-        val store = TsfStore(AndroidKeyValueStore(app))
-        val content = ContentStoreImpl(
-            AppContentDb(File(app.filesDir, "appcontent.db").absolutePath),
-        )
+        val kv = AndroidKeyValueStore(app)
+        val store = TsfStore(kv)
+        val contentDb = AppContentDb(File(app.filesDir, "appcontent.db").absolutePath)
+        val content = ContentStoreImpl(contentDb)
         val downloads = DownloadManager(app.filesDir.absolutePath, store, OkHttpDownloadHttp())
 
+        // ── MINDBEAT ledger (the issue-#64-fixed KV codec ships here) ──────
+        val mindbeatDb = MindbeatDb(File(app.filesDir, "mindbeat.db").absolutePath)
+        val ledgerStore = SqliteLedgerStore(mindbeatDb)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ledger = EventLedger(
+            store = ledgerStore,
+            onFailure = { stage, t -> DatabaseRuntime.degraded("ledger.$stage", t) },
+        )
+        val bandit = BanditStore(SqliteBanditKV(mindbeatDb))
+        val brainFlag = BrainFlag()
+        val killSwitch = MindbeatKillSwitch(
+            store = ledgerStore,
+            onDisabled = { scope.launch { bandit.cancelPendingWrites() } },
+        )
+        val session = SessionBrain(System.currentTimeMillis())
+        val profile = MutableStateFlow(emptyProfile(System.currentTimeMillis()))
+
+        // ── Network seams: real connectivity + cipher cache + data saver ──
         val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         networkStateProvider = {
             val active = manager.activeNetwork
@@ -65,16 +234,134 @@ object TsfContainer {
             NetworkState(type)
         }
         NetworkRuntime.dataSaverActive = store.getDataSaver()
+        NetworkRuntime.cipherCacheDeps = AppCipherCacheDeps(kv)
 
-        val runtime = Runtime(store, content, downloads)
+        // ── Real audio stack: Media3 engine + ledger bridge + controller ──
+        val catalog = AppCatalogApi()
+        fun liveSurfaceCtx(): SurfaceCtx = SurfaceCtx(
+            api = catalog,
+            profile = profile.value,
+            session = session.state,
+            now = System.currentTimeMillis(),
+            listens = emptyList(),
+            disabled = brainFlag.disabled,
+        )
+        val bridge = EventLedgerPlayerBridge(
+            ledger = ledger,
+            radioProvider = { seed, count -> buildRadioV2(liveSurfaceCtx(), seed, count) },
+            legacyRadioProvider = { seed, count -> legacyRadio(catalog, seed, count) },
+            shuffleProvider = { upcoming, _ -> buildShuffleRecs(liveSurfaceCtx(), upcoming) },
+        )
+        val engine = Media3AudioEngine(
+            context = app,
+            crossfadeSecondsProvider = { store.getCrossfadeSeconds() },
+        )
+        val queueSaver = createAndroidQueueSaver(kv, scope)
+        val controller = PlayerControllerCore(
+            engine = engine,
+            deps = ControllerDeps(
+                store = store,
+                bridge = bridge,
+                loadPersistedQueue = { restorePersistedQueue(kv) },
+                getDownloadIndex = { store.getDownloadIndex() },
+                onQueueChanged = { queue, activeId -> queueSaver.save(queue, activeId) },
+                recommendations = { upcoming, _ -> buildShuffleRecs(liveSurfaceCtx(), upcoming) },
+            ),
+            scope = scope,
+        )
+        val serviceCore = PlaybackServiceCore(
+            engine = engine,
+            deps = ServiceDeps(store = store, bridge = bridge),
+        )
+        val audio = AudioGraph(engine, bridge, controller, serviceCore, queueSaver)
+
+        // ── Search engine deps over the real ledger + store + profile ────
+        val searchDeps = AppSearchDeps(store, ledger, ledgerStore, profile, session, brainFlag)
+
+        val playback = AppPlaybackEnv(
+            appContext = app,
+            store = store,
+            kv = kv,
+            content = content,
+            downloads = downloads,
+            brainFlag = brainFlag,
+            killSwitch = killSwitch,
+            audio = audio,
+            profile = profile,
+            session = session,
+            catalog = catalog,
+        )
+        val homeSource = AppHomeSource(store, catalog, profile, session, brainFlag)
+        val searchSource = AppSearchSource(store, searchDeps, catalog, session, brainFlag)
+        val librarySource = AppLibrarySource(store, ledger)
+        val crateSource = AppCrateSource(store, downloads, ledger)
+        val memoryService = MemoryTagsService(AppMemoryTagsStore(content))
+        val bookmarksService = BookmarkService(AppBookmarksStore(content, kv))
+        val paletteSource = AppPaletteSource(AppArtworkDecoder())
+        val imageLoader = AppImageLoader()
+        val aiImageLoader = AppAiImageLoader()
+        val genreImageLoader = AppGenreImageLoader()
+
+        val runtime = Runtime(
+            appContext = app,
+            store = store,
+            content = content,
+            downloads = downloads,
+            kv = kv,
+            contentDb = contentDb,
+            ledgerStore = ledgerStore,
+            ledger = ledger,
+            bandit = bandit,
+            killSwitch = killSwitch,
+            brainFlag = brainFlag,
+            session = session,
+            profile = profile,
+            catalog = catalog,
+            searchDeps = searchDeps,
+            audio = audio,
+            playback = playback,
+            memoryService = memoryService,
+            bookmarks = bookmarksService,
+            paletteSource = paletteSource,
+            imageLoader = imageLoader,
+            aiImageLoader = aiImageLoader,
+            genreImageLoader = genreImageLoader,
+            homeSource = homeSource,
+            searchSource = searchSource,
+            librarySource = librarySource,
+            crateSource = crateSource,
+            scope = scope,
+        )
+        homeSource.bind(runtime)
+        searchSource.bind(runtime)
+        crateSource.bind(runtime)
+        playback.bind(runtime)
+
+        // A33: hidden PO-token WebView host + bridge installed at app boot
+        // (main thread only — WebView creation is a UI-thread operation).
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            installPoHost(app)
+        }
+
         instance = runtime
         return runtime
     }
 
+    private fun installPoHost(app: Context) {
+        if (poBridge != null) return
+        val host = HiddenPoWebViewHost(app)
+        val bridge = YtPoTokenBridge(host)
+        bridge.install()
+        poBridge = bridge
+    }
+
     fun get(): Runtime = instance ?: error("TsfContainer.init() must be called first")
 
-    /** A47 — real boot refresh with force=true (player setup seam). */
-    suspend fun refreshAtBoot() {
-        refreshNetworkKind(force = true)
+    /** Test/lifecycle seam: detach the process-wide singletons (never in prod flow). */
+    internal fun resetForTests() {
+        instance?.scope?.cancel()
+        poBridge?.uninstall()
+        poBridge = null
+        instance = null
     }
 }
