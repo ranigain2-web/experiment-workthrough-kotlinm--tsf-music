@@ -72,6 +72,7 @@ MAX_CHAIN="${MAX_CHAIN_VAR:-8}"
 BUDGET_MINUTES="${OPENCODE_BUDGET_MINUTES:-105}"
 REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-$DEFAULT_MODEL}"
 COOLDOWN_SECONDS="${CHAIN_COOLDOWN_SECONDS:-480}"
+DRAIN_LEVEL_INPUT="${DRAIN_LEVEL_INPUT:-P2}"
 [[ "$CHAIN_DEPTH" =~ ^[0-9]+$ ]] || CHAIN_DEPTH=0
 [[ "$MAX_CHAIN" =~ ^[0-9]+$ ]] || MAX_CHAIN=8
 [[ "$BUDGET_MINUTES" =~ ^[0-9]+$ ]] || BUDGET_MINUTES=105
@@ -101,8 +102,13 @@ print(count)
 PY
 )" || exit 2
 if [ "$OPEN_WAVES" = "0" ] && [ "$FORCE_RUN" != "true" ]; then
-  echo "::notice::All waves are complete; worker skipped."
-  exit 0
+  LANE_DRAIN_ISSUES="$(count_open_drain_issues "$ISSUE_LABEL" "${DRAIN_LEVEL_INPUT:-P2}")"
+  if [ "$LANE_DRAIN_ISSUES" = "0" ]; then
+    echo "::notice::All waves complete and 0 open drain issues for ${LANE_ID} (level ${DRAIN_LEVEL_INPUT:-P2}); worker skipped."
+    exit 0
+  fi
+  LANE_DRAIN_NUMBERS="$(drain_issue_numbers "$ISSUE_LABEL" "${DRAIN_LEVEL_INPUT:-P2}")"
+  echo "::notice::Wave tracker is complete but lane ${LANE_ID} still has ${LANE_DRAIN_ISSUES} open drain issue(s) (${LANE_DRAIN_NUMBERS:-unknown}); waking in Issue-Drain Mode."
 fi
 
 for label in "P0-blocker" "P1-bug" "$ISSUE_LABEL" "opencode-builder"; do
@@ -195,24 +201,28 @@ BASE_COMMIT="$(git merge-base HEAD "origin/${LANE_BRANCH}" 2>/dev/null || git me
 echo "INITIAL_HEAD=${INITIAL_HEAD}"
 echo "BASE_COMMIT=${BASE_COMMIT}"
 
-# --- Lane-completion short-circuit (Upgrade 1) -------------------------------
-# Exit with 0 LLM calls when every target slice of this lane is already 100%
-# covered by passing JUnit evidence AND the lane has zero open P0-blocker /
-# P1-bug issues. The check runs on the synced lane branch (integration tip +
-# lane work), so a lane that already pushed its final green slice is never
-# re-opened for quota-burning no-op sessions. Fresh Gradle evidence is
-# generated first (deterministic build, still 0 LLM calls) because a clean
-# CI checkout has no build/test-results XML yet. Fail-open (run the lane) on
-# any tooling error: a broken check must never mask real lane work.
+# --- Lane-completion short-circuit (drain-aware) ------------------------------
+# Exit with 0 LLM calls ONLY when BOTH hold:
+#   (a) every target slice of this lane is 100% covered by passing JUnit
+#       evidence (fresh Gradle evidence is generated first because a clean CI
+#       checkout has no test-results XML yet), and
+#   (b) the lane has zero open drain issues at FACTORY_DRAIN_LEVEL (default
+#       P2 — so open lane P2-gaps like #62/#63/#90 keep the lane awake).
+# The -1 sentinel (gh unavailable/errored) or any non-zero count keeps the
+# lane running — fail-open, never a false "complete". Slice coverage failures
+# still mean "run" because a real violation may exist for this lane to fix.
 if [ "$FORCE_RUN" != "true" ]; then
+  LANE_DRAIN_LEVEL="${DRAIN_LEVEL_INPUT:-P2}"
+  LANE_DRAIN_ISSUES="$(count_open_drain_issues "$ISSUE_LABEL" "$LANE_DRAIN_LEVEL")"
+  if [ "$LANE_DRAIN_ISSUES" = "-1" ]; then
+    LANE_DRAIN_ISSUES="unknown"
+  fi
   LANE_CHECK_JSON="/tmp/lane-check-${LANE_ID}-${RUN_ID}.json"
   LANE_CHECK_LOG="/tmp/lane-check-${LANE_ID}-${RUN_ID}.gradle.log"
   (cd native && ./gradlew testDebugUnitTest --no-daemon --quiet --console=plain) > "$LANE_CHECK_LOG" 2>&1
   LANE_CHECK_GRC=$?
   if [ "$LANE_CHECK_GRC" -eq 0 ] && python3 .github/scripts/verify_invariants.py --report-json "$LANE_CHECK_JSON" > "/tmp/lane-check-${LANE_ID}-${RUN_ID}.verify.log" 2>&1; then
-    OPEN_P0P1_COUNT="$(gh issue list --state open --label "P0-blocker" --label "$ISSUE_LABEL" --json number --limit 100 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo unknown)"
-    OPEN_P1_COUNT="$(gh issue list --state open --label "P1-bug" --label "$ISSUE_LABEL" --json number --limit 100 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo unknown)"
-    LANE_COMPLETE="$(python3 - "$LANE_CHECK_JSON" "$TARGET_SLICES" "$OPEN_P0P1_COUNT" "$OPEN_P1_COUNT" <<'PY'
+    LANE_COMPLETE="$(python3 - "$LANE_CHECK_JSON" "$TARGET_SLICES" "$LANE_DRAIN_ISSUES" <<'PY'
 import json
 import re
 import sys
@@ -220,14 +230,14 @@ import sys
 try:
     report = json.loads(open(sys.argv[1], encoding="utf-8").read())
     target_slices = [s for s in sys.argv[2].split() if s]
-    p0_count = sys.argv[3]
-    p1_count = sys.argv[4]
+    drain_issues = sys.argv[3]
     verified = set(report["junit"]["verified_ids"])
     if report["junit"]["failed"] > 0 or report["junit"]["total"] == 0:
-        print("no")
+        print("no red-suite")
         sys.exit(0)
-    if p0_count == "unknown" or p1_count == "unknown" or int(p0_count) + int(p1_count) > 0:
-        print("no")
+    # Unknown drain state (gh errored): fail open — keep the lane running.
+    if drain_issues == "unknown" or drain_issues != "0":
+        print("no open-drain-issues")
         sys.exit(0)
     doc = open("docs/native-port/INVARIANTS.md", encoding="utf-8", errors="ignore").read()
     canonical = set(re.findall(r"^\s*-\s+([A-G]\d+)\s*[·\-:]", doc, flags=re.M))
@@ -236,20 +246,27 @@ try:
         done = sum(1 for i in verified if i.startswith(slice_id))
         total = sum(1 for i in canonical if i.startswith(slice_id))
         if total == 0 or done < total:
-            print("no")
+            print(f"no slice-{slice_id}-{done}/{total}")
             sys.exit(0)
         slices_done.append(f"{slice_id}:{done}/{total}")
     print("yes " + " ".join(slices_done))
 except Exception:
-    print("no")
+    print("no exception")
 PY
-)" || LANE_COMPLETE="no"
+)" || LANE_COMPLETE="no exception"
     if [[ "$LANE_COMPLETE" == yes* ]]; then
-      echo "::notice::Lane ${LANE_ID} is 100% complete with 0 open P0/P1 issues — exiting cleanly with 0 LLM calls. (${LANE_COMPLETE#yes })"
-      append_step_summary "OpenCode lane ${LANE_ID}" "skipped-complete" "$LANE_BRANCH" "All target slices at 100% (${TARGET_SLICES// /,}); 0 open P0/P1 issues"
+      echo "::notice::Lane ${LANE_ID} is 100% complete with 0 open drain issues (level ${LANE_DRAIN_LEVEL}) — exiting cleanly with 0 LLM calls. (${LANE_COMPLETE#yes })"
+      append_step_summary "OpenCode lane ${LANE_ID}" "skipped-complete" "$LANE_BRANCH" "All target slices at 100% (${TARGET_SLICES// /,}); 0 open drain issues at ${LANE_DRAIN_LEVEL}"
       exit 0
     else
-      echo "Lane ${LANE_ID} not yet complete (coverage check said: ${LANE_COMPLETE}); continuing."
+      LANE_DRAIN_NUMBERS="$(drain_issue_numbers "$ISSUE_LABEL" "$LANE_DRAIN_LEVEL")"
+      if [ "$LANE_DRAIN_ISSUES" = "unknown" ] || [ "$LANE_DRAIN_NUMBERS" = "#gh-error" ]; then
+        echo "::notice::Lane ${LANE_ID} not safely stoppable (coverage check: ${LANE_COMPLETE}; drain count ${LANE_DRAIN_ISSUES}); waking in Issue-Drain Mode at level ${LANE_DRAIN_LEVEL}."
+        append_step_summary "OpenCode lane ${LANE_ID}" "drain-woke" "$LANE_BRANCH" "Slices 100% but drain state unverified (gh error); running. Coverage check: ${LANE_COMPLETE}"
+      else
+        echo "::notice::Lane ${LANE_ID} slices already 100% but ${LANE_DRAIN_ISSUES} open drain issue(s) remain (${LANE_DRAIN_NUMBERS:-none}); waking in Issue-Drain Mode at level ${LANE_DRAIN_LEVEL}."
+        append_step_summary "OpenCode lane ${LANE_ID}" "drain-woke" "$LANE_BRANCH" "Slices 100% but ${LANE_DRAIN_ISSUES} open drain issues at ${LANE_DRAIN_LEVEL}: ${LANE_DRAIN_NUMBERS:-none}"
+      fi
     fi
   else
     echo "Lane-completion precheck did not pass cleanly (Gradle=${LANE_CHECK_GRC}); continuing — a real violation may exist for this lane to fix."
@@ -506,7 +523,7 @@ else
     if ! GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-worker.yml \
       --ref "$INTEGRATION_BRANCH" \
       -f lane="$LANE_ID" -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
-      -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
+      -f chain_depth="$NEXT_DEPTH" -f force_run=false -f drain_level="${DRAIN_LEVEL_INPUT:-P2}"; then
       echo "::warning::Unable to chain the next worker run."
     fi
   else

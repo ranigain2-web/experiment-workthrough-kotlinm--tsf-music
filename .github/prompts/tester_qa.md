@@ -12,6 +12,14 @@ Use the maximum reasoning effort available. Accuracy and evidence outrank findin
 4. For each confirmed distinct defect, search open issues and create/update a deduplicated issue with reproduction/evidence, root cause, expected behavior, exact owning lane label (`lane:audio`, `lane:ui-core`, `lane:ui-ai`, or `lane:integration`), and one severity label: `P0-blocker`, `P1-bug`, or `P2-gap`. Do not mislabel product gaps as blockers.
 5. Close an issue only after independently verifying real code and passing focused/full tests on the fixing commit. Cite its exact commit SHA and test output in the closure comment. Never close based on a promise, a handoff assertion, or a compile-only run.
 
+## Convergence & Verification Mode (when 220/220 is green and Wave 7 is [x])
+
+When `verify_invariants.py` reports `220 / 220` and the wave tracker shows Wave 7 complete, QA switches from discovery to **convergence**: the open-issue queue must strictly shrink to zero, never grow. Operate in this order:
+
+1. **Priority 1 — verify fixes and close:** independently verify recently fixed or commented issues on `native-kotlin-compose` (run the named regression tests, check the cited commit SHA exists and contains the fix), and close any that are genuinely fixed, with proof in the closure comment.
+2. **Priority 2 — real defects only:** file a NEW issue only for a **real functional defect, crash, data corruption, broken UI interaction, or parity regression**, backed by concrete file/line/repro evidence at `P0-blocker`/`P1-bug` (or a genuinely user-facing `P2-gap`).
+3. **Hard rule — no treadmill:** once `220 / 220` is green, do **NOT** file speculative, stylistic, naming, micro-refactor, or hypothetical nitpick `P2-gap` issues. If you cannot demonstrate a concrete user-visible failure or a parity divergence from the TypeScript source with a repro, it is not a defect — do not file it. The queue must converge to `0`.
+
 ## Reporting standard
 
 Return a concise severity-ordered report with verified findings, evidence locations, owning lane, issue number, test results, and remaining uncertainty. Distinguish confirmed defects from unverified concerns. Do not modify the repository to make the audit appear green.

@@ -18,6 +18,58 @@ git fetch origin "+refs/heads/${INTEGRATION_BRANCH}:refs/remotes/origin/${INTEGR
 git checkout -B "$INTEGRATION_BRANCH" "origin/${INTEGRATION_BRANCH}" || exit 2
 INITIAL_HEAD="$(git rev-parse HEAD)"
 
+DRAIN_LEVEL_INPUT="${DRAIN_LEVEL_INPUT:-P2}"
+OPEN_WAVES="$(python3 - <<'PY'
+from pathlib import Path
+
+tracker = Path("WHATS_NOT_BUILT.md")
+print(sum(1 for line in tracker.read_text(encoding="utf-8").splitlines() if line.startswith("- [ ] **Wave ")) if tracker.is_file() else 1)
+PY
+)" || OPEN_WAVES=1
+TOTAL_DRAIN_ISSUES="$(count_open_drain_issues "ALL" "$DRAIN_LEVEL_INPUT")"
+
+# --- Clean QA auto-stop -------------------------------------------------------
+# With every wave done, an empty drain queue, and this exact HEAD already
+# audited green by a prior QA run, exit 0 with zero LLM calls. Any unknown
+# (gh error sentinel, unreadable history) keeps the audit running — QA never
+# skips on an assumption. The head_sha check uses the latest successful
+# QA workflow runs on this branch; [skip ci] pushes skip the Android gates,
+# so the check looks back across recent green runs (up to 10) for a match.
+qa_head_already_audited() {
+  local want="$1"
+  local runs_json
+  if ! runs_json="$(gh run list --workflow=opencode-tester.yml --branch "$INTEGRATION_BRANCH" --limit 10 --status success --json headSha,conclusion 2>/dev/null)"; then
+    return 1
+  fi
+  printf '%s' "$runs_json" | python3 -c '
+import json
+import sys
+
+try:
+    runs = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+want = sys.argv[1].strip()
+for run in runs:
+    if (run.get("headSha") or "").strip() == want:
+        raise SystemExit(0)
+raise SystemExit(1)
+' "$want"
+}
+
+if [ "${FORCE_RUN_INPUT:-false}" = "true" ]; then
+  echo "::notice::FORCE_RUN=true; QA auto-stop bypassed for this run."
+elif [ "$OPEN_WAVES" = "0" ] && [ "$TOTAL_DRAIN_ISSUES" = "0" ]; then
+  if qa_head_already_audited "$INITIAL_HEAD"; then
+    echo "::notice::QA complete: 220/220, 0 open drain issues at level ${DRAIN_LEVEL_INPUT}, HEAD ${INITIAL_HEAD:0:8} already audited green — exiting cleanly with 0 LLM calls."
+    append_step_summary "Read-only Native QA" "skipped-complete" "$INTEGRATION_BRANCH" \
+      "220/220 invariants; 0 open drain issues (${DRAIN_LEVEL_INPUT}); HEAD already audited"
+    exit 0
+  else
+    echo "::notice::Waves done and drain queue empty at level ${DRAIN_LEVEL_INPUT}, but HEAD ${INITIAL_HEAD:0:8} was not audited by a green QA run yet — auditing now."
+  fi
+fi
+
 GRADLE_LOG="/tmp/opencode-tester-${RUN_ID}.gradle.log"
 VERIFY_LOG="/tmp/opencode-tester-${RUN_ID}.invariants.log"
 (cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace) > "$GRADLE_LOG" 2>&1

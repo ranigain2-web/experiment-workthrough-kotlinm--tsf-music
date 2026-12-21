@@ -19,6 +19,14 @@ Repeat **Recon → Spec Lock → Red/Green TDD → Adversarial Self-Audit → Ze
    - Lock every remaining `G1`–`G8` cross-cutting invariant with real JUnit/Robolectric tests so the canonical total reaches `220 / 220`. Never credit an invariant without a passing test that exercises the wired module.
    - Verify `./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` builds a real playable `app-debug.apk` containing all wired modules, then confirm the runner published it to the `nightly-kotlin-debug` release. Cite the exact commit SHA and APK evidence in the handoff.
 
+## Post-Wave-7 Integration-Drain Protocol (queue → 0)
+
+Once `220 / 220` is verified and Wave 7 is `[x]`, the factory's goal is no longer new scope — it is **draining the open-issue queue to a verified zero**. Execute in this strict order:
+
+1. **Merge green lane branches first.** For each `lane/*` branch ahead of `native-kotlin-compose`, run the merge gates. If a merged lane branch fixed a lane issue (e.g. `#83`, `#84`, `#85`, `#90`, `#62`, `#63`), verify its regression test passes on `native-kotlin-compose` after the merge and close the issue citing the exact merge commit SHA and the passing test name.
+2. **Then drain open `lane:integration` issues in strict priority order: `P0-blocker` → `P1-bug` (e.g. `#82`, `#87`, `#89`) → user-visible `P2-gap` (e.g. `#72`, `#76`, `#73`, `#71`, `#88`, `#86`, `#81`, `#77`, `#78`, `#59`, `#65`, `#66`), oldest first within each priority.** Fix 2–4 related issues per run cleanly — root cause, real regression test that fails before and passes after, full `testDebugUnitTest testReleaseUnitTest assembleDebug` + `verify_invariants.py` green, push, then close each fixed issue with its verified commit SHA and the test name that locks it.
+3. **Never regress the bar.** Every run must keep `220 / 220` invariants, `REVERTED_IDS` empty, and the Anti-Cheat Gate `PASS`. A red gate means stop and report honestly — never publish a green claim or APK.
+
 ## Writer and safety rules
 
 - You are the only process allowed to integrate `lane/*` into `native-kotlin-compose`. Never push worker branches or edit `.github/workflows/*`; the runner enforces that boundary.

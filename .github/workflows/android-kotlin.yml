@@ -1,11 +1,21 @@
 name: Android Kotlin (Native)
 
+# The ONE canonical APK publisher for the `nightly-kotlin-debug` release.
+# Every push to native-kotlin-compose that touches native code, and every
+# workflow_dispatch, builds fresh and publishes BOTH asset names
+# (`app-debug.apk` and `tsf-music-kotlin-debug.apk`) from the EXACT SAME
+# build in a single step, so the two names can never drift into mismatched
+# twins. No other workflow/script uploads to this release any more (the
+# orchestrator/builder now dispatch this workflow instead of uploading).
 on:
   workflow_dispatch:
   push:
     branches: [native-kotlin-compose]
     paths:
       - 'native/**'
+      - 'app.json'
+      - 'WHATS_NOT_BUILT.md'
+      - 'docs/native-port/**'
       - '.github/workflows/android-kotlin.yml'
     tags: ['v6*']
 
@@ -51,13 +61,18 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests & build debug APK
+      - name: Run unit tests, invariant gate & build debug APK
         if: steps.check.outputs.ready == 'true'
         run: |
           export TSF_VERSION_CODE=$((50000 + GITHUB_RUN_NUMBER))
+          set -o pipefail
           chmod +x native/gradlew
           cd native
           ./gradlew testDebugUnitTest assembleDebug --no-daemon
+          # Run the real Anti-Cheat/invariant gate on THIS build and capture
+          # its verbatim output for the release notes. A violation fails the
+          # step, so a red gate can never publish an APK.
+          python3 ../.github/scripts/verify_invariants.py | tee /tmp/inv-report.txt
 
       - name: Publish debug APK to rolling GitHub Release (0 MB artifact storage)
         if: steps.check.outputs.ready == 'true'
@@ -67,20 +82,46 @@ jobs:
           APK_PATH="$(find native/app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
           if [ -z "$APK_PATH" ]; then
             echo "No debug APK found to publish."
-            exit 0
+            exit 1
           fi
+          # Both asset names are byte-identical copies of the ONE fresh build
+          # uploaded in this single step — they can never drift out of sync.
+          cp "$APK_PATH" /tmp/app-debug.apk
           cp "$APK_PATH" /tmp/tsf-music-kotlin-debug.apk
+          SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${SHA:0:8}"
+          STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BYTES="$(stat -c%s /tmp/app-debug.apk)"
+          SHA256="$(sha256sum /tmp/app-debug.apk | cut -d' ' -f1)"
+          # Release notes generated from THIS build's real artifacts — the
+          # exact commit, timestamp, byte size, SHA-256, and the verbatim
+          # verify_invariants.py gate output. Never hardcoded or stale text.
+          {
+            echo "Latest green Kotlin + Jetpack Compose + Media3 debug build from \`native-kotlin-compose\`."
+            echo
+            echo "- **Commit:** \`${SHA}\` (${SHORT_SHA})"
+            echo "- **Built (UTC):** ${STAMP}"
+            echo "- **APK size:** ${BYTES} bytes"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            echo "- **Version code:** ${TSF_VERSION_CODE:-unknown} (run #${GITHUB_RUN_NUMBER})"
+            echo
+            echo "**Invariant gate output (verify_invariants.py, this exact build):**"
+            echo '```text'
+          cat /tmp/inv-report.txt
+            echo '```'
+          } > /tmp/release-notes.md
           TAG="nightly-kotlin-debug"
-          NOTES="Latest green Kotlin + Jetpack Compose + Media3 debug build from \`native-kotlin-compose\` (\`${GITHUB_SHA:0:8}\`, run #${GITHUB_RUN_NUMBER})."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/tsf-music-kotlin-debug.apk --clobber
-            gh release edit "$TAG" --notes "$NOTES" --target native-kotlin-compose
+            # --clobber replaces BOTH names atomically in one step; the two
+            # twins can never come from different builds.
+            gh release upload "$TAG" /tmp/app-debug.apk /tmp/tsf-music-kotlin-debug.apk --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md --target native-kotlin-compose
           else
-            gh release create "$TAG" /tmp/tsf-music-kotlin-debug.apk \
+            gh release create "$TAG" /tmp/app-debug.apk /tmp/tsf-music-kotlin-debug.apk \
               --prerelease \
               --target native-kotlin-compose \
               --title "TSF Music Kotlin Nightly Debug" \
-              --notes "$NOTES"
+              --notes-file /tmp/release-notes.md
           fi
 
       - name: Upload JUnit test reports (3-day retention)

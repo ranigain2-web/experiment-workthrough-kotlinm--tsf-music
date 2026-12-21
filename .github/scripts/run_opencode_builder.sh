@@ -266,31 +266,16 @@ if [ "$AHEAD" -gt 0 ]; then
       else
         PUSH_STATUS="pushed-green"
         echo "=== Pushed green checkpoint cleanly to ${BRANCH} ==="
-        APK_FILE="$(find native/app/build/outputs/apk/debug -maxdepth 2 -type f -name '*.apk' -print -quit 2>/dev/null || true)"
-        if [ -z "$APK_FILE" ]; then
-          APK_STATUS="no-apk-yet"
-        elif cp "$APK_FILE" /tmp/tsf-music-kotlin-debug.apk; then
-          APK_NOTES="Rolling debug APK built by the autonomous Kotlin factory for ${BRANCH}."
-          if gh release view nightly-kotlin-debug >/dev/null 2>&1; then
-            if gh release upload nightly-kotlin-debug /tmp/tsf-music-kotlin-debug.apk --clobber &&
-              gh release edit nightly-kotlin-debug --target "$BRANCH" --notes "$APK_NOTES"; then
-              APK_STATUS="updated"
-            else
-              APK_STATUS="failed"
-              echo "::warning::Failed to update nightly-kotlin-debug release."
-            fi
-          elif gh release create nightly-kotlin-debug /tmp/tsf-music-kotlin-debug.apk \
-            --prerelease --target "$BRANCH" \
-            --title "TSF Music Native Kotlin (Nightly Debug APK)" \
-            --notes "$APK_NOTES"; then
-            APK_STATUS="created"
-          else
-            APK_STATUS="failed"
-            echo "::warning::Failed to create nightly-kotlin-debug release."
-          fi
+        # Single canonical APK publisher (drift fix): this script no longer
+        # uploads to nightly-kotlin-debug itself — that produced a second APK
+        # twin that drifted out of sync with android-kotlin.yml. The push
+        # triggers android-kotlin.yml (the one canonical publisher); dispatch
+        # it explicitly too so a paths-filter miss can never skip the APK.
+        if gh workflow run android-kotlin.yml --ref "$BRANCH"; then
+          APK_STATUS="dispatched-canonical-publisher"
         else
-          APK_STATUS="failed"
-          echo "::warning::Failed to stage debug APK for nightly-kotlin-debug release."
+          APK_STATUS="dispatch-failed (push-trigger still covers it)"
+          echo "::warning::Unable to dispatch android-kotlin.yml; the push-triggered run still covers it."
         fi
       fi
     fi

@@ -207,3 +207,144 @@ append_step_summary() {
     } >> "$GITHUB_STEP_SUMMARY"
   fi
 }
+
+# --- Goal-convergent issue-drain gate (Upgrade: drain mode) ------------------
+# The factory's stop condition is no longer "waves done" — it is "waves done
+# AND the open-issue queue at FACTORY_DRAIN_LEVEL is drained to a verified
+# zero". One shared implementation backs the worker, orchestrator and tester
+# so the three roles can never disagree about when to stop.
+#
+# FACTORY_DRAIN_LEVEL (default P2; valid P0/P1/P2) selects the drain horizon:
+#   P0 → open P0-blocker
+#   P1 → open P0-blocker + P1-bug
+#   P2 → open P0-blocker + P1-bug + P2-gap
+
+# Normalize a drain-level candidate to P0/P1/P2 (anything invalid → P2).
+factory_normalize_drain_level() {
+  local candidate="${1:-P2}"
+  case "$candidate" in
+    P0|P1|P2) echo "$candidate" ;;
+    *) echo "P2" ;;
+  esac
+}
+
+# Count open drain issues for a scope. $1 = scope label ("ALL" for the whole
+# repository, or a lane label such as "lane:audio"); $2 = drain level
+# (defaults to FACTORY_DRAIN_LEVEL, then P2). `gh issue list` applies AND
+# semantics across multiple --label flags, so a lane-scoped severity query
+# returns exactly that lane's issues at that severity. Results are deduplicated
+# by issue number in Python so one issue carrying several labels is never
+# double-counted across severity queries.
+#
+# Echoes the deduplicated count, or the sentinel -1 when gh is missing, the
+# API errored, or any payload is unparseable. Callers MUST treat -1 as
+# "unknown, keep running" — a broken query may never masquerade as "complete".
+count_open_drain_issues() {
+  local scope="${1:-ALL}"
+  local level
+  level="$(factory_normalize_drain_level "${2:-${FACTORY_DRAIN_LEVEL:-P2}}")"
+  local -a severities=("P0-blocker")
+  case "$level" in
+    P1|P2) severities+=("P1-bug") ;;
+  esac
+  if [ "$level" = "P2" ]; then
+    severities+=("P2-gap")
+  fi
+  local -a base=(--state open --json number --limit 200)
+  if [ "$scope" != "ALL" ]; then
+    base+=(--label "$scope")
+  fi
+  local payload="" sev out
+  for sev in "${severities[@]}"; do
+    if out="$(gh issue list "${base[@]}" --label "$sev" 2>/dev/null)"; then
+      payload+="${out}"$'\n'
+    else
+      payload+="__GH_QUERY_FAILED__"$'\n'
+    fi
+  done
+  DRAIN_PAYLOAD="$payload" python3 - <<'PY'
+import json
+import os
+
+payload = os.environ.get("DRAIN_PAYLOAD", "")
+failed = "__GH_QUERY_FAILED__" in payload
+numbers = set()
+for chunk in payload.splitlines():
+    chunk = chunk.strip()
+    if not chunk or chunk == "__GH_QUERY_FAILED__":
+        continue
+    try:
+        for item in json.loads(chunk):
+            numbers.add(int(item["number"]))
+    except Exception:
+        failed = True
+print(-1 if failed else len(numbers))
+PY
+}
+
+# Same queries as count_open_drain_issues, but echoes the sorted issue numbers
+# ("#59 #62 #63") for run logs and step summaries. Empty string when none;
+# "#gh-error" when the count is unavailable.
+drain_issue_numbers() {
+  local scope="${1:-ALL}"
+  local level
+  level="$(factory_normalize_drain_level "${2:-${FACTORY_DRAIN_LEVEL:-P2}}")"
+  local count
+  count="$(count_open_drain_issues "$scope" "$level")"
+  if [ "$count" = "-1" ]; then
+    echo "#gh-error"
+    return 0
+  fi
+  if [ "$count" = "0" ]; then
+    echo ""
+    return 0
+  fi
+  local -a severities=("P0-blocker")
+  case "$level" in
+    P1|P2) severities+=("P1-bug") ;;
+  esac
+  if [ "$level" = "P2" ]; then
+    severities+=("P2-gap")
+  fi
+  local -a base=(--state open --json number --limit 200)
+  if [ "$scope" != "ALL" ]; then
+    base+=(--label "$scope")
+  fi
+  local payload="" sev out
+  for sev in "${severities[@]}"; do
+    if out="$(gh issue list "${base[@]}" --label "$sev" 2>/dev/null)"; then
+      payload+="${out}"$'\n'
+    else
+      payload+="__GH_QUERY_FAILED__"$'\n'
+    fi
+  done
+  DRAIN_PAYLOAD="$payload" python3 - <<'PY'
+import json
+import os
+
+numbers = set()
+for chunk in os.environ.get("DRAIN_PAYLOAD", "").splitlines():
+    chunk = chunk.strip()
+    if not chunk or chunk == "__GH_QUERY_FAILED__":
+        continue
+    try:
+        for item in json.loads(chunk):
+            numbers.add(int(item["number"]))
+    except Exception:
+        continue
+print(" ".join(f"#{n}" for n in sorted(numbers)))
+PY
+}
+
+# Pure stop/run decision shared by every role. Echoes "skip" ONLY for a
+# verified clean state: waves done AND a verified-zero drain count. The -1
+# sentinel (gh unavailable/errored) and any non-zero state echo "run", so the
+# factory fails open — it keeps working when it cannot prove it is done.
+factory_drain_decision() {
+  local open_waves="$1" drain_issues="$2"
+  if [ "$open_waves" = "0" ] && [ "$drain_issues" = "0" ]; then
+    echo "skip"
+  else
+    echo "run"
+  fi
+}

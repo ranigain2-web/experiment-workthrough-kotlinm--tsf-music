@@ -35,9 +35,36 @@ ERROR_LOG="/tmp/opencode-orchestrator-${RUN_ID}.stderr.log"
 : > "$ERROR_LOG"
 
 echo "=== OpenCode orchestrator (${RUN_ID}) ==="
+DRAIN_LEVEL_INPUT="${DRAIN_LEVEL_INPUT:-P2}"
 if [ "$BUILDER_PAUSED" = "true" ] && [ "$FORCE_RUN" != "true" ]; then
   echo "::notice::BUILDER_PAUSED=true; orchestrator skipped."
   exit 0
+fi
+
+# --- Goal-convergent drain gate (drain mode) ----------------------------------
+# The stop condition is no longer "waves done" — it is "waves done AND the
+# open-issue queue at the drain level is a verified zero". The whole-repo
+# and lane:integration counts are computed up front so the run can wake in
+# Integration-Drain Mode and log exactly which issues it is here to drain.
+INTEGRATION_DRAIN_ISSUES="$(count_open_drain_issues "lane:integration" "$DRAIN_LEVEL_INPUT")"
+TOTAL_DRAIN_ISSUES="$(count_open_drain_issues "ALL" "$DRAIN_LEVEL_INPUT")"
+echo "Drain level ${DRAIN_LEVEL_INPUT}: lane:integration=${INTEGRATION_DRAIN_ISSUES}; repo total=${TOTAL_DRAIN_ISSUES}"
+OPEN_WAVES="$(python3 - <<'PY'
+from pathlib import Path
+
+tracker = Path("WHATS_NOT_BUILT.md")
+print(sum(1 for line in tracker.read_text(encoding="utf-8").splitlines() if line.startswith("- [ ] **Wave ")) if tracker.is_file() else 1)
+PY
+)" || OPEN_WAVES=1
+if [ "$OPEN_WAVES" = "0" ] && [ "$TOTAL_DRAIN_ISSUES" = "0" ] && [ "$FORCE_RUN" != "true" ]; then
+  INTEGRATION_DRAIN_NUMBERS="$(drain_issue_numbers "lane:integration" "$DRAIN_LEVEL_INPUT")"
+  echo "::notice::All waves complete and 0 open drain issues at level ${DRAIN_LEVEL_INPUT}; orchestrator skipped (0 LLM calls)."
+  append_step_summary "Native Kotlin Orchestrator" "skipped-complete" "$INTEGRATION_BRANCH" "All waves done; 0 open drain issues at ${DRAIN_LEVEL_INPUT} (repo-wide)"
+  exit 0
+fi
+if [ "$INTEGRATION_DRAIN_ISSUES" != "0" ] && [ "$INTEGRATION_DRAIN_ISSUES" != "-1" ]; then
+  INTEGRATION_DRAIN_NUMBERS="$(drain_issue_numbers "lane:integration" "$DRAIN_LEVEL_INPUT")"
+  echo "::notice::Wave tracker done but ${INTEGRATION_DRAIN_ISSUES} open lane:integration drain issue(s) remain (${INTEGRATION_DRAIN_NUMBERS:-unknown}); waking in Integration-Drain Mode at level ${DRAIN_LEVEL_INPUT}."
 fi
 
 for label in "P0-blocker" "lane:integration" "lane:audio" "lane:ui-core" "lane:ui-ai" "opencode-builder"; do
@@ -116,15 +143,11 @@ for lane in "${LANES[@]}"; do
   fi
 done
 
-ALL_LANES_INTEGRATED=1
-for lane in "${LANES[@]}"; do
-  lane_branch="lane/${lane}"
-  if ! git show-ref --verify --quiet "refs/remotes/origin/${lane_branch}" || \
-      ! git merge-base --is-ancestor "origin/${lane_branch}" "HEAD"; then
-    ALL_LANES_INTEGRATED=0
-  fi
-done
+# Legacy ALL_LANES_INTEGRATED removed: its semantics (wake whenever every lane
+# is merged) are superseded by the drain-aware RUN_AGENT decision below, which
+# wakes on lane merges, C gaps, open waves, OR open drain issues.
 C_INVARIANTS_PENDING="$(python3 - <<'PY'
+import glob
 import importlib.util
 from pathlib import Path
 
@@ -134,13 +157,29 @@ spec.loader.exec_module(module)
 canonical = {item for item in module.load_canonical_invariants(Path("docs/native-port/INVARIANTS.md")) if item.startswith("C")}
 junit = module.parse_junit_results(Path("native"), canonical)
 verified = set(junit["verified_ids"])
-print(int(bool(canonical - verified)))
+# A fresh CI checkout has no test-results XML at all: with zero parsed JUnit
+# cases "pending" would always be 1 and the orchestrator could never stop.
+# Pending is genuine only when JUnit evidence EXISTS and some C ID is missing.
+has_evidence = bool(glob.glob("native/**/build/test-results/**/*.xml", recursive=True)) and junit["total"] > 0
+print(int(bool(has_evidence and (canonical - verified))))
 PY
 )" || C_INVARIANTS_PENDING=1
 
+# --- RUN_AGENT decision (drain-aware) -----------------------------------------
+# The agent session runs when there is real work for it: a lane to merge, a
+# genuine C-invariant gap, an open wave, OR any open drain issue at the
+# configured level (this is what wakes the orchestrator past wave 7 to drain
+# the 15 open lane:integration issues). A -1 drain sentinel (gh errored) also
+# wakes the agent — the factory fails open, never a false "complete".
 RUN_AGENT=0
-if [ "${#MERGED_LANES[@]}" -eq 0 ] || [ "$C_INVARIANTS_PENDING" -eq 1 ] || [ "$ALL_LANES_INTEGRATED" -eq 1 ]; then
+if [ "$INTEGRATION_DRAIN_ISSUES" = "-1" ] || [ "$TOTAL_DRAIN_ISSUES" = "-1" ]; then
   RUN_AGENT=1
+  echo "::notice::Drain count unavailable (gh error); running the agent to be safe (fail-open)."
+elif [ "${#MERGED_LANES[@]}" -gt 0 ] || [ "$C_INVARIANTS_PENDING" -eq 1 ] || [ "$OPEN_WAVES" != "0" ] || [ "$INTEGRATION_DRAIN_ISSUES" -gt 0 ]; then
+  RUN_AGENT=1
+fi
+if [ "$RUN_AGENT" -eq 1 ] && [ "$INTEGRATION_DRAIN_ISSUES" != "0" ] && [ "$INTEGRATION_DRAIN_ISSUES" != "-1" ]; then
+  echo "Integration-Drain Mode active: ${INTEGRATION_DRAIN_ISSUES} open lane:integration issue(s) at level ${DRAIN_LEVEL_INPUT} to drain this run."
 fi
 
 OC_RC=0
@@ -158,7 +197,7 @@ if [ "$RUN_AGENT" -eq 1 ]; then
     OC_RC=$?
   fi
 else
-  echo "Green lanes merged; Wave 4 is verified and Wave 7 is not ready. Skipping orchestrator model run."
+  echo "No agent work: no lane merges pending, C invariants verified, waves done, and the drain queue at level ${DRAIN_LEVEL_INPUT} is empty."
 fi
 
 BASE_COMMIT="$(git merge-base HEAD "origin/${INTEGRATION_BRANCH}" 2>/dev/null || git rev-parse HEAD)"
@@ -249,21 +288,16 @@ if [ "$FINAL_RESULT" = "green" ] && [ "$NEW_HEAD" != "$INITIAL_HEAD" ]; then
   if [ "$PUBLISHED" -ne 1 ]; then
     FINAL_RESULT="red"
   else
-    APK="native/app/build/outputs/apk/debug/app-debug.apk"
-    if [ -f "$APK" ]; then
-      if gh release view nightly-kotlin-debug >/dev/null 2>&1; then
-        if ! gh release upload nightly-kotlin-debug "$APK" --clobber; then
-          echo "::error::Failed to update rolling nightly-kotlin-debug release."
-          FINAL_RESULT="red"
-        fi
-      else
-        if ! gh release create nightly-kotlin-debug "$APK" --title "Nightly Kotlin Debug" --notes "Rolling debug APK for ${INTEGRATION_BRANCH}."; then
-          echo "::error::Failed to create rolling nightly-kotlin-debug release."
-          FINAL_RESULT="red"
-        fi
-      fi
+    # Single canonical APK publisher (drift fix): this script no longer uploads
+    # to nightly-kotlin-debug directly. The push above triggers
+    # `android-kotlin.yml` on native-kotlin-compose, which is the ONE workflow
+    # that builds and publishes the APK (both asset names from the exact same
+    # build, never two mismatched twins). Dispatch it explicitly too so a
+    # paths-filter miss can never skip the fresh APK.
+    if gh workflow run android-kotlin.yml --ref "$INTEGRATION_BRANCH"; then
+      echo "Canonical APK publisher dispatched (android-kotlin.yml @ ${INTEGRATION_BRANCH})."
     else
-      echo "::warning::No debug APK was produced; release upload skipped."
+      echo "::warning::Unable to dispatch android-kotlin.yml; the push-triggered run still covers it."
     fi
     if [ -n "$CHAIN_DISPATCH_TOKEN" ]; then
       if ! GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-tester.yml --ref "$INTEGRATION_BRANCH"; then
@@ -333,8 +367,45 @@ tracker = Path("WHATS_NOT_BUILT.md")
 print(sum(1 for line in tracker.read_text(encoding="utf-8").splitlines() if line.startswith("- [ ] **Wave ")) if tracker.is_file() else 1)
 PY
 )" || OPEN_WAVES_CHAIN=1
-  if [ "$OPEN_WAVES_CHAIN" = "0" ] && [ "$FORCE_RUN" != "true" ]; then
-    NEXT_ACTION="completed (all waves done)"
+  # Recompute the drain counts AFTER this run's own work (issues may have
+  # been closed during the session). Unmerged lane commits also keep the
+  # chain alive — "completed" requires a genuinely empty queue everywhere.
+  INTEGRATION_DRAIN_AFTER="$(count_open_drain_issues "lane:integration" "$DRAIN_LEVEL_INPUT")"
+  TOTAL_DRAIN_AFTER="$(count_open_drain_issues "ALL" "$DRAIN_LEVEL_INPUT")"
+  UNMERGED_LANE_COMMITS=0
+  for lane in "${LANES[@]}"; do
+    lane_branch="lane/${lane}"
+    if git ls-remote --exit-code --heads origin "$lane_branch" >/dev/null 2>&1; then
+      if ! git fetch origin "+refs/heads/${lane_branch}:refs/remotes/origin/${lane_branch}" 2>/dev/null; then
+        UNMERGED_LANE_COMMITS=1
+      elif [ "$(git rev-list --count "HEAD..origin/${lane_branch}")" -gt 0 ]; then
+        UNMERGED_LANE_COMMITS=1
+      fi
+    fi
+  done
+  if [ "$OPEN_WAVES_CHAIN" = "0" ] && [ "$INTEGRATION_DRAIN_AFTER" = "0" ] && [ "$UNMERGED_LANE_COMMITS" -eq 0 ] && [ "$FORCE_RUN" != "true" ]; then
+    NEXT_ACTION="completed (all waves & drain queue done at level ${DRAIN_LEVEL_INPUT})"
+  elif [ "$INTEGRATION_DRAIN_AFTER" = "-1" ] || [ "$TOTAL_DRAIN_AFTER" = "-1" ]; then
+    # Drain state unverified (gh error): chain once more rather than declare
+    # completion on a broken query — fail-open, bounded by the chain cap.
+    NEXT_DEPTH=$((CHAIN_DEPTH + 1))
+    ORCHESTRATOR_JOB_TIMEOUT_SECONDS=7800
+    if SLEEP_SEC="$(chain_cooldown_seconds "$COOLDOWN_SECONDS" "$RUN_STARTED" "$ORCHESTRATOR_JOB_TIMEOUT_SECONDS")"; then
+      echo "Drain count unavailable after run; chaining run ${NEXT_DEPTH}/${MAX_CHAIN} to re-verify."
+      sleep "$SLEEP_SEC"
+      if GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-orchestrator.yml \
+        --ref "$INTEGRATION_BRANCH" \
+        -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
+        -f chain_depth="$NEXT_DEPTH" -f force_run=false \
+        -f drain_level="$DRAIN_LEVEL_INPUT"; then
+        NEXT_ACTION="chained-run-${NEXT_DEPTH}-dispatched (drain unverified; re-check)"
+      else
+        NEXT_ACTION="chain-dispatch-failed (HTTP error; 2h cron fallback)"
+        echo "::warning::Unable to chain the next orchestrator run."
+      fi
+    else
+      NEXT_ACTION="cooldown-window-brake (remaining job time cannot fit ${COOLDOWN_SECONDS}s; 2h cron fallback)"
+    fi
   else
     OPEN_INTEGRATION_BLOCKERS="$(gh issue list --state open --label "P0-blocker" --label "lane:integration" --json number --limit 100 2>/dev/null || echo '[]')"
     INTEGRATION_BREAKER="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' <<< "$OPEN_INTEGRATION_BLOCKERS" 2>/dev/null || echo 2)"
@@ -354,7 +425,8 @@ PY
         if GH_TOKEN="$CHAIN_DISPATCH_TOKEN" gh workflow run opencode-orchestrator.yml \
           --ref "$INTEGRATION_BRANCH" \
           -f model="$REQUESTED_MODEL" -f budget_minutes="$BUDGET_MINUTES" \
-          -f chain_depth="$NEXT_DEPTH" -f force_run=false; then
+          -f chain_depth="$NEXT_DEPTH" -f force_run=false \
+          -f drain_level="$DRAIN_LEVEL_INPUT"; then
           NEXT_ACTION="chained-run-${NEXT_DEPTH}-dispatched"
         else
           NEXT_ACTION="chain-dispatch-failed (HTTP error; 2h cron fallback)"
