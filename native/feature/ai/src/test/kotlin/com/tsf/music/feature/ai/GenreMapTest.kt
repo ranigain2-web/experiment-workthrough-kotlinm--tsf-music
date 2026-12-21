@@ -54,6 +54,18 @@ class GenreMapTest {
     }
 
     @Test
+    @DisplayName("F26 · empty genre list falls back to the full prior taxonomy while blank-only stays empty")
+    fun emptyGenreListFallback() {
+        val fallback = genreMapLayout(emptyList(), GenreCfg.MAP_SEED)
+        assertEquals(genreMapLayout(null, GenreCfg.MAP_SEED), fallback)
+        assertEquals(GENRE_PRIORS.keys, fallback.keys)
+        assertTrue(genreMapLayout(listOf(""), GenreCfg.MAP_SEED).isEmpty())
+        assertTrue(genreMapLayout(listOf("", "   ".trim()), GenreCfg.MAP_SEED).isEmpty())
+        val mixed = genreMapLayout(listOf("", "metal", ""), 5)
+        assertEquals(setOf("metal"), mixed.keys)
+    }
+
+    @Test
     @DisplayName("F26 · relaxation leaves every bubble inside the map and pairs separated")
     fun sanePhysics() {
         val map = genreMapLayout(null, GenreCfg.MAP_SEED)

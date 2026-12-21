@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import com.tsf.music.core.designsystem.PulseTheme
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -155,6 +156,69 @@ class WireDispatchFidelityTest {
             "the empty-art track falls back to the hatch glyph",
             compose.onAllNodesWithText("♪", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
         )
+    }
+
+    @Test
+    fun dispatchRowOpensPlayerImmediatelyWithoutWaitingForQueue() {
+        val events = mutableListOf<String>()
+        val gate = CompletableDeferred<Int>()
+        val tracks = listOf(wireTrack("t1", "One", "A"), wireTrack("t2", "Two", "B"))
+        val result = WireResult("Midnight Wire", "Narrated locally.", 2, "seed-1", tracks)
+        compose.setContent {
+            PulseTheme {
+                WireScreen(
+                    prompt = "", onPromptChange = {}, busy = false, stage = 5,
+                    result = result, sound = null, onRun = {}, onShuffle = {}, onSave = {},
+                    onPlay = {}, onOpenStats = {},
+                    onOpenPlayer = { events += "open" },
+                    playQueue = { _, _ ->
+                        events += "queue-start"
+                        val queued = gate.await()
+                        events += "queue-done"
+                        queued
+                    },
+                )
+            }
+        }
+
+        compose.onAllNodesWithTag("track-row")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(
+            "TS calls playQueue without awaiting it, then navigates to Player",
+            listOf("queue-start", "open"),
+            events,
+        )
+
+        compose.runOnIdle { gate.complete(2) }
+        compose.waitForIdle()
+        assertEquals(listOf("queue-start", "open", "queue-done"), events)
+    }
+
+    @Test
+    fun dispatchRowOpensPlayerEvenWhenQueueThrows() {
+        val played = mutableListOf<Pair<List<Track>, Int>>()
+        var openedPlayer = 0
+        val tracks = listOf(wireTrack("t1", "One", "A"))
+        val result = WireResult("Midnight Wire", "Narrated locally.", 1, "seed-1", tracks)
+        compose.setContent {
+            PulseTheme {
+                WireScreen(
+                    prompt = "", onPromptChange = {}, busy = false, stage = 5,
+                    result = result, sound = null, onRun = {}, onShuffle = {}, onSave = {},
+                    onPlay = {}, onOpenStats = {},
+                    onOpenPlayer = { openedPlayer += 1 },
+                    playQueue = { rows, index ->
+                        played += rows to index
+                        throw IllegalStateException("engine offline")
+                    },
+                )
+            }
+        }
+
+        compose.onAllNodesWithTag("track-row")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, played.size)
+        assertEquals("queue seam failure must not reject the navigation", 1, openedPlayer)
     }
 
     @Test

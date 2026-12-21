@@ -169,7 +169,15 @@ fun GenreExplorerScreen(
                                 )
                                 if (change.pressed) {
                                     val previous = active[id]
-                                    if (previous != point) moved = true
+                                    if (previous == null) {
+                                        // Every pointer down joins the tracker, so a
+                                        // pinch lift/tap gate knows all starts and the
+                                        // remaining finger pans from its own down point.
+                                        gesture.down(id, point, change.uptimeMillis)
+                                        moved = true
+                                    } else if (previous != point) {
+                                        moved = true
+                                    }
                                     active[id] = point
                                 } else if (active.containsKey(id)) {
                                     active.remove(id)
