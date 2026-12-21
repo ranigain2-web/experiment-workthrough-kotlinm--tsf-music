@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,10 @@ import com.tsf.music.core.mindbeat.SessionMemory
 import com.tsf.music.core.mindbeat.SessionSnapshot
 import com.tsf.music.core.mindbeat.Wrapped as WrappedConfig
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -119,11 +124,36 @@ fun StatsScreen(
     onShareRewindAsync: suspend (String) -> Unit = { onShareRewind(it) },
     /** Top-bar back seam (TS `nav.goBack()`); defaulted for existing callers. */
     onBack: () -> Unit = {},
+    /**
+     * F21 live artist-photo seam (TS `lookupArtistPhoto`): the top 8 rows look
+     * up real photos by name off the paint path; blank or failed results keep
+     * the initials stamp. Defaulted to no photo for source-compatible callers.
+     */
+    resolveArtistPhoto: suspend (String) -> String = { "" },
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var radarSharing by remember { mutableStateOf(false) }
     var rewindSharing by remember { mutableStateOf(false) }
+    var artistPhotos by remember { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(topArtists) {
+        val names = topArtists.take(8).map { it.artist }.distinct()
+        val resolved = coroutineScope {
+            names.map { name ->
+                async {
+                    val photo = try {
+                        resolveArtistPhoto(name)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    name to photo?.takeIf { it.isNotBlank() }
+                }
+            }.awaitAll()
+        }
+        artistPhotos = resolved.mapNotNull { (name, photo) -> photo?.let { name to it } }.toMap()
+    }
     val currentAudit = audit
     AiResponsiveColumn(
         modifier = modifier
@@ -387,8 +417,11 @@ fun StatsScreen(
                         size = 10.sp,
                         modifier = Modifier.width(24.dp).testTag("stats-artist-rank-$index"),
                     )
-                    StatsArtwork(
-                        initials = statsInitials(artist.artist),
+                    AiArtwork(
+                        uri = artistPhotos[artist.artist],
+                        seed = artist.artist,
+                        size = 44.dp,
+                        initials = artist.artist,
                         modifier = Modifier.testTag("stats-artist-artwork-$index"),
                     )
                     Column(Modifier.weight(1f)) {
@@ -476,8 +509,10 @@ fun StatsScreen(
                         size = 10.sp,
                         modifier = Modifier.width(24.dp).testTag("stats-track-rank-$index"),
                     )
-                    StatsArtwork(
-                        initials = null,
+                    AiArtwork(
+                        uri = entry.track.artwork,
+                        seed = entry.track.id,
+                        size = 44.dp,
                         modifier = Modifier.testTag("stats-track-artwork-$index"),
                     )
                     Column(Modifier.weight(1f)) {
@@ -700,38 +735,4 @@ private fun RadarEdgeBox(edge: RadarEdge, thickness: Dp, color: Color, modifier:
             .graphicsLayer { rotationZ = edge.rotate.toFloat() }
             .background(color),
     )
-}
-
-@Composable
-private fun StatsArtwork(initials: String?, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(44.dp)
-            .background(PulseColors.paper2)
-            .border(1.5.dp, PulseColors.ink),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (!initials.isNullOrEmpty()) {
-            Text(
-                initials,
-                color = PulseColors.ink,
-                style = TextStyle(
-                    fontFamily = PulseFonts.display,
-                    fontWeight = FontWeight.W400,
-                    fontSize = 13.sp,
-                    letterSpacing = 0.5.sp,
-                ),
-            )
-        } else {
-            Text(
-                "\u266A",
-                color = PulseColors.ink60,
-                style = TextStyle(
-                    fontFamily = PulseFonts.archivo,
-                    fontWeight = FontWeight.W400,
-                    fontSize = 16.sp,
-                ),
-            )
-        }
-    }
 }
