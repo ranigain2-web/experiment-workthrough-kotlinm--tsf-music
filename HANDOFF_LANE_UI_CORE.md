@@ -2173,3 +2173,68 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     `src/screens/PlayerScreen.tsx` for remaining parity drift (or SearchScreen
     if Player has no actionable drift), and re-check the issue queue after
     #95/#94 are integrated. No push performed (runner owns publication).
+
+- 2026-12-21T22:52Z — **Thirty-fifth slice — PlayerScreen live clocks, focus
+  arm, surprise busy state, and queue NOW EQ parity.**
+  - **Behavior (`screens/PlayerScreen.kt`):**
+    - Queue NOW row `EqualizerBars` now passes `playing = state.isPlaying`
+      (TS `EqualizerBars playing={isPlaying} size={16}`). Paused renders the
+      static resting scales 0.3 / 0.65 / 0.45 with no animation loop; resuming
+      playback re-arms the staggered loops.
+    - SURPRISE ME now mirrors TS `surpriseBusy`: while awaiting
+      `surprisePick()` the label becomes `PICKING…`, the button is disabled
+      and lowered to 0.4 opacity, and re-entry is blocked. `QueueAction` gained
+      `enabled` support (disabled click + 0.4 alpha).
+    - Focus arm (`armFocus`, TS `armFocusSession`) now closes the sheet
+      optimistically before awaiting `focusQueue`, guards duplicate taps with
+      `armingFocus`, replaces the queue whenever picks are non-empty (not only
+      when the current queue is empty), and arms the timer + toast after picks
+      resolve even if `replaceQueue` fails.
+    - Focus countdown and sleep label/subtitle now tick off snapshot clocks
+      (`focusNow` / `sleepNow`) refreshed by `LaunchedEffect` at TS cadences
+      (`PlayerLiveClockSpec`: focus 1000ms, sleep 5000ms) instead of reading
+      `now()` directly during composition. Sleep arm/cancel and focus
+      arm/skip sync their clock snapshots immediately so sheet titles update on
+      the same frame.
+  - **Tests (`screens/PlayerScreenTest.kt`, `TestFakes.kt`):** +5 tests →
+    **277 lane tests**. Added `CompletableDeferred` `surpriseGate` /
+    `focusGate` to `FakePlaybackEnv` for deterministic busy-state assertions.
+    New tests:
+    `F24_player_queueNowEqBarsFreezeWhenPausedAndAnimateWhenPlaying`,
+    `F24_player_surpriseMeShowsPickingAndDisablesWhileBusy`,
+    `F24_player_focusClosesSheetOptimisticallyAndReplacesExistingQueue`,
+    `F24_player_focusClockRefreshesWhileArmed`,
+    `F24_player_sleepCountdownRefreshesPillAndSheetSubtitle`.
+    Red proof: all 5 tests failed pre-implementation (paused EQ bar animated
+    5→12; `PICKING…` absent; focus sheet stayed open; sleep sheet stayed at
+    30 MIN; focus clock stuck at 25:00). An initial sleep-refactor regression
+    in existing `F24_player_sleepAndFocusSheetChromeParity` was caught and
+    fixed by syncing `sleepNow` on arm/cancel/tick.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **277 tests**, 0 failed, 0 errors,
+      0 skipped; +5 over the 272-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0; invariant script reports
+      **1148 passed / 1148 total** across 194 XML reports, 0 failed, 0 skipped;
+      debug APK `native/app/build/outputs/apk/debug/app-debug.apk`
+      (24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification; #90 remains blocked on #95 (`TsfApp.kt` `onOpenStats`
+    wiring, `lane:integration`). PlayerScreen remaining audit drift: progress
+    hit surface does not apply TS `barHit` `marginVertical: -4` (effective
+    vertical gesture extent 8dp taller), and `QueueAction` still omits TS
+    pressed opacity 0.6. All earlier residuals remain (integration providers
+    for TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level, remaining screen parity follow-ups).
+    Shared wave status NOT marked complete.
+  - **Next bounded task:** fix PlayerScreen progress gesture-surface geometry
+    to TS `barHit` (`paddingVertical: 8`, `marginVertical: -4`) with a focused
+    red→green layout test, finish any remaining PlayerScreen audited drift,
+    then re-check the issue queue after #95/#94 are integrated. No push
+    performed (runner owns publication).

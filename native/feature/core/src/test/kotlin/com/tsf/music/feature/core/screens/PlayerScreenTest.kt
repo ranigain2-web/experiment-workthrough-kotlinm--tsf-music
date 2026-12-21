@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
@@ -2764,5 +2765,200 @@ class PlayerScreenTest : PulseComposeBase() {
         settle()
         assertEquals(listOf("Radio Song \u2014 Radio Artist\nPlaying on TSF Music"), shares)
         compose.onNodeWithTag("track-menu").assertDoesNotExist()
+    }
+
+    @Test
+    fun F24_player_queueNowEqBarsFreezeWhenPausedAndAnimateWhenPlaying() {
+        val active = fixtureTrack("t0", title = "Now Playing Song", artist = "Now Artist")
+        val env = playerEnv(
+            track = active,
+            isPlaying = false,
+            queue = listOf(active, fixtureTrack("u1")),
+        )
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+
+        // TS EqualizerBars(playing={isPlaying}) in the queue NOW row: paused
+        // renders static resting scales, never the looping animation.
+        val bars = compose.onNodeWithTag("equalizer-bars", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val total = (bars.bottom - bars.top).value
+        assertEquals(16f, total, 0.6f)
+        fun barHeights(): List<Float> = (0..2).map { i ->
+            val b = compose.onNodeWithTag("equalizer-bar-$i", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            (b.bottom - b.top).value
+        }
+        val paused = barHeights()
+        assertEquals(total * 0.3f, paused[0], 0.5f)
+        assertEquals(total * 0.65f, paused[1], 0.5f)
+        assertEquals(total * 0.45f, paused[2], 0.5f)
+        advance(420)
+        val later = barHeights()
+        for (i in 0..2) {
+            assertTrue(
+                "paused EQ bar $i must stay static: ${paused[i]} -> ${later[i]}",
+                kotlin.math.abs(later[i] - paused[i]) < 0.35f,
+            )
+        }
+
+        // Resuming playback re-arms the loops.
+        env.controller.setState(
+            PlaybackSnapshot(
+                currentTrack = active,
+                isPlaying = true,
+                positionMs = 30_000L,
+                durationMs = 200_000L,
+            ),
+        )
+        settle()
+        advance(420)
+        val playing = barHeights()
+        assertTrue(
+            "playing EQ bars should animate from resting: $paused -> $playing",
+            playing.indices.any { kotlin.math.abs(playing[it] - paused[it]) > 0.5f },
+        )
+    }
+
+    @Test
+    fun F24_player_surpriseMeShowsPickingAndDisablesWhileBusy() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(
+            track = active,
+            isPlaying = true,
+            queue = listOf(active, fixtureTrack("u1")),
+        )
+        env.surprise = fixtureTrack("pick", title = "Surprise Pick")
+        val gate = CompletableDeferred<Unit>()
+        env.surpriseGate = gate
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithText("\u2728 SURPRISE ME", useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithTag("surprise-me-btn").performClick()
+        settle()
+        // TS: busy -> label PICKING…, disabled + 0.4 opacity, no re-entry.
+        compose.onNodeWithText("PICKING\u2026", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("\u2728 SURPRISE ME", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("surprise-me-btn").assertIsNotEnabled()
+        assertEquals(1, env.surpriseCalls)
+        assertTrue(env.replacedQueues.isEmpty())
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(1, env.surpriseCalls)
+        compose.onNodeWithText("\u2728 SURPRISE ME", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("PICKING\u2026", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("PLAYING A SURPRISE PICK \u2014 SEE IF IT STICKS").assertExists()
+        assertEquals(
+            listOf(listOf("t0", "pick", "u1")),
+            env.replacedQueues.map { queued -> queued.map { it.id } },
+        )
+    }
+
+    @Test
+    fun F24_player_focusClosesSheetOptimisticallyAndReplacesExistingQueue() {
+        val active = fixtureTrack("f0", title = "Focus Song")
+        val queued = fixtureTrack("q1", title = "Queued Song")
+        val pick = fixtureTrack("pick", title = "Calm Pick")
+        val env = playerEnv(track = active, queue = listOf(active, queued))
+        env.focusQueuePicks = listOf(pick)
+        val gate = CompletableDeferred<Unit>()
+        env.focusGate = gate
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-sheet").assertExists()
+
+        compose.onNodeWithTag("focus-option-25").performClick()
+        settle()
+        // TS setShowFocus(false) happens before awaiting focusPicks, and no
+        // timer is armed until the picks resolve.
+        compose.onNodeWithTag("focus-sheet").assertDoesNotExist()
+        compose.onNodeWithTag("focus-mode").assertDoesNotExist()
+        assertTrue(env.replacedQueues.isEmpty())
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertExists()
+        // TS playQueue(picks, 0) always runs when picks exist — even when the
+        // user already had tracks queued.
+        assertEquals(listOf(listOf(pick)), env.replacedQueues)
+        assertEquals(listOf(pick), env.queue.value)
+    }
+
+    @Test
+    fun F24_player_focusClockRefreshesWhileArmed() {
+        val active = fixtureTrack("f0", title = "Focus Song")
+        val env = playerEnv(track = active, queue = emptyList())
+        var clock = 10_000_000L
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-focus-btn").performClick()
+        settle()
+        compose.onNodeWithTag("focus-option-25").performClick()
+        settle()
+        settle()
+        compose.onNodeWithTag("focus-mode").assertExists()
+        compose.onNodeWithTag("focus-clock").assertTextEquals("25:00")
+
+        clock += 61_000L
+        advance(1_000L)
+        compose.onNodeWithTag("focus-clock").assertTextEquals("23:59")
+        clock += 1_000L
+        advance(1_000L)
+        compose.onNodeWithTag("focus-clock").assertTextEquals("23:58")
+    }
+
+    @Test
+    fun F24_player_sleepCountdownRefreshesPillAndSheetSubtitle() {
+        val active = fixtureTrack("sleep", title = "Sleep Song")
+        val env = playerEnv(track = active, isPlaying = true)
+        var clock = 1_700_000_000_000L
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                now = { clock },
+            )
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-pill-btn").performClick()
+        settle()
+        compose.onNodeWithTag("sleep-option-30").performClick()
+        settle()
+        settle()
+        compose.onNodeWithText("MUSIC STOPS IN 30 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithText("SLEEP \u00B7 30M").assertExists()
+
+        clock += 60_000L
+        advance(5_000L)
+        compose.onNodeWithText("MUSIC STOPS IN 29 MIN \u00B7 FADES THE LAST 8S").assertExists()
+        compose.onNodeWithText("SLEEP \u00B7 29M").assertExists()
+        compose.onNodeWithText("SLEEP \u00B7 30M").assertDoesNotExist()
+        assertTrue(env.controller.commands.isEmpty())
     }
 }
