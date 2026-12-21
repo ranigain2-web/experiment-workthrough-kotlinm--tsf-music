@@ -2121,3 +2121,55 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     `src/screens/LibraryScreen.tsx` for remaining visual parity (or
     `PlayerScreen.kt` if Library has no drift), and re-check the issue queue
     after #95/#94 are integrated. No push performed (runner owns publication).
+
+- 2026-12-21T22:21Z — **Thirty-fourth slice — LibraryScreen parity fixes
+  (rename submit, IME submit, colophon version, backdrop containment lock).**
+  - **Behavior (`screens/LibraryScreen.kt`):**
+    - `renameCrate` blank-name path now matches TS `onRename`
+      (`src/screens/LibraryScreen.tsx:176-186`): closes the rename dialog,
+      clears `menuFor`/`renameText`, and reloads even when the trimmed name is
+      empty (only the write + toast are skipped). Previously the dialog stayed
+      open (red: `assertDoesNotExist` found `rename-crate-modal`).
+    - `OverlayDialog` `BasicTextField` now wires `KeyboardOptions(imeAction =
+      ImeAction.Done)` + `KeyboardActions(onDone = { onConfirm() })`, matching
+      TS `TextInput onSubmitEditing={onCreate}` / `onRename`
+      (`src/screens/LibraryScreen.tsx:682,741`). Red:
+      `performImeAction()` failed because the node had `ImeAction = 'Default'`.
+    - Colophon version no longer hardcodes the stale TS fallback `4.0.0`
+      (`Constants.expoConfig?.version ?? '4.0.0'`): added injectable
+      `appVersion: String = "6.0.0"` (native `versionName` 6.0.0 in
+      `native/app/build.gradle.kts` and `docs/native-port/WAVE0-REPORT.md`,
+      matching the `v6.0.0` What's New dialog) and render
+      `PULSE EDITION · VERSION <appVersion>`. Red: missing
+      `PULSE EDITION · VERSION 6.0.0` node.
+  - **Tests (`screens/LibraryScreenTest.kt`, +4 → 272 lane tests):**
+    `F19_library_dialogAndSheetConsumeInsideTapsAndBackdropDismisses` locks
+    panel-tap containment + backdrop dismissal for both the create dialog and
+    playlist sheet; `F19_library_blankRenameClosesDialogAndSheetWithoutWriting`;
+    `F19_library_imeDoneSubmitsCreateAndRename`;
+    `F19_library_colophonRendersInjectedAppVersion`; updated chrome metrics test
+    to assert default `VERSION 6.0.0`.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **272 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --quiet --console=plain` → exit 0 (**1143 passed / 1143 total** across
+      194 XML reports, 0 failed, 0 errors, 0 skipped; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification on `native-kotlin-compose`; #90 remains blocked on #95
+    (`TsfApp.kt` `onOpenStats` wiring, `lane:integration`). LibraryScreen still
+    has no `:app` call site (wrap-time integration), `combinedClickable` uses
+    platform long-press timing vs TS 300ms, sort/grid toggles omit TS
+    `hitSlop={8}`, grid parallax uses in-lane fixed motion flags, and
+    `appVersion` default is a literal until the `:app` call site passes the
+    real `versionName`. All earlier residuals remain. Shared wave status NOT
+    marked complete.
+  - **Next bounded task:** audit `PlayerScreen.kt` against
+    `src/screens/PlayerScreen.tsx` for remaining parity drift (or SearchScreen
+    if Player has no actionable drift), and re-check the issue queue after
+    #95/#94 are integrated. No push performed (runner owns publication).

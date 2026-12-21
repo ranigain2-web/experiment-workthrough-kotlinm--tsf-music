@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -178,6 +181,7 @@ fun LibraryScreen(
     onOpenPremium: () -> Unit,
     modifier: Modifier = Modifier,
     toast: ToastController? = null,
+    appVersion: String = "6.0.0",
     onOpenStats: () -> Unit = {},
     onOpenCollection: (String, List<Track>) -> Unit = onOpenAlbum,
     onOpenAlbumById: (String, String, List<Track>) -> Unit = { _, title, tracks -> onOpenAlbum(title, tracks) },
@@ -256,7 +260,15 @@ fun LibraryScreen(
 
     fun renameCrate(playlist: Playlist) {
         val name = renameText.trim()
-        if (name.isEmpty()) return
+        if (name.isEmpty()) {
+            // TS onRename closes the dialog and clears menuFor even on a blank
+            // name (only the write/toast is skipped), then reloads.
+            renameOpen = false
+            menuFor = null
+            renameText = ""
+            reloadKey += 1
+            return
+        }
         scope.launch {
             val ok = try {
                 source.renamePlaylist(playlist.id, name)
@@ -815,7 +827,7 @@ fun LibraryScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "PULSE EDITION \u00B7 VERSION 4.0.0",
+                    "PULSE EDITION \u00B7 VERSION ${appVersion.uppercase(Locale.ROOT)}",
                     color = PulseColors.ink40,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
@@ -1333,6 +1345,8 @@ private fun OverlayDialog(
                         onValueChange = onValueChange,
                         modifier = Modifier.fillMaxSize().testTag(inputTag),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onConfirm() }),
                         textStyle = TextStyle(
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.spaceMono,
