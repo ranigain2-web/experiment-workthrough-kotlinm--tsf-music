@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpRect
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeLibrarySource
@@ -28,6 +30,7 @@ import com.tsf.music.feature.core.contracts.SmartCrates
 import com.tsf.music.feature.core.fixturePlaylist
 import com.tsf.music.feature.core.fixtureTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -682,6 +685,63 @@ class LibraryScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("library-playlist-only").assertExists()
         compose.onNodeWithTag("library-empty").assertDoesNotExist()
         compose.onNodeWithText("OPEN YOUR FIRST CRATE").assertDoesNotExist()
+    }
+
+    /**
+     * #94 — the zero-crate CTA is a normal-flow block below the list (TS
+     * `emptyOverlay` is a sibling after the FlatList, `position` unset), never
+     * an absolute overlay: on a 360x640dp phone it must not sit on top of the
+     * Liked Songs / Your Sound rows nor intercept their taps.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun F19_library_emptyCrateCtaStaysInFlowAndNeverStealsRowTaps() {
+        val source = FakeLibrarySource().apply { data = LibraryData() }
+        var likedOpened = 0
+        var statsOpened = 0
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = { likedOpened += 1 },
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+                onOpenStats = { statsOpened += 1 },
+            )
+        }
+        waitLoaded()
+
+        val rows = compose.onAllNodesWithTag("library-item")
+        rows.assertCountEquals(2)
+        val liked = rows[0].getUnclippedBoundsInRoot()
+        val stats = rows[1].getUnclippedBoundsInRoot()
+        val empty = compose.onNodeWithTag("library-empty").getUnclippedBoundsInRoot()
+        val create = compose.onNodeWithTag("library-empty-create").getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "empty CTA (${empty.top}) must start below the Liked Songs row (${liked.bottom})",
+            empty.top >= liked.bottom,
+        )
+        assertTrue(
+            "empty CTA (${empty.top}) must start below the Your Sound row (${stats.bottom})",
+            empty.top >= stats.bottom,
+        )
+        fun DpRect.covers(x: Float, y: Float): Boolean =
+            x >= left.value && x <= right.value && y >= top.value && y <= bottom.value
+        listOf("Liked Songs" to liked, "Your Sound" to stats).forEach { (label, row) ->
+            val centerX = (row.left.value + row.right.value) / 2f
+            val centerY = (row.top.value + row.bottom.value) / 2f
+            assertFalse("$label center ($centerX,$centerY) is covered by library-empty", empty.covers(centerX, centerY))
+            assertFalse("$label center ($centerX,$centerY) is covered by library-empty-create", create.covers(centerX, centerY))
+        }
+
+        rows[0].performClick()
+        settle()
+        assertEquals("Liked Songs tap must reach the row", 1, likedOpened)
+        assertEquals(0, statsOpened)
+        compose.onNodeWithTag("create-crate-modal").assertDoesNotExist()
     }
 
     @Test
