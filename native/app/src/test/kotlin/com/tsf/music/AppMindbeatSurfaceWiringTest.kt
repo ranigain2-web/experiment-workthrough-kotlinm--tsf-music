@@ -41,6 +41,14 @@ class AppMindbeatSurfaceWiringTest {
     // DES-ECB("38346591") of https://cdn.example.com/song_96.mp4
     private val encryptedUrl = "ID2ieOjCrwdZ1xQ7dJUnHIRTnJ7wtrF84nWBwalU1hKD8xWi/2ivew=="
 
+    // Catalog rows eligible for radio/shuffle after veto + 7-day dedupe.
+    private val eligibleIds = setOf(
+        "saavn-allowed1",
+        "saavn-charlie1",
+        "saavn-delta1",
+        "saavn-echo1",
+    )
+
     private fun row(id: String, title: String, artist: String): String =
         """{"id":"$id","title":"$title","image":"https://cdn/150x150.jpg",""" +
             """"encrypted_media_url":"$encryptedUrl","duration":"200",""" +
@@ -132,14 +140,20 @@ class AppMindbeatSurfaceWiringTest {
         // Both production bridge providers use the real context builder.
         val radioSeed = seedTrack("seed-radio", "Seed Singer")
         val radioPicks = runtime.audio.bridge.radio(radioSeed, 12)
-        assertTrue("radio must serve a non-vetoed candidate: ${radioPicks.map { it.id }}", radioPicks.any { it.id == "saavn-allowed1" })
-        assertFalse("radio must exclude vetoed arm", radioPicks.any { it.id == "saavn-veto1" })
-        assertFalse("radio must exclude 7d listen", radioPicks.any { it.id == "saavn-old1" })
+        val radioIds = radioPicks.map { it.id }
+        assertEquals(
+            "radio must serve the eligible pool only: $radioIds",
+            eligibleIds,
+            radioIds.toSet(),
+        )
+        assertEquals("radio must not duplicate picks: $radioIds", radioIds.size, radioIds.toSet().size)
+        assertFalse("radio must exclude vetoed arm", "saavn-veto1" in radioIds)
+        assertFalse("radio must exclude 7d listen", "saavn-old1" in radioIds)
 
         awaitUntil {
             runtime.ledgerStore.getEvents().any {
                 it.type == EventType.REC_EXPOSURE &&
-                    it.trackId == "saavn-allowed1" &&
+                    it.trackId in radioIds &&
                     it.surface == SourceSurface.RADIO
             }
         }
@@ -148,19 +162,43 @@ class AppMindbeatSurfaceWiringTest {
             listOf(seedTrack("seed-a", "Seed Singer"), seedTrack("seed-b", "Other Singer")),
             null,
         )
+        val shuffleIds = shufflePicks.map { it.id }
+        assertEquals("small queue plan must serve one shuffle pick: $shuffleIds", 1, shuffleIds.size)
         assertTrue(
-            "shuffle must serve a non-vetoed candidate: ${shufflePicks.map { it.id }}",
-            shufflePicks.any { it.id == "saavn-allowed1" },
+            "shuffle must serve an eligible candidate only: $shuffleIds",
+            shuffleIds.all { it in eligibleIds },
         )
-        assertFalse("shuffle must exclude vetoed arm", shufflePicks.any { it.id == "saavn-veto1" })
-        assertFalse("shuffle must exclude 7d listen", shufflePicks.any { it.id == "saavn-old1" })
+        assertFalse("shuffle must exclude vetoed arm", "saavn-veto1" in shuffleIds)
+        assertFalse("shuffle must exclude 7d listen", "saavn-old1" in shuffleIds)
 
         awaitUntil {
             runtime.ledgerStore.getEvents().any {
                 it.type == EventType.REC_EXPOSURE &&
-                    it.trackId == "saavn-allowed1" &&
+                    it.trackId in shuffleIds &&
                     it.surface == SourceSurface.SMART_SHUFFLE
             }
+        }
+    }
+
+    @Test
+    fun shuffleEligibilityHoldsAcrossExplorationProfileSeeds() = runBlocking {
+        val runtime = boot()
+        val now = System.currentTimeMillis()
+        seedOldListen(runtime, "saavn-old1", now)
+        runtime.bandit.bumpExternal(trackArmKey("saavn-veto1"), 0.0, 20.0)
+        runtime.scheduleProfileRebuild()
+        awaitUntil { runtime.profile.value.artists.isNotEmpty() }
+
+        val upcoming = listOf(seedTrack("seed-a", "Seed Singer"), seedTrack("seed-b", "Other Singer"))
+        // builtAt seeds the ε-exploration stream (#93): 100/1000 used to pick
+        // charlie1 instead of allowed1 while remaining a valid eligible pick.
+        for (seed in listOf(100L, 1_000L, 123_456L, 1_234_567L)) {
+            runtime.profile.value = runtime.profile.value.copy(builtAt = seed)
+            val ids = runtime.audio.bridge.shuffleRecs(upcoming, null).map { it.id }
+            assertEquals("seed=$seed plan must serve one pick: $ids", 1, ids.size)
+            assertTrue("seed=$seed must serve only eligible candidates: $ids", ids.all { it in eligibleIds })
+            assertFalse("seed=$seed must exclude vetoed arm: $ids", "saavn-veto1" in ids)
+            assertFalse("seed=$seed must exclude 7d listen: $ids", "saavn-old1" in ids)
         }
     }
 
@@ -174,15 +212,19 @@ class AppMindbeatSurfaceWiringTest {
         val outcome = runtime.playback.startRadio(seedTrack("seed-app", "Seed Singer"))
         assertTrue("startRadio must queue recommendations: $outcome", outcome is PulseRadioOutcome.Queued)
         val queuedIds = runtime.audio.controller.ui.value.queue.map { it.id }
-        assertTrue("radio queue should include the eligible track: $queuedIds", "saavn-allowed1" in queuedIds)
+        assertEquals(
+            "radio queue must serve the eligible pool only: $queuedIds",
+            eligibleIds,
+            queuedIds.toSet(),
+        )
+        assertEquals("radio queue must not duplicate tracks: $queuedIds", queuedIds.size, queuedIds.toSet().size)
         assertFalse("radio queue must not include vetoed track", "saavn-veto1" in queuedIds)
         assertFalse("radio queue must not include a 7d listen", "saavn-old1" in queuedIds)
-        assertEquals(1, queuedIds.count { it == "saavn-allowed1" })
 
         awaitUntil {
             runtime.ledgerStore.getEvents().any {
                 it.type == EventType.REC_EXPOSURE &&
-                    it.trackId == "saavn-allowed1" &&
+                    it.trackId in queuedIds &&
                     it.surface == SourceSurface.RADIO
             }
         }
