@@ -526,7 +526,7 @@ class Media3AudioEngine(
         mainHandler.removeCallbacks(watchRunnable)
     }
 
-    private fun updateCrossfade() {
+    internal fun updateCrossfade() {
         val idx = activeIndex ?: return
         val fade = CrossfadeCore.clampCrossfadeSeconds(crossfadeSecondsProvider()).toDouble()
         val durationMs = durationMain()
@@ -587,6 +587,10 @@ class Media3AudioEngine(
         crossfadeActive = false
         crossfadeTargetIndex = -1
         crossfadeProgress = 0.0
+        // D20: canceling the ramp restores the active stream to the current
+        // non-crossfade base (set 0 / back-jump) instead of leaving it at the
+        // last attenuated equal-power gain.
+        applyCurrentVolumes()
     }
 
     private fun performHandoff() {
