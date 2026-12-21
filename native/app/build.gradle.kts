@@ -50,6 +50,13 @@ androidComponents {
     }
 }
 
+// F30: the native CI gate runs `testDebugUnitTest assembleDebug`; make the
+// app's debug unit-test task depend on the release-variant suite too so the
+// release DI/isolation guard actually executes in CI without workflow edits.
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn("testReleaseUnitTest")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
