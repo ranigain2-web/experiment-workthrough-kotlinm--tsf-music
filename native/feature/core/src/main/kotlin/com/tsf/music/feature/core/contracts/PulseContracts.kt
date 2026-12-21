@@ -320,8 +320,14 @@ data class FeedPage(
     val hasMore: Boolean,
 )
 
+/**
+ * Home data seam. [refreshHome] is the TS `load(force = true)` path used by
+ * pull-to-refresh: the default delegates to [loadHome] (honest, never fake
+ * data); providers override it to bypass cached shelves / refetch fresh.
+ */
 interface PulseHomeSource {
     suspend fun loadHome(): PulseHomeData
+    suspend fun refreshHome(): PulseHomeData = loadHome()
     suspend fun loadFeedPage(page: Int): FeedPage
 }
 
