@@ -98,6 +98,48 @@ class TasteLogicTest {
     }
 
     @Test
+    @DisplayName("F22 · Taste DNA rounds halves toward +infinity like JS Math.round")
+    fun tasteDnaRoundsHalfUp() {
+        val p = emptyProfile(NOW)
+        p.artists["tie artist"] = AffinityEntry(0.125, NOW, 1)
+        p.genres["tie genre"] = AffinityEntry(0.625, NOW, 1)
+        p.proxy.energyPref.mean = 0.125
+        p.proxy.valencePref.mean = 0.625
+
+        val dna = buildTasteDna(p, NOW)
+        assertEquals(0.13, dna.artists.single().w, 1e-9)
+        assertEquals(0.63, dna.genres.single().w, 1e-9)
+        assertEquals(0.13, dna.energy, 1e-9)
+        assertEquals(0.63, dna.valence, 1e-9)
+
+        val mine = TasteDna(
+            v = 1,
+            artists = listOf(DnaArtist("A", 0.125)),
+            genres = emptyList(),
+            energy = 0.125,
+            valence = 0.625,
+            at = NOW,
+        )
+        val blend = computeBlend(mine, mine)
+        assertEquals(0.13, blend.shared.single().w, 1e-9)
+        assertEquals(0.13, blend.energy, 1e-9)
+        assertEquals(0.63, blend.valence, 1e-9)
+    }
+
+    @Test
+    @DisplayName("F22 · non-finite DNA aggregates remain NaN and serialize as JSON null")
+    fun tasteDnaNonFiniteSerializesAsNull() {
+        val p = emptyProfile(NOW)
+        p.artists["a"] = AffinityEntry(0.5, NOW, 1)
+        p.proxy.energyPref.mean = Double.NaN
+        val dna = buildTasteDna(p, NOW)
+        assertTrue(dna.energy.isNaN(), "JS Math.round(NaN) stays NaN until JSON.stringify maps it to null")
+        val raw = bytesToUtf8(b64urlToBytes(encodeTasteDna(dna)))
+        assertTrue(raw.contains("\"energy\":null"), "JSON payload carries null rather than a fabricated zero")
+        assertEquals(0.5, decodeTasteDna(encodeTasteDna(dna))!!.energy, 1e-9, "decode restores the neutral default")
+    }
+
+    @Test
     @DisplayName("F22 · DNA share respects the symmetric 3-artist floor and honest failure")
     fun shareDnaHonestFloor() {
         val young = controller(profileWith("a" to 4.0, "b" to 2.0))
