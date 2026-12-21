@@ -1390,3 +1390,78 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     frame) with deterministic Red→Green Compose tests, then continue remaining
     documented in-lane residuals. No push performed (runner owns
     publication).
+
+- 2026-12-21T00:52Z — **Twenty-second slice — F11 `PseudoVisualizer` behind
+  Player artwork (baked-feature mapping + calm wash + frozen frame), Red→Green
+  proven; local checkpoint.**
+  - **Behavior (`player/Visualizer.kt`, `components/PseudoVisualizer.kt`,
+    `contracts/PulseContracts.kt`, `screens/PlayerScreen.kt`):** ported the
+    pure mapping from `src/player/visualizer.ts` and `VISUALIZER` literals
+    from `src/ai/core/constants.ts`: 24 bars; amplitude band 14–46px;
+    speed 0.8–1.6 + fast bonus 0.15; wash 6px/0.6; minBarScale 0.35;
+    wavePeriod 4000ms with exact `0.5 + 0.5·sin(elapsedMs/4000)` radians;
+    breathDepth 0.2; loopBase 1100ms; speedFloor 0.1; upStrokeShare 0.42;
+    deterministic phases `i/24`; `clamp01` non-finite → 0; reduced-motion
+    frozen (amplitude/speed 0, valence clamped or 0.5); no baked row or
+    `hasBakedFeatures=false` → calmest wash with valence 0.5; `barTransform`
+    bottom-anchor `translateY = (1−scale)·amplitude/2` clamped at 0.35;
+    `barDurations` uses JS `Math.round` semantics (ties toward +∞) over the
+    0.1 speed floor. Added Compose `PseudoVisualizer`: 24 transform-only
+    `Animatable` bars (`scaleY` + `translationY`, quad-in-out up/down) with
+    the even stagger delay before each infinite loop; frozen mode snaps to
+    rest and launches zero loops; 3dp bars, 4dp gap, 1.5dp radius, wrapper
+    164dp wide, 0.5 opacity, `+12dp` peek below the art, tint = palette glow
+    (null → ink), accessibility-hidden, `pseudo-visualizer` + per-bar
+    `pseudo-visualizer-bar-N` tags; no audio DSP / random / timer loops.
+    Added defaulted `PulsePlaybackEnv.visualizerFeatures(track)` (null →
+    honest calm wash; integration overrides with `mindbeat.featuresForTrack`);
+    `PlayerScreen` reads it once per track id with the TS empty-title/artist
+    guard, maps ordinary seam failures to calm wash while propagating
+    `CancellationException`, and mounts the visualizer inside the art card
+    before `Artwork` (normal player layout only, not focus mode), tinted by
+    `palette.glow`, height `artSize`, wired to the existing `reduceMotion`.
+  - **Tests:** added `player/VisualizerTest.kt` (6 pure/source tests:
+    energy→amplitude/speed exact literals + radian wave + deterministic
+    phases, calm wash/frozen frame, valence/non-finite clamps, exact
+    barTransform floor math, JS-Math.round tie + speed floor + all constants,
+    source laws no DSP/random and player-only mount) and
+    `components/PseudoVisualizerTest.kt` (4 Compose tests: 24-bar geometry/
+    amplitude height/gap fill, reduced-motion frozen rest frame, calm wash +
+    live animation over clock advance, non-interactive wrapper) plus 4
+    `PlayerScreenTest` tests (`F11_player_pseudoVisualizerMountedBehindArtFromEnvFeatures`,
+    `...CalmWashWhenFeaturesMissingOrFailing`, `...SeamFailureFallsBackCalm`,
+    `...SkipsFeatureLookupWhenTitleOrArtistEmpty`). Red proof: targeted test
+    compile failed with unresolved `VisualizerFeatures`/`VisualizerState`/
+    `PseudoVisualizer`; first post-implementation run exposed 4 test-expectation
+    issues (radian-wave literal arithmetic, JS rounding tie speed, mount-scan
+    exclusion for the pure core, testTag modifier conflict) which were
+    corrected against the shipped TS, then green.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (21 XML / **226 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**933 passed / 933
+      total**, 0 failed, 0 errors, 0 skipped, 134 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,339,726 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-21 00:50 UTC`).
+  - **Residual / out-of-lane blockers:** integration providers must override
+    the new `visualizerFeatures(track)` seam with the real baked/proxy feature
+    estimator (and wire OS reduce-motion into PlayerScreen's existing
+    `reduceMotion`); default null renders the honest calm wash. D28 real-FFT
+    audio wave remains owned by the audio lane/integration (TS has no
+    audio-buffer DSP in this feature). All earlier residuals remain:
+    TrackMenu persistence/radio providers, `lookupArtistPhoto`,
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()` and queue-sheet
+    settings; Player share capture host/`PulseImageLoader.RenderSettled`;
+    MiniPlayer vertical hitSlop approximation; TS
+    `applyMetaOverride`/`armFlight` seams; F7/F10/F29/F30/F32 are `:app`/
+    integration-level.
+  - **Next bounded task:** close the remaining small in-lane F24/F25
+    fidelity residuals — starting with MiniPlayer vertical `hitSlop=10`
+    parity on the mini controls from `src/components/MiniPlayer.tsx`, then the
+    TrackRow `applyMetaOverride` display lens / `armFlight` handoff seams if
+    in-lane providers exist — with focused Red→Green Compose tests. No push
+    performed (runner owns publication).

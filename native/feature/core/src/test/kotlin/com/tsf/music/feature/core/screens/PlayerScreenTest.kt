@@ -51,6 +51,8 @@ import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.library.MemoryTagsService
 import com.tsf.music.feature.core.library.memoryTagId
 import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.VisualizerFeatures
+import com.tsf.music.feature.core.player.VisualizerTempoClass
 import com.tsf.music.feature.core.player.bookmarkIdOf
 import com.tsf.music.feature.core.player.BookmarksStore
 import com.tsf.music.feature.core.share.PulseImageShareRequest
@@ -1669,6 +1671,87 @@ class PlayerScreenTest : PulseComposeBase() {
             PlayerBackdropSpec.gradientColors(washHex),
         )
         assertEquals(listOf(0f, 0.45f, 1f), PlayerBackdropSpec.GRADIENT_LOCATIONS)
+    }
+
+    @Test
+    fun F11_player_pseudoVisualizerMountedBehindArtFromEnvFeatures() {
+        val active = fixtureTrack("v1", title = "Visualizer Song", artist = "Visualizer Artist", artwork = "https://art/v1.jpg")
+        val env = playerEnv(track = active, features = mapOf("v1" to 0.8))
+        env.visualizerFeaturesValue = VisualizerFeatures(0.9, 0.7, VisualizerTempoClass.FAST)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+
+        assertEquals(listOf(active), env.visualizerFeaturesCalls)
+        compose.onAllNodesWithTag("pseudo-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        for (i in 0 until 24) {
+            compose.onNodeWithTag("pseudo-visualizer-bar-$i", useUnmergedTree = true).assertExists()
+        }
+        val density = compose.density.density
+        val art = compose.onNodeWithTag("player-artwork").getUnclippedBoundsInRoot()
+        val viz = compose.onNodeWithTag("pseudo-visualizer", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        // Wrapper sits behind the art card: left aligned, +12dp peek below.
+        assertEquals(art.left.value, viz.left.value, 0.5f)
+        assertEquals(art.top.value + 12f, viz.top.value, 0.5f)
+        assertEquals(art.bottom.value + 12f, viz.bottom.value, 0.5f)
+        assertEquals(164f, (viz.right - viz.left).value, 0.5f)
+        assertEquals((art.bottom - art.top).value, (viz.bottom - viz.top).value, 0.5f)
+        // Hot baked features → 43.12dp bar amplitude at elapsedMs=0.
+        val bar = compose.onNodeWithTag("pseudo-visualizer-bar-0", useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals(43.12f, bar.size.height / density, 0.5f)
+    }
+
+    @Test
+    fun F11_player_pseudoVisualizerCalmWashWhenFeaturesMissingOrFailing() {
+        val active = fixtureTrack("v2", title = "No Baked Song", artist = "No Baked Artist")
+        val env = playerEnv(track = active)
+        env.visualizerFeaturesValue = null
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(listOf(active), env.visualizerFeaturesCalls)
+        compose.onAllNodesWithTag("pseudo-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        val density = compose.density.density
+        val calmBar = compose.onNodeWithTag("pseudo-visualizer-bar-0", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        assertEquals(6f, calmBar.size.height / density, 0.5f)
+    }
+
+    @Test
+    fun F11_player_pseudoVisualizerSeamFailureFallsBackCalm() {
+        val active = fixtureTrack("v3", title = "Broken Seam Song", artist = "Broken Seam Artist")
+        val env = playerEnv(track = active)
+        env.visualizerFeaturesError = IllegalStateException("features unavailable")
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(listOf(active), env.visualizerFeaturesCalls)
+        compose.onAllNodesWithTag("pseudo-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        val density = compose.density.density
+        val calmBar = compose.onNodeWithTag("pseudo-visualizer-bar-0", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        assertEquals(6f, calmBar.size.height / density, 0.5f)
+    }
+
+    @Test
+    fun F11_player_pseudoVisualizerSkipsFeatureLookupWhenTitleOrArtistEmpty() {
+        val active = fixtureTrack("v4", title = "", artist = "Artist")
+        val env = playerEnv(track = active)
+        env.visualizerFeaturesValue = VisualizerFeatures(0.9, 0.7, VisualizerTempoClass.FAST)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        // TS PlayerScreen effect guard: !active?.title || !active?.artist → null.
+        assertTrue(env.visualizerFeaturesCalls.isEmpty())
+        compose.onAllNodesWithTag("pseudo-visualizer", useUnmergedTree = true).assertCountEquals(1)
+        val density = compose.density.density
+        val calmBar = compose.onNodeWithTag("pseudo-visualizer-bar-0", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        assertEquals(6f, calmBar.size.height / density, 0.5f)
     }
 
     @Test

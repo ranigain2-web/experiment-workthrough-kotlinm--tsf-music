@@ -35,6 +35,7 @@ import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.contracts.SmartCrates
 import com.tsf.music.feature.core.player.Bookmark
 import com.tsf.music.feature.core.player.BookmarksStore
+import com.tsf.music.feature.core.player.VisualizerFeatures
 import com.tsf.music.feature.core.library.MemoryTag
 import com.tsf.music.feature.core.library.MemoryTagsStore
 import kotlinx.coroutines.CompletableDeferred
@@ -284,6 +285,18 @@ class FakePlaybackEnv(
     override suspend fun removeFromQueue(trackId: String) {
         removed += trackId
         queueFlow.value = queueFlow.value.filter { it.id != trackId }
+    }
+
+    /* ── F11 pseudo-visualizer seam ──────────────────────────────────── */
+
+    var visualizerFeaturesValue: VisualizerFeatures? = null
+    var visualizerFeaturesError: Exception? = null
+    val visualizerFeaturesCalls = mutableListOf<Track>()
+
+    override fun visualizerFeatures(track: Track): VisualizerFeatures? {
+        visualizerFeaturesCalls += track
+        visualizerFeaturesError?.let { throw it }
+        return visualizerFeaturesValue
     }
 
     /* ── TrackMenu seams ─────────────────────────────────────────────── */
