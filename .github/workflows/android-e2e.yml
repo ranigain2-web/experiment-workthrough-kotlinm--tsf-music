@@ -36,32 +36,43 @@ permissions:
 
 jobs:
   lab:
-    # A repo branch without the native/ Gradle scaffold (e.g. main until the
-    # port lands there) has nothing to lab-test — the job reports
-    # neutral-skip instead of burning a red emulator run on a missing tree.
-    if: hashFiles('native/gradlew') != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Check native/ scaffold
+        id: check
+        run: |
+          if [ -f "native/gradlew" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "native/gradlew does not exist on this ref; skipping the lab run (neutral)."
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
+        if: steps.check.outputs.ready == 'true'
         uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
 
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.check.outputs.ready == 'true'
         with:
           cache-read-only: false
 
       # cheap insurance: never burn a 30-minute emulator run on a red suite
       - name: Native test suite gate + build the debug APK (the nightly form)
+        if: steps.check.outputs.ready == 'true'
         run: |
           export TSF_VERSION_CODE=$((50000 + GITHUB_RUN_NUMBER))
           chmod +x native/gradlew
@@ -70,6 +81,7 @@ jobs:
 
       # ── Maestro CLI (open-source, runs the flows locally on the runner) ─
       - name: Install Maestro
+        if: steps.check.outputs.ready == 'true'
         run: |
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
@@ -81,12 +93,14 @@ jobs:
       # action silently falls back to TCG software emulation and the boot
       # never completes (round-1 finding).
       - name: Grant KVM to the runner user
+        if: steps.check.outputs.ready == 'true'
         run: |
           ls -la /dev/kvm
           sudo chmod 666 /dev/kvm
           sudo udevadm control --reload-rules || true
 
       - name: Run the lab on the emulator
+        if: steps.check.outputs.ready == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
