@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -321,14 +323,19 @@ fun CollectionScreen(
                         Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
                     }
                 }
-                MonoText(
-                    (collection.subtitle ?: "COLLECTION").uppercase(Locale.ROOT),
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                    size = 9.5.sp,
+                Text(
+                    text = (collection.subtitle ?: "COLLECTION").uppercase(Locale.ROOT),
+                    modifier = Modifier.weight(1f),
                     color = PulseColors.ink60,
-                    bold = true,
-                    letterSpacing = 2.sp,
                     maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFamily = PulseFonts.spaceMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 2.sp,
+                        textAlign = TextAlign.Center,
+                    ),
                 )
                 Spacer(Modifier.size(38.dp))
             }
@@ -464,27 +471,50 @@ fun CollectionScreen(
                     }
                 }
                 if (loading) {
-                    MonoText(
-                        "PULLING THE RECORDS\u2026",
-                        modifier = Modifier.padding(vertical = 20.dp),
-                        size = 9.5.sp,
-                        color = PulseColors.ink60,
-                        bold = true,
-                        letterSpacing = 2.sp,
-                    )
+                    Column(
+                        modifier = Modifier.padding(vertical = 32.dp).testTag("collection-loading"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("collection-loading-spinner"),
+                            color = PulseColors.orange,
+                            strokeWidth = 4.dp,
+                        )
+                        MonoText(
+                            "PULLING THE RECORDS\u2026",
+                            size = 9.5.sp,
+                            color = PulseColors.ink60,
+                            bold = true,
+                            letterSpacing = 2.sp,
+                        )
+                    }
                 }
                 if (failed && !loading) {
                     Column(
-                        modifier = Modifier.padding(top = 6.dp).testTag("collection-failed"),
+                        modifier = Modifier.padding(vertical = 32.dp).testTag("collection-failed"),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        MonoText(
-                            "COULDNT LOAD THIS \u2014 CHECK YOUR CONNECTION",
-                            size = 10.sp,
-                            color = PulseColors.ink60,
-                            letterSpacing = 1.sp,
+                        Text(
+                            text = "\u2601",
+                            color = PulseColors.ink40,
+                            fontFamily = PulseFonts.archivo,
+                            fontSize = 34.sp,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "COULDNT LOAD THIS \u2014 CHECK YOUR CONNECTION",
+                            color = PulseColors.ink60,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(
+                                fontFamily = PulseFonts.spaceMono,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp,
+                                textAlign = TextAlign.Center,
+                            ),
+                        )
                         Box(
                             modifier = Modifier
                                 .clickable { reloadKey += 1 }
@@ -499,18 +529,23 @@ fun CollectionScreen(
             }
 
             if (extraAlbums.isNotEmpty() && !loading) {
-                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MonoText("TOP ALBUMS", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
                         Box(Modifier.weight(1f).height(1.5.dp).background(PulseColors.ink16))
                     }
-                    Spacer(Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         extraAlbums.forEach { c ->
@@ -577,20 +612,23 @@ fun CollectionScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(top = 10.dp)
                             .testTag("artist-timeline"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             MonoText("TIMELINE", size = 9.5.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.sp)
                             Box(Modifier.weight(1f).height(1.5.dp).background(PulseColors.ink16))
                         }
-                        Spacer(Modifier.height(8.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             decades.forEach { (decade, rows) ->
@@ -619,7 +657,7 @@ fun CollectionScreen(
                         if (undated > 0) {
                             MonoText(
                                 "$undated TRACKS CARRY NO YEAR \u2014 THEY SIT OFF THE AXIS (HONESTLY)",
-                                modifier = Modifier.padding(top = 6.dp),
+                                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp),
                                 size = 8.sp,
                                 color = PulseColors.ink40,
                                 letterSpacing = 0.6.sp,
@@ -630,7 +668,7 @@ fun CollectionScreen(
             }
 
             val trackList = tracks.orEmpty()
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 trackList.forEachIndexed { i, track ->
                     SongRow(
                         index = i,

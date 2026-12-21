@@ -611,6 +611,7 @@ class FakeCrateSource : PulseCrateSource {
             CrateCollection(collection = fixtureCollection(id, title, kind = kind), tracks = emptyList())
         }
     var collectionError: Exception? = null
+    var collectionGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     val collectionCalls = mutableListOf<Triple<CollectionKind, String, String>>()
     var lookupArtistPhotoResult: String = ""
     var lookupArtistPhotoError: Exception? = null
@@ -682,6 +683,7 @@ class FakeCrateSource : PulseCrateSource {
 
     override suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection {
         collectionCalls += Triple(kind, id, title)
+        collectionGate?.await()
         collectionError?.let { throw it }
         return collectionHook(kind, id, title)
     }
