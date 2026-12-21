@@ -36,6 +36,10 @@ permissions:
 
 jobs:
   lab:
+    # A repo branch without the native/ Gradle scaffold (e.g. main until the
+    # port lands there) has nothing to lab-test — the job reports
+    # neutral-skip instead of burning a red emulator run on a missing tree.
+    if: hashFiles('native/gradlew') != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
 

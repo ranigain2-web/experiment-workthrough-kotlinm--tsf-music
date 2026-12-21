@@ -29,6 +29,10 @@ permissions:
 
 jobs:
   apk:
+    # A branch without the Expo/React Native scaffold (e.g. main until the
+    # TypeScript app lands there) has nothing to build — neutral-skip instead
+    # of a red run on a missing package.json.
+    if: hashFiles('package.json') != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
