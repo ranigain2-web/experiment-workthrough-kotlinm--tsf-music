@@ -61,8 +61,12 @@ END_MARKER = "<!-- TELEMETRY:END -->"
 # HiddenPoWebViewHost (real yt_po_page_engine.js asset + origin/WebView
 # lockdown) and YtPoTokenBridge behavioral lock tests (single-flight, 11h
 # TTL, timeout, token length, tokenless failure, poisoned reload).
-# G8 (defensive-parse clauses) remains genuinely absent.
-REVERTED_IDS = {"G8"}
+# Restored 2026-12-21 (Wave 7): G8 now has real defensive-parse lock tests on
+# the shipped paths — junk-prefix JSON recovery, corrupt ledger KV decoding
+# as null, NaN gain ⇒ 1.0, missing loudness ⇒ 0 dB, backward wall clock
+# clamped at the decay cap and missing features ⇒ neutral 0.5
+# (app G8DefensiveParseTest). No IDs remain reverted.
+REVERTED_IDS: set[str] = set()
 
 
 def load_canonical_invariants(doc_path: Path) -> set[str]:

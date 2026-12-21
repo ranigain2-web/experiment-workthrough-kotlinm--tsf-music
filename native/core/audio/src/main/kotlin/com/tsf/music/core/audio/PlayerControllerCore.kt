@@ -65,6 +65,8 @@ data class ControllerDeps(
         DefaultControllerTimer.setTimer(fn, ms)
     },
     val clearTimer: (handle: Any) -> Unit = { h -> DefaultControllerTimer.clearTimer(h) },
+    /** F32 — request-side lab marker hook (`play-request` / `skip-request`). */
+    val perfMark: (String) -> Unit = {},
 )
 
 /**
@@ -511,6 +513,7 @@ class PlayerControllerCore(
         surface: SourceSurface = SourceSurface.USER_PLAYLIST,
     ): Int {
         if (tracks.isEmpty() || startIndex !in tracks.indices) return 0
+        deps.perfMark("play-request")
         this.surface = surface
         PrewarmCore.resetPrewarm()
         val planted = tracks[startIndex]
@@ -710,6 +713,7 @@ class PlayerControllerCore(
     }
 
     suspend fun prev() {
+        deps.perfMark("skip-request")
         try {
             val pos = engine.getPositionMs()
             if (pos > (AudioTuning.PREV_SEEK_THRESHOLD_SEC * 1000.0).toLong()) {
@@ -760,6 +764,7 @@ class PlayerControllerCore(
     }
 
     suspend fun next() {
+        deps.perfMark("skip-request")
         try {
             val idx = engine.getActiveIndex()
             if (idx != null) {

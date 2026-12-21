@@ -57,6 +57,7 @@ class AudioControllerTest {
         getDownloadIndex: suspend () -> List<Track> = { emptyList() },
         setTimer: (fn: () -> Unit, delayMs: Long) -> Any = { _, _ -> Any() },
         clearTimer: (Any) -> Unit = {},
+        perfMark: (String) -> Unit = {},
     ) = ControllerDeps(
         store = store,
         bridge = bridge,
@@ -74,6 +75,7 @@ class AudioControllerTest {
         toast = { message, _ -> toasts.add(message) },
         setTimer = setTimer,
         clearTimer = clearTimer,
+        perfMark = perfMark,
     )
 
     @Test
@@ -603,5 +605,24 @@ class AudioControllerTest {
         } finally {
             resetFeatureTableForTests()
         }
+    }
+
+    @Test
+    fun perfMark_firesPlayRequestAndSkipRequestOnRealPlayerPaths() = runBlocking {
+        val marks = ArrayList<String>()
+        val engine = FakeAudioEngine()
+        val c = PlayerControllerCore(engine, deps(perfMark = { marks.add(it) }))
+
+        // Invalid/empty plays are rejected before any request reaches audio.
+        assertEquals(0, c.playQueue(emptyList(), 0))
+        assertEquals(0, c.playQueue(listOf(audioTrack("only")), 5))
+        assertTrue(marks.isEmpty())
+
+        assertEquals(1, c.playQueue(listOf(audioTrack("p1")), 0))
+        assertEquals(listOf("play-request"), marks)
+
+        c.next()
+        c.prev()
+        assertEquals(listOf("play-request", "skip-request", "skip-request"), marks)
     }
 }

@@ -68,6 +68,11 @@ dependencies {
     implementation(project(":core:mindbeat"))
     implementation(project(":feature:core"))
     implementation(project(":feature:ai"))
+    // Wave 7 (issue #24): the app's own MediaSessionService needs the Media3
+    // session API on its compile classpath — :core:audio consumes it as
+    // `implementation`, so the app declares the same pinned 1.9.4 directly.
+    implementation("androidx.media3:media3-common:1.9.4")
+    implementation("androidx.media3:media3-session:1.9.4")
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)

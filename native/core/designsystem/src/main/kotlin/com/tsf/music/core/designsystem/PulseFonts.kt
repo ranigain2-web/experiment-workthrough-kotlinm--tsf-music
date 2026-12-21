@@ -53,6 +53,17 @@ object PulseFonts {
         "space_mono_700.ttf",
     )
 
+    /** The exact bundled font resource ids the app preloads before first paint (F7). */
+    val LOADED_FONT_RES_IDS: List<Int> = listOf(
+        R.font.archivo_400,
+        R.font.archivo_500,
+        R.font.archivo_600,
+        R.font.archivo_700,
+        R.font.archivo_black_400,
+        R.font.space_mono_400,
+        R.font.space_mono_700,
+    )
+
     /** `font(weight)` in theme.ts: 800/900 → display, unknown → medium. */
     fun forWeight(weight: Int): String = when (weight) {
         400 -> REGULAR
