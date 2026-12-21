@@ -75,6 +75,7 @@ class ComponentsPureTest {
         assertEquals("rgba(22,21,19,0.55)", MiniPlayerSpec.EQ_OVERLAY)
         assertEquals("rgba(244,241,234,0.4)", MiniPlayerSpec.ART_BORDER)
         assertEquals(12, MiniPlayerSpec.HORIZONTAL_MARGIN_DP)
+        assertEquals(10, MiniPlayerSpec.HIT_SLOP_VERTICAL_DP)
 
         assertEquals(3, EqualizerBarsSpec.BAR_COUNT)
         assertEquals(listOf(0.3f, 0.65f, 0.45f), EqualizerBarsSpec.RESTING_SCALES)

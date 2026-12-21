@@ -1465,3 +1465,61 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     TrackRow `applyMetaOverride` display lens / `armFlight` handoff seams if
     in-lane providers exist — with focused Red→Green Compose tests. No push
     performed (runner owns publication).
+
+- 2026-12-21T01:16Z — **Twenty-third slice — MiniPlayer icon controls
+  `hitSlop={10}` vertical touch-target parity (Red→Green proven; local
+  checkpoint).**
+  - **Acceptance checklist / behavior (`components/MiniPlayer.kt`):** TS
+    `src/components/MiniPlayer.tsx` puts `hitSlop={10}` on all three
+    Pressables (`mini-like`, `mini-toggle`, `mini-next`). Added
+    `MiniPlayerSpec.HIT_SLOP_VERTICAL_DP = 10` and a per-button
+    `CompositionLocalProvider(LocalViewConfiguration provides ...)` wrapper
+    whose `minimumTouchTargetSize` keeps the existing 48dp horizontal
+    minimum but sets height to the measured clickable height + 20dp (10dp
+    above + 10dp below). `onSizeChanged` measures the outer clickable
+    layout (via a tiny wrapper `Box`), so the expanded target is virtual:
+    the row, padding and visual geometry do not grow. Moved
+    `testTag(testId)` / `semantics(contentDescription)` before the 7dp
+    padding so the `testID` node bounds are the whole Pressable box
+    (matching RN testID bounds including padding) rather than the inner
+    glyph bounds. Defaults preserve prior behavior when no height has
+    been measured yet (`base.height`). No new catch blocks, coroutines,
+    timers, or hardcoded visuals.
+  - **Tests:** added
+    `ComponentComposeTest.F25_miniPlayer_controlsExpandVerticalTouchTargetBy10dp`
+    which clicks the root at 9dp above/below `mini-like`/`mini-toggle`/
+    `mini-next` (each fires the real callback: likes/plays/nexts == 1)
+    and at 11dp above and below each control (no callback fires, counts
+    stay 1). Updated `ComponentsPureTest.f4_motionSpecLiterals` to lock
+    `HIT_SLOP_VERTICAL_DP == 10`. Red proof before implementation: the new
+    test failed `expected:<1> but was:<0>` at the first 9dp-outside click
+    (old code only had the 48dp minimum, smaller than the button, so no
+    out-of-bounds vertical hit); green targeted run after the change.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (21 XML / **227 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**934 passed / 934
+      total**, 0 failed, 0 errors, 0 skipped, 134 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,356,110 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-21 01:18 UTC`).
+  - **Residual / out-of-lane blockers:** TS `hitSlop={10}` horizontal
+    parity rides on the existing 48dp Compose minimum touch target (≈10dp
+    slack around the 29dp visual box) and was not widened beyond 48dp to
+    avoid sibling overlap; vertical is exact 10dp. Integration providers
+    still own TrackMenu persistence/radio, `lookupArtistPhoto`,
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()` and
+    queue-sheet settings, Player share capture host/`PulseImageLoader.RenderSettled`;
+    `PseudoVisualizer` D28 real-FFT wave belongs to the audio/integration
+    lane. Re-checked TS `applyMetaOverride`/`armFlight`: there is still no
+    `:feature:core` provider/host seam for row metadata overrides or
+    cinema flight consumption, so both stay documented integration
+    residuals. F7/F10/F29/F30/F32 remain `:app`/integration-level.
+  - **Next bounded task:** integration pass wires the documented provider
+    seams above; remaining in-lane work is a focused F24/F25 literal and
+    testID-bounds audit against `src/components`/`src/screens` if any
+    component-level drift remains. No push performed (runner owns
+    publication).
