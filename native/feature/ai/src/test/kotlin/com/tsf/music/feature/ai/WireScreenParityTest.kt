@@ -70,6 +70,81 @@ class WireScreenParityTest {
     }
 
     @Test
+    fun variantAdvancesOnlyAfterAResultAndFailureLeavesItUnchanged() {
+        val runs = mutableListOf<Pair<String, Int>>()
+        var prompt by mutableStateOf("night drive")
+        var busy by mutableStateOf(false)
+        var result by mutableStateOf<WireResult?>(
+            WireResult("Old Dispatch", "Earlier narration.", 25, "seed-0"),
+        )
+        val newResult = WireResult("New Dispatch", "Fresh narration.", 25, "seed-1")
+        compose.setContent {
+            PulseTheme {
+                WireScreen(
+                    prompt = prompt,
+                    onPromptChange = { prompt = it },
+                    busy = busy,
+                    stage = 5,
+                    result = result,
+                    sound = null,
+                    onRun = {},
+                    onRunVariant = { text, variant ->
+                        runs += text to variant
+                        // Caller mirrors TS: clear the prior dispatch and go busy
+                        // before the async generation settles.
+                        result = null
+                        busy = true
+                    },
+                    onShuffle = {},
+                    onSave = {},
+                    onPlay = {},
+                    onOpenStats = {},
+                )
+            }
+        }
+
+        // A regeneration from an existing result asks for variant 1...
+        compose.onNodeWithTag("wire-send").performClick()
+        assertEquals(listOf("night drive" to 1), runs)
+
+        // ...but a failed run (no result) must NOT commit variant 1.
+        compose.runOnIdle {
+            result = null
+            busy = false
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("wire-send").performClick()
+        assertEquals(listOf("night drive" to 1, "night drive" to 0), runs)
+
+        // A successful run commits the pending variant only once a result lands.
+        compose.runOnIdle {
+            result = newResult
+            busy = false
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("wire-send").performClick()
+        assertEquals(
+            listOf("night drive" to 1, "night drive" to 0, "night drive" to 1),
+            runs,
+        )
+        compose.runOnIdle {
+            result = newResult
+            busy = false
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("wire-send").performClick()
+        assertEquals(
+            listOf(
+                "night drive" to 1,
+                "night drive" to 0,
+                "night drive" to 1,
+                "night drive" to 2,
+            ),
+            runs,
+        )
+    }
+
+    @Test
     fun blankSendToastsFileAVibeFirstAndDoesNotRun() {
         val runs = mutableListOf<String>()
         val toasts = mutableListOf<String>()

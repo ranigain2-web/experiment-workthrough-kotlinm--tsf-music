@@ -44,7 +44,7 @@ class TasteScreenTest {
             onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
         )) } }
 
-        compose.onNodeWithText("Taste DNA").assertIsDisplayed()
+        compose.onNodeWithText("TASTE DNA").assertIsDisplayed()
         compose.onNodeWithTag("taste-blend-card").assertIsDisplayed()
         compose.onNodeWithTag("taste-share-dna").assertIsDisplayed()
         compose.onNodeWithTag("taste-create-blend").assertIsDisplayed()

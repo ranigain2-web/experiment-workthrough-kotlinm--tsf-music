@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -13,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tsf.music.core.designsystem.BrutalSpec
 import com.tsf.music.core.designsystem.Kicker
@@ -22,15 +25,26 @@ import com.tsf.music.core.designsystem.PulseTokens
 import com.tsf.music.core.designsystem.PulseTypeStyles
 import com.tsf.music.core.designsystem.hardShadow
 
-/** Square PULSE card: paper2 fill, 2px ink border, 4px hard ink78 shadow, zero radius. */
+/**
+ * Square PULSE card: default paper2 fill, 2px ink border, 4px hard ink78
+ * shadow, zero radius. Screen-specific variants (paper fill, thinner border,
+ * no shadow) can override the surface tokens without forking the primitive.
+ */
 @Composable
-fun AiCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun AiCard(
+    modifier: Modifier = Modifier,
+    background: Color = PulseColors.paper2,
+    shadow: Dp = BrutalSpec.DEFAULT_SHADOW_DP.dp,
+    borderWidth: Dp = PulseTokens.BORDER_HARD.dp,
+    padding: Dp = PulseTokens.SPACING_LG.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier = modifier
-            .hardShadow(BrutalSpec.DEFAULT_SHADOW_DP.dp)
-            .background(PulseColors.paper2)
-            .border(PulseTokens.BORDER_HARD.dp, PulseColors.ink)
-            .padding(PulseTokens.SPACING_LG.dp),
+            .then(if (shadow.value > 0f) Modifier.hardShadow(shadow) else Modifier)
+            .background(background)
+            .border(borderWidth, PulseColors.ink)
+            .padding(padding),
         content = content,
     )
 }
@@ -47,41 +61,45 @@ fun AiMeta(text: String, modifier: Modifier = Modifier) {
     MonoText(text = text, modifier = modifier, color = PulseColors.ink60)
 }
 
-/** The acid-on 8px switch pill from the PULSE control rows. */
+/** The 40×22 bordered switch from the PULSE control rows. */
 @Composable
 fun AiSwitch(on: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .size(40.dp, 20.dp)
-            .background(if (on) PulseColors.acid else PulseColors.paperDeep)
-            .border(2.dp, PulseColors.ink),
+            .size(40.dp, 22.dp)
+            .background(if (on) PulseColors.acid else PulseColors.paper2)
+            .border(1.5.dp, PulseColors.ink)
+            .padding(2.dp),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
-                .size(16.dp)
-                .padding(2.dp)
-                .background(if (on) PulseColors.ink else PulseColors.ink40),
+                .size(15.dp)
+                .background(PulseColors.ink),
         )
     }
 }
 
-/** Weight meter: orange bar over ink16 track, min 6% so evidence never vanishes. */
+/**
+ * Weight meter from `TasteScreen.tsx`: acid bar over a bordered paper2 track,
+ * min 6% so evidence never vanishes. Non-finite input falls back to the floor.
+ */
 @Composable
 fun AiWeightBar(fraction: Float, modifier: Modifier = Modifier) {
-    val clipped = fraction.coerceIn(0.06f, 1f)
+    val clipped = if (fraction.isFinite()) fraction.coerceIn(0.06f, 1f) else 0.06f
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(12.dp)
-            .background(PulseColors.ink16)
-            .border(1.dp, PulseColors.ink16),
+            .height(8.dp)
+            .background(PulseColors.paper2)
+            .border(1.dp, PulseColors.ink)
+            .padding(1.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(clipped)
-                .height(12.dp)
-                .background(PulseColors.orange),
+                .fillMaxHeight()
+                .background(PulseColors.acid),
         )
     }
 }

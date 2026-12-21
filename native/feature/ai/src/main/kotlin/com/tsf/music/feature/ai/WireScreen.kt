@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -160,14 +161,26 @@ fun WireScreen(
     var concertBusy by remember { mutableStateOf(false) }
     var journeyBusy by remember { mutableStateOf<String?>(null) }
     var variant by remember { mutableStateOf(0) }
+    // TS `run()` calls `setVariant(v)` only after a non-empty result lands; a
+    // failed run (or one still in flight) must not advance the regeneration
+    // counter. Hold the requested variant until the caller delivers a result.
+    var pendingVariant by remember { mutableStateOf<Int?>(null) }
     DisposableEffect(Unit) {
         onDispose { joinHandle.job?.cancel() }
+    }
+
+    LaunchedEffect(busy, result) {
+        val pending = pendingVariant
+        if (!busy && result != null && pending != null) {
+            variant = pending
+            pendingVariant = null
+        }
     }
 
     val runPrompt: (String, Int) -> Unit = { text, nextVariant ->
         val trimmed = text.trim()
         if (trimmed.isNotEmpty() && !busy) {
-            variant = nextVariant
+            pendingVariant = nextVariant
             onRunVariant(trimmed, nextVariant)
         }
     }
