@@ -267,7 +267,10 @@ private fun AppOnboardingFlow(
                         if (genres.isNotEmpty()) {
                             Brutal(
                                 onClick = { onFinish(name, seeds, genres) },
-                                modifier = Modifier.testTag("onb-finish"),
+                                // The finish button carries the onb-continue
+                                // tag so the E2E lab's onboarding walk (and
+                                // any a11y driver) completes the flow.
+                                modifier = Modifier.testTag("onb-continue"),
                             ) {
                                 MonoText("FINISH", size = PulseTokens.TYPE_MONO_SM.sp, color = PulseColors.onInk, bold = true, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
                             }
