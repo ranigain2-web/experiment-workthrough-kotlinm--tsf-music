@@ -160,6 +160,7 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         onOpenArtist = { artist ->
                                             navigate(TsfRoutes.collection(CollectionKind.ARTIST, artist, artist))
                                         },
+                                        onOpenStats = { navigate(TsfRoutes.STATS) },
                                         env = env,
                                     )
                                 }
@@ -202,6 +203,7 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         },
                                         onOpenGenreMap = { navigate(TsfRoutes.GENRE) },
                                         onOpenPremium = { navigate(TsfRoutes.PREMIUM) },
+                                        onOpenStats = { navigate(TsfRoutes.STATS) },
                                         toast = toast,
                                     )
                                 }
