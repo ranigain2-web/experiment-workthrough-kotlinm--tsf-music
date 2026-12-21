@@ -1,14 +1,21 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-21 16:48 UTC`)
+### Live CI Telemetry (`2026-12-21 17:12 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1098 passed` / `1098 total` (`0 failed`, `0 skipped` across 181 XML reports)
+- **JUnit Suite:** `1104 passed` / `1104 total` (`0 failed`, `0 skipped` across 185 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
 
+### Post-Wave-7 Integration Drain — real Home surfaces + visualizer (`2026-12-21 17:12 UTC`, 1104 green tests, `4603d9c`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL** (494 actionable tasks, both `:app:testDebugUnitTest` and `:app:testReleaseUnitTest` executed), and `python3 .github/scripts/verify_invariants.py --update-dashboard` → exit 0, **220 / 220** invariants, **1104 passed / 1104 total** (`0 failed`, `0 skipped` across 185 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#72 — Daily Mixes built + persisted:** `AppHomeSource` owns `DailyMixesCache` and calls `buildDailyMixesV2(surfaceCtx(7), yesterdayIds)` when today's cache is absent or a pull-to-refresh forces a rebuild, maps `DailyMixV2` → `DailyMix`, persists via `TsfStore.setDailyMixCache`, and serves the same-day cache otherwise; the kill switch returns `[]` without writing the cache. Locked by `AppHomeSurfaceWiringTest.productionHomeBuildsDailyMixesNowSoundOnTheRiseAndReadsUserName`, `AppHomeSurfaceWiringTest.homeUsesPersistedSameDayMixesButRefreshRebuildsThem`, `AppHomeSurfaceWiringTest.killSwitchDegradesHomeHonestlyWithoutWritingCaches`.
+- **#76 — Real masthead/Now Sound/On The Rise/ticker:** `loadHome()` reads `tsf.userName` from KV, builds Now Sound and On The Rise through `NowSoundCache`/`OnTheRiseCache` over 7d/30d ledger listens, derives ticker items from trending/new albums/favorites (TS `HomeScreen` parity), falls back to the real local daypart copy when the kill switch disables cards, and carries `nowSoundTracks` to the hero; `HomeScreen` plays the real hero tracks and renders an `ON THE RISE` shelf (AI chips only, click-to-play with truthful `track.reason`). Locked by the `AppHomeSurfaceWiringTest` tests above plus `HomeScreenTest.F17_home_rendersRealNowSoundTracksAndOnTheRiseShelf`.
+- **#73 — Visualizer features:** `AppPlaybackEnv.visualizerFeatures(track)` overrides the contract default with `estimateFeatures(artist, title, album)` (TS `featuresForTrack` parity; null only for blank title/artist), so the Player pseudo-visualizer receives real proxy features instead of the calm wash. Locked by `AppVisualizerWiringTest.productionPlaybackEnvSuppliesRealVisualizerFeatures` and `AppVisualizerWiringTest.emptyTitleOrArtistStaysHonestNull`.
 
 Branch: `native-kotlin-compose` · Spec source of truth: `TSF-MUSIC` v5.3.0 (`main` @ `f3e8f09`)
 Canonical docs: `docs/native-port/WAVE0-REPORT.md` · `docs/native-port/PORT_PLAN.md` · `docs/native-port/INVARIANTS.md`
