@@ -52,6 +52,18 @@ internal suspend fun tasteActionSafely(action: suspend () -> Unit): Boolean = tr
     false
 }
 
+/**
+ * Await a Taste action seam that reports its own success. A throwing seam is an
+ * honest `false`; cancellation is never disguised and is rethrown.
+ */
+internal suspend fun tasteActionResult(action: suspend () -> Boolean): Boolean = try {
+    action()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) {
+    false
+}
+
 /** Resolved blend result: rows actually added plus whether the resolution time budget cut it short. */
 data class BlendOutcome(val added: Int, val partial: Boolean = false)
 
@@ -68,10 +80,17 @@ fun interface BlendResolver {
 /** Side-effect descriptions the screen renders; no hidden channel, no fabrication. */
 sealed class TasteEffect {
     data object None : TasteEffect()
-    data class Toast(val message: String) : TasteEffect()
+    data class Toast(val message: String, val blendCreated: Boolean = false) : TasteEffect()
     data class Share(val code: String, val title: String) : TasteEffect()
     data class Exported(val fileName: String, val json: String) : TasteEffect()
 }
+
+/**
+ * True only for the TS `buildBlendPlaylist` `ok` branch toast. Every honest
+ * failure (bad code / too young / nothing resolved / failed) stays false, so a
+ * caller can clear the pasted code exactly like TS `setBlendCode('')`.
+ */
+fun TasteEffect.isBlendCreated(): Boolean = this is TasteEffect.Toast && blendCreated
 
 /**
  * Taste surface controller — a pure state holder over the shipped
@@ -127,7 +146,10 @@ class TasteController(
             ?: return TasteEffect.Toast("COULD NOT SAVE THE BLEND — TRY AGAIN")
         if (outcome.added <= 0) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
         val suffix = if (outcome.partial) " · PARTIAL (TIME)" else ""
-        TasteEffect.Toast("BLEND CREATED · ${outcome.added} SONGS · ${blend.shared.size} SHARED$suffix")
+        TasteEffect.Toast(
+            "BLEND CREATED · ${outcome.added} SONGS · ${blend.shared.size} SHARED$suffix",
+            blendCreated = true,
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
