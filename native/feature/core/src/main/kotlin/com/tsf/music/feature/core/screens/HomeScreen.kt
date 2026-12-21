@@ -627,10 +627,10 @@ private fun HomeMasthead(data: PulseHomeData, onOpenStats: () -> Unit = {}) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .background(PulseColors.orange)
                     .testTag("home-avatar")
-                    .clickable(onClick = onOpenStats),
+                    .clickable(onClick = onOpenStats)
+                    .clip(CircleShape)
+                    .background(PulseColors.orange),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

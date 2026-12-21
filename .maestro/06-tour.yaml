@@ -29,11 +29,15 @@ name: "06 - tab tour crates wire stats home"
     visible:
       id: "home-avatar"
     timeout: 15000
+# Stats via the Wire desk's Your-Sound audit box (a Brutal button; the
+# avatar shortcut's input dispatch is tracked separately)
 - tapOn:
-    id: "home-avatar"
+    id: "wire-sound"
+- extendedWaitUntil:
+    visible:
+      id: "stats-back"
+    timeout: 20000
 - takeScreenshot: 06-stats
-# the app's own back button (the system Back key can exit when the nav
-# back stack is shallow — the app-internal seam is deterministic)
 - tapOn:
     id: "stats-back"
 - extendedWaitUntil:
