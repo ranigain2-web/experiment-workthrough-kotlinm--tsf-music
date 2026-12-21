@@ -1,6 +1,7 @@
 package com.tsf.music.feature.ai
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -251,6 +252,117 @@ class TasteScreenTest {
         compose.onNodeWithTag("taste-create-blend").performClick()
         compose.waitForIdle()
         assertEquals("button remains usable after a failed blend", 2, calls)
+    }
+
+    private fun inputText(): String =
+        compose.onNodeWithTag("taste-blend-input")
+            .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun blendSuccessClearsPastedCodeForTheNextFriend() {
+        val received = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = { error("legacy seam must not run when a result seam is wired") },
+            onCreateBlendResult = { code ->
+                received += code
+                true
+            },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("friend-code"), received)
+        assertEquals("a created blend clears the pasted code exactly like TS setBlendCode('')", "", inputText())
+        compose.onNodeWithText("BLENDING…", ignoreCase = true).assertDoesNotExist()
+        // The cleared field is blank, so pressing CREATE again is a guarded no-op.
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("cleared blank code must not re-run the blend seam", 1, received.size)
+    }
+
+    @Test
+    fun blendFailureKeepsPastedCodeForRetry() {
+        val received = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = { error("legacy seam must not run when a result seam is wired") },
+            onCreateBlendResult = { code ->
+                received += code
+                false
+            },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("friend-code"), received)
+        assertEquals("an honest failure keeps the code for retry", "friend-code", inputText())
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertExists()
+
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("kept code can be retried", listOf("friend-code", "friend-code"), received)
+    }
+
+    @Test
+    fun legacyBlendSeamWithoutSignalNeverClearsTheCodeOnAGuess() {
+        val received = mutableListOf<String>()
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = { received += it },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("friend-code"), received)
+        assertEquals("no success signal means the code is never cleared on a guess", "friend-code", inputText())
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertExists()
+    }
+
+    @Test
+    fun blendResultSeamFailureIsContainedAndKeepsTheCode() {
+        var calls = 0
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = {},
+            onCreateBlendResult = {
+                calls += 1
+                if (calls == 1) throw IllegalStateException("blend result seam failed")
+                true
+            },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+
+        assertEquals("a throwing result seam is an honest failure, never a crash", 1, calls)
+        assertEquals("failed seam keeps the pasted code", "friend-code", inputText())
+        compose.onNodeWithText("BLENDING…", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertExists()
+
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("retry after a failed seam succeeds and clears", 2, calls)
+        assertEquals("", inputText())
     }
 
     @Test

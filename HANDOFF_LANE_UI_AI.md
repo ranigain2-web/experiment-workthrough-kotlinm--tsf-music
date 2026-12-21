@@ -775,3 +775,62 @@ Behavior source of truth: `src/ai/mindbeat.ts` `buildBlendPlaylist` sets `partia
 **Known remaining minor gaps:** Taste success still cannot clear the pasted blend code because `TasteActions.onCreateBlend` returns no success signal (`TasteController.createBlend` returns a `Toast` effect but does not throw on failure); clearing the input safely needs an explicit success contract from the app seam. Taste/Taste Control rows still use text glyphs approximating Ionicons and default Material `OutlinedTextField` styling. No other behavioral gaps identified in this slice.
 
 **Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If requested, add a success-returning/defaulted blend seam so `TasteScreen` can clear the input after a successful blend exactly like TS `setBlendCode('')`, or continue auditing remaining screen copy against TS.
+
+## 23. F22 Taste blend code clears only on explicit success (2026-12-21 03:12 UTC)
+
+**Code commit:** `3f29082c7a65fffb94a61a63159ceecf32bc375a` (`fix(ui-ai): clear Taste blend code only on explicit success`), followed by this handoff docs commit. Closed the §22 next bounded task (success-returning blend seam). No open `lane:ui-ai` issue, no WIP branch existed, and no push was performed.
+
+Behavior source of truth: `src/screens/TasteScreen.tsx` `createBlend` (`setBlendCode('')` happens only inside the `else`/`ok` branch after `BLEND CREATED · …`; `bad_code`, `nothing_resolved`, `failed`, too-young and outer-catch paths all keep the pasted code) and `src/ai/mindbeat.ts` `buildBlendPlaylist` discriminated status (`ok` vs `bad_code`/`nothing_resolved`/`failed`).
+
+**Spec Lock / acceptance checklist:**
+- [x] `TasteActions.onCreateBlendResult: (suspend (String) -> Boolean)? = null` is an optional/defaulted success-returning seam; every existing sync/async caller remains source-compatible. `true` = blend actually created (clear code), `false` = honest failure (keep code), `null` = legacy seam with no signal (never clear on a guess). When non-null it replaces `onCreateBlend`.
+- [x] `TasteScreen.createBlend` clears `pastedCode` only after `onCreateBlendResult` returns `true`; a returned `false`, a throwing seam (contained), or the legacy seam leaves the code intact for retry. `blending` always clears in `finally`; cancellation still propagates through `tasteActionResult`.
+- [x] `TasteController.createBlend` success toast now carries an explicit `blendCreated = true` signal (`TasteEffect.Toast(message, blendCreated)` defaulting to `false` for every failure) exposed through `TasteEffect.isBlendCreated()`, so app wiring can implement the result seam without brittle string matching.
+- [x] Existing `BLEND CREATED · …` copy, resolved counts, partial suffix, busy label and duplicate-submit guard are unchanged.
+
+**Changes:**
+- [x] `TasteLogic.kt`: added `tasteActionResult` (rethrows `CancellationException`, returns honest `false` on throw); added `blendCreated: Boolean = false` to `TasteEffect.Toast` and `TasteEffect.isBlendCreated()`; success toast sets `blendCreated = true`.
+- [x] `TasteScreen.kt`: added `onCreateBlendResult` parameter and branch that awaits it via `tasteActionResult` and clears `pastedCode` only on `true`; legacy path still runs `tasteActionSafely { actions.onCreateBlend(submitted) }` without clearing.
+- [x] Tests: `TasteScreenTest` +4 Robolectric tests (`blendSuccessClearsPastedCodeForTheNextFriend`, `blendFailureKeepsPastedCodeForRetry`, `legacyBlendSeamWithoutSignalNeverClearsTheCodeOnAGuess`, `blendResultSeamFailureIsContainedAndKeepsTheCode`) reading the real `EditableText` semantics; `TasteLogicTest` +1 (`blendCreatedSignal`) locking success `true` and every failure path `false`.
+
+**Red/Green TDD (honest log):**
+- First added only the `onCreateBlendResult` parameter scaffold, then ran focused Red: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.TasteScreenTest" --quiet --console=plain` → **18 tests completed, 3 failed** (`blendSuccessClearsPastedCodeForTheNextFriend`, `blendFailureKeepsPastedCodeForRetry`, `blendResultSeamFailureIsContainedAndKeepsTheCode`; the result seam was never invoked). After implementing the clear-on-true branch: focused `TasteScreenTest` exit **0**.
+- Controller signal Red: `TasteLogicTest` failed to compile on missing `isBlendCreated`; after adding the signal/helper focused `TasteLogicTest` + `TasteScreenTest` exit **0**. One test-only JUnit5 `assertTrue` argument-order correction was made; no production expectation was weakened.
+
+**Verification (real output, 2026-12-21 03:12 UTC):**
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0** (focused classes also exit **0**).
+- Lint: `cd native && ./gradlew :feature:ai:lintDebug --quiet --console=plain` → exit **0**.
+- Full gate (run once at end): `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **GRADLE_EXIT=0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled (24,421,646 bytes).
+- JUnit XML after full gate: `:feature:ai` **187 tests / 0 failed / 0 errors / 0 skipped** across 22 XML reports (was 182; +4 `TasteScreenTest` → 18, +1 `TasteLogicTest` → 11); all modules **972 passed / 972 total**, `0 failed`, `0 skipped` across 136 XML reports.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` production/tests + this handoff; no shared contracts, build files, workflows, or other lanes; no `TODO`/`FIXME`, `NotImplementedError`, RNG, or stubs; the only new catch (`tasteActionResult`) rethrows `CancellationException` first and returns explicit `false`; `git diff --check` clean.
+
+**Blockers:** none in-lane. App wiring (`:app`) should pass `onCreateBlendResult = { code -> val effect = controller.createBlend(code); …show toast…; effect.isBlendCreated() }`; legacy `onCreateBlend` callers remain source-compatible but intentionally never clear the input without a success signal.
+
+**Known remaining minor gaps:** Taste/Taste Control rows still use text glyphs approximating Ionicons and default Material `OutlinedTextField` styling; some card shadows/borders remain visually close but not pixel-identical. No behavioral gaps identified in this slice.
+
+**Next bounded task:** no open `lane:ui-ai` issues and no known behavioral in-lane gaps; await a fresh lane issue. If continuing parity, audit remaining visual-only glyph/shadow differences or copy drift against `src/screens/*` inside `native/feature/ai/`.
+
+## 24. F22 Taste DNA JS Math.round half-up parity (2026-12-21 03:32 UTC)
+
+**Code commit:** `1649c61d687f5f86dd0f4f9a620eda5ac85a67c6` (`fix(ui-ai): match JS half-up rounding in Taste DNA`), followed by this handoff docs commit. Bounded parity slice continuing the §23 copy/logic audit against `src/ai/tasteDna.ts`; no open `lane:ui-ai` issue and no WIP branch existed. No push performed.
+
+Behavior source of truth: `src/ai/tasteDna.ts` rounds with JS `Math.round(x * 100) / 100` in `buildTasteDna` (artist/genre weights, energy/valence centers) and `computeBlend` (shared weight mean, energy/valence mean). JS `Math.round` sends exact `.5` ties toward `+∞`, while Kotlin `kotlin.math.round` (JVM `rint`) rounds ties to even — e.g. `12.5` became `0.12` instead of `0.13` and `62.5` became `0.62` instead of `0.63`. Non-finite values also differ: `Math.round(NaN)` stays `NaN` and `JSON.stringify` emits `null`, whereas the old `round2` coerced non-finite input to `0.0` (a fabricated zero in a shared DNA payload).
+
+- [x] **Half-up rounding** (`TasteDna.kt`): `round2(x)` now computes `floor(x * 100.0 + 0.5) / 100.0`, matching JS `Math.round(x * 100) / 100` for finite ties (and signed zero/large values) across `buildTasteDna` weights, centers and `computeBlend` shared/bridge centers.
+- [x] **Non-finite propagation** (`TasteDna.kt`): removed the `isFinite` → `0.0` coercion so `NaN`/infinite aggregates propagate exactly like TS and the existing `jsNumber` payload writer serializes them as JSON `null`; tolerant decode still restores the neutral `0.5` center.
+- [x] **Tests added** (`TasteLogicTest.kt`): `tasteDnaRoundsHalfUp` locks `0.125 → 0.13` and `0.625 → 0.63` for built artist/genre weights and energy/valence plus blended shared weight and blend centers; `tasteDnaNonFiniteSerializesAsNull` locks NaN propagation, `"energy":null` in the encoded payload, and neutral decode. Lane tests: 187 → **189**.
+- [x] **Red/Green TDD (honest log):** focused Red `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.TasteLogicTest" --quiet --console=plain` → **13 tests completed, 2 failed** (half-up ties produced banker's-rounded values; NaN was coerced to 0). After the `round2` change focused Green exit **0**.
+
+**Verification (real output, 2026-12-21 03:32 UTC):**
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0**; `:feature:ai` JUnit XML **189 / 189 tests, 0 failed, 0 errors, 0 skipped** across 22 XML reports (was 187).
+- Lint: `cd native && ./gradlew :feature:ai:lintDebug --quiet --console=plain` → exit **0**.
+- Full gate (run once at end): `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **exit 0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled (24,421,646 bytes).
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **974 passed / 974 total** (`0 failed`, `0 skipped` across 136 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` production/tests + this handoff; no shared contracts, build files, workflows, or other lanes; no new catches, `TODO`/`FIXME`, `NotImplementedError`, RNG, or stubs; `git diff --check` clean.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration and continues to supply real profile/ledger/seams.
+
+**Known remaining minor gaps:** Taste/Taste Control rows still use text glyphs approximating Ionicons and default Material `OutlinedTextField` styling; some card shadows/borders remain visually close but not pixel-identical. No other behavioral gaps identified in this slice.
+
+**Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If continuing parity, audit remaining visual-only glyph/shadow differences or copy drift against `src/screens/*` inside `native/feature/ai/`.
