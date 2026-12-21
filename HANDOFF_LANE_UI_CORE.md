@@ -1796,3 +1796,77 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
     or Playlist/Collection if Library has no remaining visual drift. No push
     performed (runner owns publication).
+
+- 2026-12-21T03:32Z — **Twenty-eighth slice — close open P2 issues #68/#69
+  (Toast exit snapshot + shipped icon vocabulary) and #67 (PseudoVisualizer
+  shipped curve) (Red→Green proven; local checkpoints).**
+  - **#68 Toast exit animation (`9033c8d`):** `ToastController.hide()` still
+    immediately sets `current = null`; `ToastController` now also keeps an
+    internal `lastMessage` snapshot that is mounted while the row exits and
+    cleared only after `ToastSpec.HIDE_MS` when no replacement is active.
+    `ToastHost` drives `AnimatedVisibility` from `message != null`, renders
+    `message ?: controller.lastMessage` inside the transition, and exits with
+    `slideOutVertically(tween(HIDE_MS)) + fadeOut(tween(HIDE_MS))`. The
+    `LaunchedEffect(message?.id)` timer clears only if the same toast is still
+    current, so a replacement toast during exit cancels the pending clear
+    (matching TS `ToastProvider`'s 220ms `setToast(null)` completion callback).
+  - **#69 Toast icon vocabulary (`9033c8d`):** `iconGlyph` (now `internal`)
+    maps all 29 shipped toast icon names explicitly and distinctly —
+    `heart-outline` ♡, `heart` ♥, `checkmark-circle` ✓,
+    `checkmark-circle-outline` ☑, `alert-outline` !,
+    `alert-circle-outline` ⚠, `information-circle-outline` i,
+    `refresh-outline` ↻, `create-outline` ✎, `trash-outline` 🗑, `play` ▶,
+    `pause` ⏸, `add` +, `add-circle` ⊕, `arrow-down-circle-outline` ⤓,
+    `remove-outline` ⊖, `remove-circle-outline` ⊘, `bookmarks-outline` ⚑,
+    `time-outline` ◷, `timer-outline` ⏱, `sparkles` ✦,
+    `sparkles-outline` ✧, `radio` ◉, `radio-outline` ◎,
+    `desktop-outline` ▭, `pulse` ∿, `folder-open-outline` 📂,
+    `trending-up` ↗, `volume-mute` 🔇 — with substring fallbacks for any
+    future variants. No shipped caller falls through to `•` anymore.
+  - **#67 PseudoVisualizer curve (`ea0f423`):** kept the locked pure helper
+    `barTransform` untouched (it matches TS `src/player/visualizer.ts:97-103`
+    and `tests/wave3_visualizer_locks.test.ts:66-71`), added
+    `barAnimatedTransform(value, amplitude)` in `Visualizer.kt` that clamps
+    the animated input to `[0,1]` and linearly interpolates scaleY from
+    `MIN_BAR_SCALE` (0.35) to 1 with matching bottom-anchored translateY, and
+    wired `PseudoVisualizer.kt` to it, matching
+    `src/player/PseudoVisualizer.tsx:118-125`.
+  - **Tests added/updated:** `F25_toastHost_keepsSnapshotDuringExitAndReplacementCancelsExit`
+    samples explicit hide mid-exit (row + text still present at 100ms, absent
+    after 220ms+), replacement during exit, and auto-dismiss mid-exit;
+    `F25_toastHost_iconGlyphCoversShippedVocabularyDistinctly` asserts all 29
+    names map to distinct expected glyphs;
+    `F25_toastHost_iconGlyphMapping`/`F25_toastHost_omitsIconWhenMessageHasNone`
+    wait past `HIDE_MS` for teardown;
+    `F11_pseudoVisualizer_linearInterpolateCurveMatchesShippedComponent`
+    asserts scaleY/translateY at 0, 0.35, 0.5, 1 and input clamping (amp 40:
+    13.0/8.45/6.5/0.0 translateY). Red proofs: Toast tests first failed on
+    `checkmark-circle-outline` returning ✓, the mid-exit row missing at
+    line 419, and an initial visibility effect regression (7 tests, 6 failed)
+    which was fixed by storing the snapshot on the controller instead of a
+    post-composition effect; PseudoVisualizer test first failed to compile
+    with unresolved `barAnimatedTransform`.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **249 tests**, 0 failed, 0 errors,
+      0 skipped; +3 tests over prior 246 baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**137 XML / 981 passed /
+      981 total**, 0 failed, 0 errors, 0 skipped; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,487,182 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `209 / 220`, `F:28/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+  - **Residual / out-of-lane blockers:** Toast glyphs remain semantic text
+    glyphs rather than real `Ionicons` vector assets (same approach as the
+    prior slice; no icon library dependency added); `ToastController` carries
+    the internal exit snapshot state; PseudoVisualizer still has the D28
+    real-FFT wave seam; all earlier residuals remain (integration providers
+    for TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, F7/F10/F29 `:app` wiring, LibraryScreen
+    has no `:app` call site yet).
+  - **Next bounded task:** continue the screen parity audit with the next
+    smallest coherent slice — LibraryScreen against
+    `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
+    or Playlist/Collection if Library has no remaining visual drift. No push
+    performed (runner owns publication).
