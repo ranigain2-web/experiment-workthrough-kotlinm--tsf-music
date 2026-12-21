@@ -153,6 +153,9 @@ object TsfContainer {
         val appState: String get() = appStateSource.current
         fun setAppState(state: String) = appStateSource.set(state)
 
+        /** The retained Media3 connection to [TsfPlaybackService] (#75). */
+        val playbackService: PlaybackServiceConnection = PlaybackServiceConnection(appContext)
+
         fun now(): Long = System.currentTimeMillis()
 
         /** Session push keeps the brain warm whenever a listen finalizes. */
@@ -217,9 +220,30 @@ object TsfContainer {
             scheduleProfileRebuild()
         }
 
-        /** A47 — real boot refresh with force=true (player setup seam). */
+        private val bootMutex = Mutex()
+        private var controllerBooted = false
+
+        /** A47 — real boot: warm the graph, connect the playback service and restore the queue. */
         suspend fun refreshAtBoot() {
             warmUp()
+            bootMutex.withLock {
+                if (controllerBooted) return
+                connectPlaybackService()
+                try {
+                    audio.controller.boot()
+                    controllerBooted = true
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    AudioLog.warn("container.controllerBoot", t)
+                }
+            }
+        }
+
+        private suspend fun connectPlaybackService() {
+            kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                playbackService.connect()
+            }
         }
 
         /** Trust data control: toggle the persisted intelligence kill switch. */
@@ -431,6 +455,7 @@ object TsfContainer {
 
     /** Test/lifecycle seam: detach the process-wide singletons (never in prod flow). */
     internal fun resetForTests() {
+        instance?.playbackService?.release()
         instance?.scope?.cancel()
         poBridge?.uninstall()
         poBridge = null

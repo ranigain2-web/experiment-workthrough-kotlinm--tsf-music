@@ -26,12 +26,18 @@ import kotlinx.coroutines.launch
 class TsfPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var runtime: TsfContainer.Runtime? = null
     private var tickJob: Job? = null
+    private var lastPlaying: Boolean = false
+    private var lastActiveId: String? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
         super.onCreate()
         val runtime = TsfContainer.init(applicationContext)
+        this.runtime = runtime
+        lastPlaying = false
+        lastActiveId = null
         val audio = runtime.audio
         val serviceCore = audio.serviceCore
 
@@ -50,26 +56,31 @@ class TsfPlaybackService : MediaSessionService() {
         }
 
         tickJob = serviceScope.launch {
-            val engine = audio.engine
-            val controller = audio.controller
-            var lastPlaying = false
-            var lastActiveId: String? = null
             while (isActive) {
                 delay(AudioTuning.PLAYBACK_TICK_MS)
-                val position = engine.getPositionMs()
-                val duration = engine.getDurationMs()
-                serviceCore.onTick(positionMs = position, durationMs = duration)
-                controller.updateProgress(positionMs = position, durationMs = duration, isPlaying = engine.isPlaying())
-                val playing = engine.isPlaying()
-                val activeId = controller.ui.value.active?.id
-                // F32: [TSF-PERF] audio-playing marker (play/skip -> audio lab metric).
-                if (playing && activeId != null && (!lastPlaying || activeId != lastActiveId)) {
-                    PerfMark.event("audio-playing")
-                }
-                lastPlaying = playing
-                lastActiveId = activeId ?: lastActiveId
+                tickOnce()
             }
         }
+    }
+
+    /** One headless 1s tick; also the loop body used by the live service. */
+    internal suspend fun tickOnce() {
+        val audio = runtime?.audio ?: return
+        val engine = audio.engine
+        val serviceCore = audio.serviceCore
+        val controller = audio.controller
+        val position = engine.getPositionMs()
+        val duration = engine.getDurationMs()
+        serviceCore.onTick(positionMs = position, durationMs = duration)
+        controller.updateProgress(positionMs = position, durationMs = duration, isPlaying = engine.isPlaying())
+        val playing = engine.isPlaying()
+        val activeId = controller.ui.value.active?.id
+        // F32: [TSF-PERF] audio-playing marker (play/skip -> audio lab metric).
+        if (playing && activeId != null && (!lastPlaying || activeId != lastActiveId)) {
+            PerfMark.event("audio-playing")
+        }
+        lastPlaying = playing
+        lastActiveId = activeId ?: lastActiveId
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -87,6 +98,7 @@ class TsfPlaybackService : MediaSessionService() {
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null
+        runtime = null
         super.onDestroy()
     }
 
