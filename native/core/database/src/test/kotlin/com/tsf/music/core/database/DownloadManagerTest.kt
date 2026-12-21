@@ -71,6 +71,87 @@ class DownloadManagerTest {
     }
 
     @Test
+    @DisplayName("E9: 2xx-non-200 (204) is rejected, deletes target, leaves index untouched and reports status")
+    fun e9Strict200Rejects204() {
+        val store = newStore()
+        store.setDownloadIndex(listOf(track("keep").copy(localUri = "somewhere")))
+        val stages = ArrayList<String>()
+        DatabaseRuntime.onDegraded = { stage, _ -> stages.add(stage) }
+        val http = DownloadHttp { _, _, _ -> 204 }
+        val mgr = DownloadManager(dir.toString(), store, http)
+        assertFalse(mgr.downloadTrack(track("nocontent")))
+        assertFalse(File(Downloads.localPathFor(dir.toString(), "nocontent")).exists())
+        assertEquals(listOf("keep"), store.getDownloadIndex().map { it.id })
+        assertTrue("downloads.status" in stages, "strict status rejection must be observable (G8)")
+    }
+
+    @Test
+    @DisplayName("E9: 204 during resume deletes the stale partial file and never indexes it")
+    fun e9Strict200Rejects204OnResume() {
+        val store = newStore()
+        val target = File(Downloads.localPathFor(dir.toString(), "stale"))
+        target.parentFile?.mkdirs()
+        target.writeBytes(byteArrayOf(1, 2, 3))
+        val stages = ArrayList<String>()
+        DatabaseRuntime.onDegraded = { stage, _ -> stages.add(stage) }
+        val http = DownloadHttp { _, path, _ ->
+            // A misbehaving resume that writes a few more bytes then reports 204.
+            File(path).appendBytes(byteArrayOf(4))
+            204
+        }
+        val mgr = DownloadManager(dir.toString(), store, http)
+        assertFalse(mgr.downloadTrack(track("stale")))
+        assertFalse(target.exists(), "stale partial must be removed on rejected 2xx")
+        assertTrue(store.getDownloadIndex().isEmpty())
+        assertTrue("downloads.status" in stages)
+    }
+
+    @Test
+    @DisplayName("E9: 200 response that lands no bytes is rejected (no missing-file index row)")
+    fun e9Strict200RequiresBytes() {
+        val store = newStore()
+        val stages = ArrayList<String>()
+        DatabaseRuntime.onDegraded = { stage, _ -> stages.add(stage) }
+        val mgr = DownloadManager(dir.toString(), store, DownloadHttp { _, _, _ -> 200 })
+        assertFalse(mgr.downloadTrack(track("empty")))
+        assertFalse(File(Downloads.localPathFor(dir.toString(), "empty")).exists())
+        assertTrue(store.getDownloadIndex().isEmpty())
+        assertTrue("downloads.status" in stages)
+    }
+
+    @Test
+    @DisplayName("E9: 206 without a prior partial is rejected; genuine 206 append succeeds and indexes")
+    fun e9Resume206Gate() {
+        val store = newStore()
+        // 206 on a fresh target is not a genuine resume.
+        val bogus = DownloadHttp { _, path, _ ->
+            File(path).writeBytes(byteArrayOf(1, 2))
+            206
+        }
+        val mgrBogus = DownloadManager(dir.toString(), store, bogus)
+        assertFalse(mgrBogus.downloadTrack(track("bogus206")))
+        assertFalse(File(Downloads.localPathFor(dir.toString(), "bogus206")).exists())
+        assertTrue(store.getDownloadIndex().isEmpty())
+
+        // Genuine resume: existing partial grows via 206 append, index updated.
+        val target = File(Downloads.localPathFor(dir.toString(), "resume"))
+        target.parentFile?.mkdirs()
+        target.writeBytes("abc".toByteArray())
+        val stages = ArrayList<String>()
+        DatabaseRuntime.onDegraded = { stage, _ -> stages.add(stage) }
+        val append = DownloadHttp { _, path, progress ->
+            File(path).appendBytes("def".toByteArray())
+            progress(1f)
+            206
+        }
+        val mgr = DownloadManager(dir.toString(), store, append)
+        assertTrue(mgr.downloadTrack(track("resume")))
+        assertEquals("abcdef", target.readText())
+        assertEquals(listOf("resume"), store.getDownloadIndex().map { it.id })
+        assertTrue(stages.isEmpty())
+    }
+
+    @Test
     @DisplayName("E9: transport exception deletes the partial file, index untouched, failure observable")
     fun e9ExceptionDeletesPartial() {
         val store = newStore()

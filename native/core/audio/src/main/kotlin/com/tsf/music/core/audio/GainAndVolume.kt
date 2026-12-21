@@ -166,6 +166,7 @@ object VolumeBus {
         return Math.max(0.0, Math.min(COMPOSE_CEILING, v))
     }
 
+    @Synchronized
     fun activeFadeFactor(): Double {
         for (owner in VOLUME_FADE_PRECEDENCE) {
             val f = factors[owner]
@@ -174,6 +175,7 @@ object VolumeBus {
         return 1.0
     }
 
+    @Synchronized
     fun activeFadeOwner(): String? {
         for (owner in VOLUME_FADE_PRECEDENCE) {
             if (factors.containsKey(owner)) return owner
@@ -181,8 +183,10 @@ object VolumeBus {
         return null
     }
 
+    @Synchronized
     fun ownsFade(owner: String): Boolean = activeFadeOwner() == owner
 
+    @Synchronized
     private fun recompute() {
         val fade = activeFadeFactor()
         val m = multiplier
@@ -200,18 +204,24 @@ object VolumeBus {
         writer(v)
     }
 
+    @Synchronized
     fun setSmartVolumeMultiplier(m: Double) {
         multiplier = Math.max(0.0, Math.min(SmartVolume.MAX, sanitizeFactor(m)))
         recompute()
     }
 
+    @Synchronized
     fun currentSmartVolumeMultiplier(): Double = multiplier
+
+    @Synchronized
     fun currentReplayGainFactor(): Double = rgFactor
 
     /** Stream-volume share of the bus product (bounded [0,1], includes active fade). */
+    @Synchronized
     fun currentStreamGainFactor(): Double = streamGainFactor
 
     /** DSP-stage share of the bus product (ReplayGain × >1 Smart Volume lift). */
+    @Synchronized
     fun currentDspGainFactor(): Double = dspGainFactor
 
     /**
@@ -219,6 +229,7 @@ object VolumeBus {
      * facade can run one fresh equal-power spatial ramp without double-fading
      * while retaining Smart Volume ≤1 and higher-precedence sleep/focus fades.
      */
+    @Synchronized
     fun currentStreamGainExcludingCrossfade(): Double =
         if (activeFadeOwner() == "crossfade") {
             clamp01(Math.min(multiplier, 1.0))
@@ -239,6 +250,7 @@ object VolumeBus {
         return clamp01(base * outgoing) to clamp01(base * incoming)
     }
 
+    @Synchronized
     fun setReplayGainFactor(factor: Double) {
         rgFactor = if (factor.isFinite())
             Math.max(ReplayGain.MIN_FACTOR, Math.min(ReplayGain.MAX_FACTOR, factor))
@@ -246,18 +258,22 @@ object VolumeBus {
         recompute()
     }
 
+    @Synchronized
     fun setFadeFactor(owner: String, factor: Double) {
         factors[owner] = clamp01(factor)
         recompute()
     }
 
+    @Synchronized
     fun clearFadeFactor(owner: String) {
         factors.remove(owner)
         recompute()
     }
 
+    @Synchronized
     fun currentWrittenVolume(): Double = lastWritten
 
+    @Synchronized
     fun resetForTests() {
         factors.clear()
         multiplier = 1.0

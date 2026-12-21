@@ -4,6 +4,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -287,6 +291,83 @@ class AudioGainVolumeTest {
         assertTrue(output.remaining() == 4)
         val out = output.order(java.nio.ByteOrder.LITTLE_ENDIAN)
         assertEquals(21504.toShort(), out.short) // 16384 × 1.05 × 1.25
+    }
+
+    @Test
+    fun D25_volume_bus_serializes_concurrent_timer_engine_controller_writers() {
+        val failure = AtomicReference<Throwable?>()
+        val snapshots = java.util.Collections.synchronizedList(ArrayList<Triple<Double, Double, Double>>())
+        VolumeBus.writer = { v ->
+            snapshots.add(Triple(v, VolumeBus.currentStreamGainFactor(), VolumeBus.currentDspGainFactor()))
+        }
+        val threads = 6
+        val iterations = 400
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(threads + 1)
+        try {
+            val futures = (0 until threads).map { t ->
+                pool.submit {
+                    try {
+                        start.await()
+                        for (i in 0 until iterations) {
+                            when (t % 4) {
+                                0 -> {
+                                    VolumeBus.setFadeFactor("sleep", 1.0 - (i % 10) / 10.0)
+                                    VolumeBus.clearFadeFactor("sleep")
+                                }
+                                1 -> {
+                                    VolumeBus.setFadeFactor("crossfade", 0.5)
+                                    VolumeBus.clearFadeFactor("crossfade")
+                                }
+                                2 -> VolumeBus.setSmartVolumeMultiplier(0.82 + (i % 5) * 0.05)
+                                else -> VolumeBus.setReplayGainFactor(1.0 + (i % 4) * 0.25)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        failure.compareAndSet(null, t)
+                    }
+                }
+            }
+            pool.submit {
+                try {
+                    start.await()
+                    repeat(iterations * 2) {
+                        VolumeBus.activeFadeFactor()
+                        VolumeBus.activeFadeOwner()
+                        VolumeBus.currentStreamGainExcludingCrossfade()
+                        VolumeBus.currentWrittenVolume()
+                    }
+                } catch (t: Throwable) {
+                    failure.compareAndSet(null, t)
+                }
+            }
+            start.countDown()
+            futures.forEach { it.get(15, TimeUnit.SECONDS) }
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(null, failure.get(), "concurrent VolumeBus access must not throw")
+
+        // Final deterministic inputs: published pair and writer snapshot agree.
+        VolumeBus.setFadeFactor("sleep", 0.5)
+        VolumeBus.setFadeFactor("crossfade", 0.25)
+        VolumeBus.setSmartVolumeMultiplier(1.05)
+        VolumeBus.setReplayGainFactor(1.25)
+        val expected = VolumeBus.composeVolume(1.05, 0.5, 1.25)
+        assertEquals(expected, VolumeBus.currentWrittenVolume(), 1e-12)
+        assertEquals(0.5, VolumeBus.currentStreamGainFactor(), 1e-12)
+        assertEquals(1.05 * 1.25, VolumeBus.currentDspGainFactor(), 1e-12)
+        assertEquals(
+            expected,
+            VolumeBus.currentStreamGainFactor() * VolumeBus.currentDspGainFactor(),
+            1e-12,
+        )
+        assertEquals(expected, snapshots.last().first, 1e-12)
+        for ((v, stream, dsp) in snapshots) {
+            assertEquals(v, stream * dsp, 1e-9, "each writer call must see a coherent stream/dsp pair")
+        }
     }
 
     @Test

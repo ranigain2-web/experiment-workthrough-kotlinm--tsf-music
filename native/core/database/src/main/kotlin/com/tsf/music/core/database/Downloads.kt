@@ -74,8 +74,9 @@ class OkHttpDownloadHttp : DownloadHttp {
 
 /**
  * E9 — the full TS `storage/downloads.ts` lifecycle over [DownloadHttp] and
- * [TsfStore]. Only success (2xx) updates the index; every failure removes the
- * partial file and leaves the index untouched.
+ * [TsfStore]. Only a genuine `200` body write (or a `206` append onto an
+ * existing partial file that actually grew it) updates the index; every
+ * failure removes the partial file and leaves the index untouched.
  */
 class DownloadManager(
     private val appPrivateDir: String,
@@ -93,9 +94,14 @@ class DownloadManager(
         val remote = resolveStreamUrl(track)
         if (remote.isNullOrEmpty()) return false
         val target = Downloads.localPathFor(appPrivateDir, track.id)
+        val targetFile = File(target)
+        val priorLength = if (targetFile.exists()) targetFile.length() else 0L
         return try {
             val status = http.downloadTo(remote, target, onProgress)
-            if (status !in 200..299) {
+            val landedLength = if (targetFile.exists()) targetFile.length() else 0L
+            val freshWrite = status == 200 && landedLength > 0L
+            val genuineResume = status == 206 && priorLength > 0L && landedLength > priorLength
+            if (!freshWrite && !genuineResume) {
                 deleteQuietly(target)
                 DatabaseRuntime.degraded("downloads.status", IllegalStateException("HTTP $status"))
                 return false
