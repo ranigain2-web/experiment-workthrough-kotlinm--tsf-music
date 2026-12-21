@@ -24,7 +24,7 @@ name: "06 - tab tour crates wire stats home"
     timeout: 15000
 - takeScreenshot: 06-wire
 - tapOn:
-    text: "Front"
+    id: "tab-home"
 - extendedWaitUntil:
     visible:
       id: "home-avatar"
@@ -35,5 +35,5 @@ name: "06 - tab tour crates wire stats home"
 - pressKey: Back
 - extendedWaitUntil:
     visible:
-      text: "Front"
+      id: "tab-home"
     timeout: 15000
