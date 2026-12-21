@@ -80,6 +80,60 @@ object MindbeatSchema {
 
 data class IndexMigrationPlan(val create: List<String>, val setFlag: Boolean)
 
+/** Typed raw rows over the exact `mindbeat.db` schema (E1). */
+data class LedgerEventRow(
+    val id: String,
+    val ts: Long,
+    val type: String,
+    val sessionId: String,
+    val trackId: String?,
+    val artistId: String?,
+    val surface: String?,
+    val payload: String,
+)
+
+data class ListenRow(
+    val trackId: String,
+    val artistId: String?,
+    val artist: String,
+    val title: String?,
+    val language: String?,
+    val genre: String?,
+    val year: Int?,
+    val energy: Double,
+    val valence: Double,
+    val sessionId: String,
+    val surface: String,
+    val startedTs: Long,
+    val listenedMs: Long,
+    val durationMs: Long,
+    val completionRatio: Double,
+    val grade: String,
+    val skipBucket: Int?,
+    val wasRecommended: Boolean,
+    val reasonCode: String?,
+    val explorationSlot: Boolean,
+)
+
+data class SessionRow(
+    val id: String,
+    val startTs: Long,
+    val endTs: Long?,
+    val daypart: String,
+    val dayKind: String,
+    val trackCount: Int,
+    val totalListenMs: Double,
+)
+
+data class HistoricalRow(
+    val dayKey: String,
+    val dayStartTs: Long,
+    val minutes: Double,
+    val streams: Int,
+    val topTracks: String,
+    val topArtists: String,
+)
+
 /** Pure migration law (E1): flag present ⇒ zero work; absent ⇒ probe then create only missing, always raise flag. */
 fun planIndexMigration(flagPresent: Boolean, existingIndexNames: List<String>): IndexMigrationPlan {
     if (flagPresent) return IndexMigrationPlan(emptyList(), false)
