@@ -1,6 +1,6 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-21T15:24:09Z (UTC)
+**Updated:** 2026-12-21T15:38:49Z (UTC)
 **Branch:** `lane/audio` (local commits only; no push performed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
@@ -19,6 +19,12 @@
   - **#63** (`P2-gap`, SaavnRescueCore thread-safe negative cache)
   - **#62** (`P2-gap`, PlayerControllerCore queue/active notifications)
 - No P0 or WIP recovery branches were open for `lane:audio`.
+- **2026-12-21T15:38:49Z continuation check:** GitHub issue queue showed only #63/#62 open,
+  both already fixed in `327eead` with "Fixed on lane/audio @ 327eead; ready for integration"
+  comments; #84/#85 are closed. No new code changes this session — reconfirmed the tree green:
+  `:core:audio:testDebugUnitTest` exit 0; full `testDebugUnitTest assembleDebug --no-daemon`
+  exit 0; `verify_invariants.py` 220/220 verified invariants (A:47 B:27 C:50 D:44 E:12 F:32 G:8),
+  1078/1078 JUnit passed, 0 stubs / 0 forbidden RNG.
 
 ## This checkpoint — fixes (red/green TDD)
 
