@@ -50,7 +50,10 @@ class AppMindbeatSurfaceWiringTest {
         {"results":[
             ${row("veto1", "Veto Song", "Artist A")},
             ${row("old1", "Old Song", "Artist A")},
-            ${row("allowed1", "Allowed Song", "Artist A")}
+            ${row("allowed1", "Allowed Song", "Artist A")},
+            ${row("charlie1", "Charlie Song", "Artist B")},
+            ${row("delta1", "Delta Song", "Artist C")},
+            ${row("echo1", "Echo Song", "Artist D")}
         ]}
     """.trimIndent()
 
@@ -184,4 +187,64 @@ class AppMindbeatSurfaceWiringTest {
             }
         }
     }
+    private suspend fun skipRecommended(runtime: TsfContainer.Runtime, id: String) {
+        val rec = seedTrack(id, "Artist A", "Rec $id").copy(isRecommended = true)
+        runtime.audio.bridge.trackStarted(rec, SourceSurface.SMART_SHUFFLE, wasRecommended = true)
+        runtime.audio.bridge.trackFinished(true, "skip")
+    }
+
+    private suspend fun completeRecommended(runtime: TsfContainer.Runtime, id: String) {
+        val rec = seedTrack(id, "Artist A", "Rec $id").copy(isRecommended = true)
+        runtime.audio.bridge.trackStarted(rec, SourceSurface.SMART_SHUFFLE, wasRecommended = true)
+        runtime.audio.bridge.heartbeat(200_000.0)
+        runtime.audio.bridge.trackFinished(false, "end")
+    }
+
+    @Test
+    fun productionShuffleForwardsHealFromAndTracksTwoStrikeRetreat() = runBlocking {
+        val runtime = boot()
+        val upcoming = (0 until 16).map { seedTrack("queue-$it", "Seed Singer", "Queue Song") }
+
+        // #87 queue healing: the production bridge/provider must exclude the
+        // skipped rec's artist from the very next batch.
+        val skippedRec = seedTrack("skipped-rec", "Artist A", "Skipped Rec").copy(isRecommended = true)
+        val healed = runtime.audio.bridge.shuffleRecs(upcoming, skippedRec)
+        assertTrue(
+            "healed batch must exclude the skipped artist: ${healed.map { it.id to it.artist }}",
+            healed.isNotEmpty() && healed.none { it.artist == "Artist A" },
+        )
+        val baseline = runtime.audio.bridge.shuffleRecs(upcoming, null)
+        assertEquals(
+            "normal plan serves the fixture catalog: ${baseline.map { it.id }}",
+            5,
+            baseline.size,
+        )
+
+        // One bad recommended listen does not arm the 2-strike retreat.
+        skipRecommended(runtime, "rec-bad-1")
+        assertEquals(
+            "a single strike must not arm retreat",
+            5,
+            runtime.audio.bridge.shuffleRecs(upcoming, null).size,
+        )
+
+        // Two consecutive early-skipped recommendations halve the cadence
+        // (plan 5 -> 2) through the production seam.
+        skipRecommended(runtime, "rec-bad-2")
+        val retreating = runtime.audio.bridge.shuffleRecs(upcoming, null)
+        assertEquals(
+            "retreat cadence must halve through production wiring: ${retreating.map { it.id }}",
+            2,
+            retreating.size,
+        )
+
+        // A completed recommended listen resets the strike counter (TS parity).
+        completeRecommended(runtime, "rec-good")
+        assertEquals(
+            "completed recommended listen must disarm retreat",
+            5,
+            runtime.audio.bridge.shuffleRecs(upcoming, null).size,
+        )
+    }
+
 }

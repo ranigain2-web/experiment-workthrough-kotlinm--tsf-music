@@ -30,6 +30,8 @@ import com.tsf.music.core.mindbeat.EventLedger
 import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.MindbeatKillSwitch
 import com.tsf.music.core.mindbeat.SessionBrain
+import com.tsf.music.core.mindbeat.ShuffleOptions
+import com.tsf.music.core.mindbeat.ShuffleRetreat
 import com.tsf.music.core.mindbeat.SurfaceCtx
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.buildRadioV2
@@ -38,6 +40,7 @@ import com.tsf.music.core.mindbeat.deferProfileRebuild
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.loadProfileSnapshot
+import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.CipherCacheDeps
@@ -60,6 +63,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** Real Android KV backend — SharedPreferences, not a test double. */
@@ -184,6 +188,38 @@ object TsfContainer {
 
         /** Surface context over the ledger's last 7 days (radio/shuffle dedup). */
         suspend fun surfaceCtx7d(): SurfaceCtx = surfaceCtx(listens = ledger.getListens(7))
+
+        private val recSkipStrikes = AtomicInteger(0)
+
+        /**
+         * TS parity (`recSkipStrikes`): consecutive early-skipped recommended
+         * listens arm the 2-strike retreat; any other recommended outcome
+         * (e.g. completed) resets the counter.
+         */
+        fun trackShuffleOutcome(record: ListenRecord) {
+            if (!record.wasRecommended) return
+            val bad = record.grade == ListenGrade.INSTANT_REJECT ||
+                record.grade == ListenGrade.EARLY_SKIP ||
+                record.grade == ListenGrade.MID_SKIP
+            if (bad) recSkipStrikes.incrementAndGet() else recSkipStrikes.set(0)
+        }
+
+        fun shuffleRetreatActive(): Boolean =
+            recSkipStrikes.get() >= ShuffleRetreat.STRIKE_THRESHOLD
+
+        /**
+         * Shared production Smart Shuffle seam used by both the playback
+         * bridge (primary) and controller fallback. Carries the 7-day ledger
+         * window, queue-healing target and 2-strike retreat state.
+         */
+        suspend fun shuffleRecs(
+            upcoming: List<Track>,
+            healFrom: Track? = null,
+        ): List<Track> = buildShuffleRecs(
+            surfaceCtx7d(),
+            upcoming,
+            ShuffleOptions(healFrom = healFrom, retreat = shuffleRetreatActive()),
+        )
 
         /**
          * REC_EXPOSURE is a fire-and-forget ledger write from the synchronous
@@ -347,9 +383,10 @@ object TsfContainer {
             ledger = ledger,
             radioProvider = { seed, count -> buildRadioV2(runtime.surfaceCtx7d(), seed, count) },
             legacyRadioProvider = { seed, count -> legacyRadio(catalog, seed, count) },
-            shuffleProvider = { upcoming, _ -> buildShuffleRecs(runtime.surfaceCtx7d(), upcoming) },
+            shuffleProvider = { upcoming, healFrom -> runtime.shuffleRecs(upcoming, healFrom) },
             onListenFinalized = { record ->
                 runtime.pushListen(record)
+                runtime.trackShuffleOutcome(record)
                 bandit.observe(record)
                 bandit.scheduleFlushAsync()
                 runtime.scheduleProfileRebuild()
@@ -368,7 +405,7 @@ object TsfContainer {
                 loadPersistedQueue = { restorePersistedQueue(kv) },
                 getDownloadIndex = { store.getDownloadIndex() },
                 onQueueChanged = { queue, activeId -> queueSaver.save(queue, activeId) },
-                recommendations = { upcoming, _ -> buildShuffleRecs(runtime.surfaceCtx7d(), upcoming) },
+                recommendations = { upcoming, _ -> runtime.shuffleRecs(upcoming) },
                 perfMark = { event -> PerfMark.event(event) },
             ),
             scope = scope,
