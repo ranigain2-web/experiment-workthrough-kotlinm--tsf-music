@@ -59,7 +59,7 @@ fun genreMapLayout(
     seed: Int,
     priors: Map<String, ArtistPrior> = GENRE_PRIORS,
 ): Map<String, GenreBubble> {
-    val keys = (genres ?: priors.keys.toList()).filter { it.isNotEmpty() }
+    val keys = (genres?.takeIf { it.isNotEmpty() } ?: priors.keys.toList()).filter { it.isNotEmpty() }
     if (keys.isEmpty()) return emptyMap()
     val rand = mulberry32(seed)
     val space = GenreCfg.SPACE.toDouble()

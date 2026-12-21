@@ -14,6 +14,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseTheme
 import com.tsf.music.core.mindbeat.AffinityEntry
@@ -142,6 +143,55 @@ class TastePremiumVisualFidelityTest {
             "create fill is acid",
             PulseColors.acid,
             createPx[create.width / 2, create.height - (density * 4f).toInt()],
+        )
+    }
+
+    @Test
+    fun tasteSwitchesMatchTsTrackAndThumbChrome() {
+        compose.setContent {
+            PulseTheme {
+                TasteScreen(profile(), noopActions(), dataSaver = true)
+            }
+        }
+
+        compose.onNodeWithTag("taste-disable-recs").performScrollTo()
+        compose.waitForIdle()
+        val off = compose
+            .onNodeWithTag("taste-disable-recs-switch", useUnmergedTree = true)
+            .captureToImage()
+        val offPx = off.toPixelMap()
+        assertEquals("switch is 40dp wide", 40f * density, off.width.toFloat(), 1.5f)
+        assertEquals("switch is 22dp tall", 22f * density, off.height.toFloat(), 1.5f)
+        val offMidY = off.height / 2
+        assertColorNear("off border ink", PulseColors.ink, offPx[0, offMidY])
+        assertColorNear(
+            "off thumb stays pinned right as ink",
+            PulseColors.ink,
+            offPx[off.width - (density * 8f).toInt(), offMidY],
+        )
+        assertColorNear(
+            "off interior is paper2",
+            PulseColors.paper2,
+            offPx[(density * 7f).toInt(), offMidY],
+        )
+
+        compose.onNodeWithTag("taste-data-saver").performScrollTo()
+        compose.waitForIdle()
+        val on = compose
+            .onNodeWithTag("taste-data-saver-switch", useUnmergedTree = true)
+            .captureToImage()
+        val onPx = on.toPixelMap()
+        val onMidY = on.height / 2
+        assertColorNear("on border ink", PulseColors.ink, onPx[0, onMidY])
+        assertColorNear(
+            "on track is acid",
+            PulseColors.acid,
+            onPx[(density * 7f).toInt(), onMidY],
+        )
+        assertColorNear(
+            "on thumb is accentBright (not ink)",
+            PulseColors.accentBright,
+            onPx[on.width - (density * 8f).toInt(), onMidY],
         )
     }
 

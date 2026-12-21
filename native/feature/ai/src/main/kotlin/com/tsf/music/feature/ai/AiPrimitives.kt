@@ -61,7 +61,12 @@ fun AiMeta(text: String, modifier: Modifier = Modifier) {
     MonoText(text = text, modifier = modifier, color = PulseColors.ink60)
 }
 
-/** The 40×22 bordered switch from the PULSE control rows. */
+/**
+ * The 40×22 bordered switch from the PULSE control rows (`TasteScreen.tsx`
+ * `switchTrack` / `switchOn` / `switchThumb`): the thumb is always pinned to
+ * the right (`alignSelf: 'flex-end'`) and only changes color — ink when off,
+ * `accentBright` when on — while the track flips paper2 → acid.
+ */
 @Composable
 fun AiSwitch(on: Boolean, modifier: Modifier = Modifier) {
     Box(
@@ -70,12 +75,12 @@ fun AiSwitch(on: Boolean, modifier: Modifier = Modifier) {
             .background(if (on) PulseColors.acid else PulseColors.paper2)
             .border(1.5.dp, PulseColors.ink)
             .padding(2.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        contentAlignment = Alignment.CenterEnd,
     ) {
         Box(
             modifier = Modifier
                 .size(15.dp)
-                .background(PulseColors.ink),
+                .background(if (on) PulseColors.accentBright else PulseColors.ink),
         )
     }
 }

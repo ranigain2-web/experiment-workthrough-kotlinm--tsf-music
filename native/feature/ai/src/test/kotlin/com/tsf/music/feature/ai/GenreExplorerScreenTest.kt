@@ -74,6 +74,35 @@ class GenreExplorerScreenTest {
     }
 
     @Test
+    fun remainingFingerPansAfterOtherFingerLiftsMidGesture() {
+        val taps = mutableListOf<String>()
+        compose.setContent {
+            PulseTheme {
+                GenreExplorerScreen(bubbles(), { taps += it }, {}, artCache = mutableMapOf())
+            }
+        }
+        val before = compose.onNodeWithTag("genre-rock").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("genre-map-viewport").performTouchInput {
+            val start = Offset(20f, 20f)
+            down(0, start)
+            down(1, start + Offset(10f, 0f))
+            up(0)
+            moveTo(1, start + Offset(110f, 0f))
+            up(1)
+        }
+        compose.waitForIdle()
+        val after = compose.onNodeWithTag("genre-rock").fetchSemanticsNode().boundsInRoot
+        assertTrue("lifting one finger must not classify a tap", taps.isEmpty())
+        assertEquals(
+            "remaining finger pans from its recorded down point",
+            15f,
+            after.left - before.left,
+            0.5f,
+        )
+        assertEquals(before.top, after.top, 0.5f)
+    }
+
+    @Test
     fun holdPastTapMaxIsNotATap() {
         val taps = mutableListOf<String>()
         compose.setContent {

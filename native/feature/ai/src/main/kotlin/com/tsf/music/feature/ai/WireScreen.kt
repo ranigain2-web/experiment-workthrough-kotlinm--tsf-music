@@ -50,6 +50,8 @@ import com.tsf.music.core.mindbeat.MoodJourney
 import com.tsf.music.core.mindbeat.MoodJourneyResult
 import com.tsf.music.core.mindbeat.MoodPoint
 import com.tsf.music.core.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -215,7 +217,12 @@ fun WireScreen(
                                     onToast(startConcertRoom(decision.rows, decision.plan.late, playQueue))
                                 }
                             } else {
-                                onToast(startConcertRoom(decision.rows, decision.plan.late, playQueue))
+                                // TS calls start() fire-and-forget then clears
+                                // concertBusy in finally, so the resolved-count
+                                // toast lands asynchronously after the card is idle.
+                                scope.launch {
+                                    onToast(startConcertRoom(decision.rows, decision.plan.late, playQueue))
+                                }
                             }
                         }
                     }
@@ -369,10 +376,12 @@ fun WireScreen(
                     track = track,
                     index = index,
                     onPress = {
-                        scope.launch {
+                        // TS invokes playQueue without awaiting and navigates
+                        // immediately, so the row tap never waits on playback.
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             enqueueDispatch(playQueue, result.tracks, index)
-                            onOpenPlayer()
                         }
+                        onOpenPlayer()
                     },
                 )
             }
@@ -485,9 +494,15 @@ private suspend fun enqueueDispatch(
     playQueue: suspend (List<Track>, Int) -> Int,
     rows: List<Track>,
     index: Int,
-) {
+): Boolean = try {
     // Playback state is caller-owned; the returned queued count is not shown here.
-    playQueue(rows, index).let { }
+    playQueue(rows, index)
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) {
+    // Navigation already happened; a queue seam failure must not crash the screen.
+    false
 }
 
 @Composable

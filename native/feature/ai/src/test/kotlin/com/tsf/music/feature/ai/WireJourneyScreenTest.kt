@@ -211,7 +211,7 @@ class WireJourneyScreenTest {
     }
 
     @Test
-    fun F23_wireScreen_showsReadingTheRoomWhileJoinIsInFlight() {
+    fun F23_wireScreen_immediateJoinResolvesQueueInBackgroundWithoutBusy() {
         val toasts = mutableListOf<String>()
         val gate = CompletableDeferred<Int>()
         var playCalls = 0
@@ -238,8 +238,12 @@ class WireJourneyScreenTest {
         compose.onNodeWithTag("concert-import-input").performScrollTo().performTextInput(code)
         compose.onNodeWithTag("concert-import-btn").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(WIRE_CONCERT_BUSY).assertExists()
+        // TS starts() fire-and-forget then clears concertBusy in finally: the
+        // card leaves READING THE ROOM… while playQueue is still pending.
+        compose.onNodeWithText(WIRE_CONCERT_BUSY).assertDoesNotExist()
+        compose.onNodeWithText(WIRE_CONCERT_IDLE).assertExists()
         compose.onNodeWithTag("concert-import-btn").assertIsNotEnabled()
+        assertEquals(1, playCalls)
         assertTrue(toasts.isEmpty())
 
         compose.runOnIdle { gate.complete(1) }

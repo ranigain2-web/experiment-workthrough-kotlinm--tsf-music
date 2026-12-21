@@ -152,6 +152,77 @@ class TasteLogicTest {
     }
 
     @Test
+    @DisplayName("F22 · blend partial marker follows the resolver time budget, not bridge count")
+    fun blendPartialFollowsResolverOutcome() {
+        val mine = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)
+        val theirs = TasteDna(
+            v = 1,
+            artists = listOf(DnaArtist("Arijit Singh", 3.8), DnaArtist("Coldplay", 1.0), DnaArtist("Pritam", 2.2)),
+            genres = listOf(DnaArtist("bollywood", 3.0)),
+            energy = 0.4,
+            valence = 0.6,
+            at = NOW,
+        )
+        val code = encodeTasteDna(theirs)
+
+        val partialResolver = object : BlendResolver {
+            override fun resolve(artistNames: List<String>): Int? = 7
+            override fun resolveOutcome(artistNames: List<String>): BlendOutcome =
+                BlendOutcome(added = 7, partial = true)
+        }
+        val timedOut = TasteController(mine, NOW, resolver = partialResolver)
+        assertEquals(
+            "BLEND CREATED · 7 SONGS · 2 SHARED · PARTIAL (TIME)",
+            message(timedOut.createBlend(code)),
+        )
+
+        val wideMine = profileWith(
+            *(0 until 8).map { "mine$it" to (8.0 - it) }.toTypedArray(),
+        )
+        val wideTheirs = TasteDna(
+            v = 1,
+            artists = (0 until 8).map { DnaArtist("theirs$it", 8.0 - it) },
+            genres = emptyList(),
+            energy = 0.5,
+            valence = 0.5,
+            at = NOW,
+        )
+        val wideCode = encodeTasteDna(wideTheirs)
+        val completeResolver = object : BlendResolver {
+            override fun resolve(artistNames: List<String>): Int? = 6
+            override fun resolveOutcome(artistNames: List<String>): BlendOutcome =
+                BlendOutcome(added = 6, partial = false)
+        }
+        val complete = TasteController(wideMine, NOW, resolver = completeResolver)
+        assertEquals(
+            "BLEND CREATED · 6 SONGS · 0 SHARED",
+            message(complete.createBlend(wideCode)),
+            "bridge count above BRIDGE_PER_SIDE does not fabricate a time-partial blend",
+        )
+    }
+
+    @Test
+    @DisplayName("F22 · blend resolver failure is an honest BLEND FAILED toast, never a crash")
+    fun blendResolverFailureIsReported() {
+        val mine = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)
+        val theirs = TasteDna(
+            v = 1,
+            artists = listOf(DnaArtist("Arijit Singh", 3.8), DnaArtist("Coldplay", 1.0), DnaArtist("Pritam", 2.2)),
+            genres = emptyList(),
+            energy = 0.4,
+            valence = 0.6,
+            at = NOW,
+        )
+        val failing = TasteController(mine, NOW, resolver = BlendResolver {
+            throw IllegalStateException("resolver exploded")
+        })
+        assertEquals(
+            "BLEND FAILED — TRY AGAIN",
+            message(failing.createBlend(encodeTasteDna(theirs))),
+        )
+    }
+
+    @Test
     @DisplayName("F22 · export is aggregates only — no raw events, URLs, or device ids")
     fun exportPrivacyAndShape() {
         val p = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)
@@ -327,9 +398,20 @@ class TasteLogicTest {
 
         assertEquals("Pritam muted", message(c.setMuted("Pritam", true)))
         assertTrue(c.isMuted("Pritam"))
-        assertTrue("pritam" in topArtistsForUiNames(c), "muting removes the artist from ranked UI")
+        assertTrue("Pritam" !in p.corrections.mutedArtists, "mute key is persisted normalized lowercase")
+        assertTrue("pritam" in p.corrections.mutedArtists)
+        assertFalse("pritam" in topArtistsForUiNames(c), "muting removes the artist from ranked UI")
         assertEquals("Pritam un-muted", message(c.setMuted("Pritam", false)))
         assertFalse(c.isMuted("Pritam"))
+
+        // TS `muteArtist`/`unmuteArtist` trim + lowercase keys; mixed-case/whitespace input still matches.
+        assertEquals("Pritam muted", message(c.setMuted("  Pritam  ", true)))
+        assertTrue(c.isMuted(" PRITAM "))
+        assertEquals(1, p.corrections.mutedArtists.count { it == "pritam" })
+        assertFalse("pritam" in topArtistsForUiNames(c), "trimmed lowercase mute applies to the profile artist")
+        assertEquals("Pritam un-muted", message(c.setMuted(" pritam ", false)))
+        assertFalse(c.isMuted("Pritam"))
+        assertTrue("pritam" in topArtistsForUiNames(c))
 
         assertEquals("Recommendations off — your music only", message(c.toggleRecommendations()))
         assertTrue(c.recommendationsOff)
