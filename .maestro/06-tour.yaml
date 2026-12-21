@@ -32,7 +32,10 @@ name: "06 - tab tour crates wire stats home"
 - tapOn:
     id: "home-avatar"
 - takeScreenshot: 06-stats
-- pressKey: Back
+# the app's own back button (the system Back key can exit when the nav
+# back stack is shallow — the app-internal seam is deterministic)
+- tapOn:
+    id: "stats-back"
 - extendedWaitUntil:
     visible:
       id: "tab-home"
