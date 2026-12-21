@@ -30,8 +30,8 @@ import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.feature.core.player.VisualizerFeatures
 import com.tsf.music.feature.core.player.VisualizerSettings
 import com.tsf.music.feature.core.player.VisualizerSpec
+import com.tsf.music.feature.core.player.barAnimatedTransform
 import com.tsf.music.feature.core.player.barDurations
-import com.tsf.music.feature.core.player.barTransform
 import com.tsf.music.feature.core.player.jsRoundNonNegative
 import com.tsf.music.feature.core.player.visualizerState
 import kotlinx.coroutines.delay
@@ -133,7 +133,7 @@ fun PseudoVisualizer(
                             .clip(RoundedCornerShape(VisualizerSpec.BAR_RADIUS_DP.dp))
                             .background(barColor)
                             .graphicsLayer {
-                                val transform = barTransform(anim.value.toDouble(), state.amplitude)
+                                val transform = barAnimatedTransform(anim.value.toDouble(), state.amplitude)
                                 scaleY = transform.scaleY.toFloat()
                                 translationY = transform.translateY.dp.toPx()
                             }
