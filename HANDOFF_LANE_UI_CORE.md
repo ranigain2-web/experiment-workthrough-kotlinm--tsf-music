@@ -1946,3 +1946,80 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     slice — PlaylistScreen against `src/screens/PlaylistScreen.tsx` (or
     Collection if Playlist has no remaining visual drift). No push performed
     (runner owns publication).
+
+- 2026-12-21T21:31Z — **Thirtieth slice — issue drain: fix P1 #94 (Library
+  empty-crate CTA overlay steals Liked Songs tap) and root-cause P2 #90
+  (home-avatar dispatch vs missing app wiring).**
+  - **#94 (`e8b69ac`, P1-bug, labelled `lane:ui-core`) — fixed in-lane:**
+    `LibraryScreen` rendered the zero-playlist CTA (`library-empty` /
+    `library-empty-create`) as an absolute `Alignment.BottomCenter` sibling of
+    the scroll `Column`, so at 360×640dp its `CREATE` button covered the Liked
+    Songs row center and its tap opened `create-crate-modal`. The block now
+    lives in the scroll flow after the list footer (premium banner + version
+    colophon), matching TS `emptyOverlay` (a normal-flow sibling after the
+    `FlatList`, `src/screens/LibraryScreen.tsx:656-668`, style `:908`), with
+    TS padding (start/end 32, top 52, bottom 32) and the TS 16dp sub→button
+    gap (column gap 8 + `marginTop` 8; replaced the 2dp spacer). Regression
+    `LibraryScreenTest.F19_library_emptyCrateCtaStaysInFlowAndNeverStealsRowTaps`
+    (`@Config(qualifiers = "w360dp-h640dp")`) asserts CTA top starts below
+    both Liked Songs and Your Sound row bottoms, neither CTA nor CREATE
+    covers either row center, and `performClick` on Liked Songs dispatches
+    `onOpenLiked` with no `create-crate-modal`. Red proof:
+    `empty CTA (299.0.dp) must start below the Liked Songs row (488.0.dp)`;
+    green after (11/11 `LibraryScreenTest`). Commented on #94 with the SHA
+    (`Fixed on lane/ui-core @ e8b69ac; ready for integration`); issue left
+    open for Orchestrator/QA on `native-kotlin-compose`.
+  - **#90 (`5ed9e83`, P2-gap, labelled `lane:ui-core`) — dispatch verified
+    working; out-of-lane root cause filed as #95 (`lane:integration`):**
+    Probe in a throwaway copy (`/tmp/opencode/probe-90`, deleted after use)
+    over the real `TsfApp(runtime)` graph (offline, onboarding + What's New
+    dismissed): at HEAD `home-avatar` exists with `OnClick` semantics and
+    input-level `performClick()` does dispatch and navigate to Stats when the
+    call site supplies `onOpenStats` — both directly and right after
+    `whatsnew-continue`; both the pre-`1dda20c` modifier order and the
+    current order dispatch. The actual shipped failure is that
+    `native/app/src/main/kotlin/com/tsf/music/TsfApp.kt:147-165` never passes
+    `onOpenStats = { navigate(TsfRoutes.STATS) }` to `HomeScreen`, so the tap
+    reaches the default `{}` (repro: without the patch `stats-back` stays
+    absent; with the one-line patch it appears). Opened #95 with the exact
+    patch + evidence; commented the diagnosis on #90 and left it open until
+    #95 lands. In-lane work: added
+    `HomeScreenTest.F17_home_mastheadAvatarDispatchesStatsShortcut` (input
+    `performClick` invokes `onOpenStats`, no semantics action shortcut) and
+    aligned the avatar to the shipped TS `Brutal haptic shadow={3} onInk`
+    control (`src/screens/HomeScreen.tsx:1069-1078`, styles `avatar`/
+    `avatarText` `:1356-1363`): 40dp ink block, acid 15sp display initial,
+    3dp orange hard shadow (replaces drifted 44dp orange circle/ink 18sp).
+    Red proof on the shipped metrics:
+    `TS avatar width expected:<40.0> but was:<44.0>`; green after with real
+    graph probe re-confirming dispatch (`onStats=true`).
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **260 tests**, 0 failed, 0 errors,
+      0 skipped; +2 over the 258-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**1131 unique tests
+      passed / 1131 total** across 194 XML reports, 0 failed, 0 errors,
+      0 skipped; debug APK `native/app/build/outputs/apk/debug/app-debug.apk`,
+      24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification on `native-kotlin-compose`; #90 is blocked on #95 (one-line
+    `onOpenStats` wiring in `TsfApp.kt`, `lane:integration`). WIP branch
+    `origin/wip/lane-ui-core-50830034806` inspected: its tree is behind
+    `lane/ui-core` (lacks SmartFolders, integration fixes and all recent
+    slices; only divergent CI docs) so nothing was cherry-picked. Masthead
+    typography drift (Kotlin `GOOD DAY, NAME` mono + outlined name vs TS
+    `MORNING EDITION` dot row + solid 34sp greeting + outlined 34sp name
+    fallback `Reader`) remains for a dedicated F17 masthead parity slice;
+    all earlier residuals remain (integration providers for TrackMenu
+    persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`, Player share
+    capture host/`PulseImageLoader.RenderSettled`, `applyMetaOverride`/
+    `armFlight` wiring, D28 real FFT, F7/F10/F29 `:app` wiring, F30/F32
+    integration-level, LibraryScreen/Playlist/Collection parity follow-ups).
+  - **Next bounded task:** continue the screen parity audit with PlaylistScreen
+    against `src/screens/PlaylistScreen.tsx` (or CollectionScreen if Playlist
+    has no remaining drift), and re-check the issue queue after #95/#94 are
+    integrated. No push performed (runner owns publication).
