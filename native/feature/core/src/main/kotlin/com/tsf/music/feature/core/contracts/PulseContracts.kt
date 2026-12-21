@@ -146,6 +146,13 @@ interface PulsePlaybackEnv {
      */
     suspend fun vibeShift(seed: Track, excludeIds: Set<String>): List<Track> = emptyList()
     /**
+     * FOCUS picks (TS `mindbeat.focusPicks(seed)`): the low-energy curated
+     * queue a focus session runs on, seeded from the active track + profile
+     * affinities. Empty is honest (pool dry, kill switch, or offline) —
+     * focus then runs on whatever is already playing.
+     */
+    suspend fun focusQueue(seed: Track?): List<Track> = emptyList()
+    /**
      * Batch-insert VIBE SHIFT picks after the active track and return the
      * number queued (TS `queueVibeShift`). The default mirrors the provider
      * insert order over this env's queue so a provider need only override

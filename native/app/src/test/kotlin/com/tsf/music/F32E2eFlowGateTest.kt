@@ -58,12 +58,21 @@ class F32E2eFlowGateTest {
         assertTrue(lab.contains("maestro test"), "the lab must drive the .maestro flows")
         assertTrue(lab.contains("scripts/e2e/parse_perf.py"), "the lab must run the perf parser")
         assertTrue(lab.contains("-eq 2") && lab.contains("exit 1"), "a parser breach must fail the lab")
-        // The checked-in E2E workflow still dispatches the lab script and
-        // watches the flow/script paths (workflow files are owned by CI).
+        // The lab drives the NATIVE Kotlin APK — the same debug form the
+        // nightly-kotlin-debug release ships (issue #57's native-lab bar).
+        assertTrue(
+            lab.contains("APK=\"native/app/build/outputs/apk/debug/app-debug.apk\""),
+            "the lab must install the native Gradle-built APK",
+        )
+        // The checked-in E2E workflow dispatches the lab script, builds the
+        // native APK through the Gradle gate and watches the flow/script paths.
         val workflow = read(".github/workflows/android-e2e.yml")
         assertTrue(workflow.contains("./scripts/e2e/run_lab.sh"))
         assertTrue(workflow.contains(".maestro/**"))
         assertTrue(workflow.contains("scripts/e2e/**"))
+        assertTrue(workflow.contains("native/**"), "the lab must run on native changes")
+        assertTrue(workflow.contains("native/gradlew"), "the lab must build the native Gradle project")
+        assertTrue(workflow.contains("testDebugUnitTest assembleDebug"), "a red suite must stop the lab before the emulator burns")
     }
 
     private fun logLine(mark: String): String = "I/TSF-PERF( 4242): $mark"

@@ -688,15 +688,18 @@ fun PlayerScreen(
 
     fun armFocus(mins: Int) {
         scope.launch {
+            // FOCUS runs on the mindbeat focus-picks queue (low-energy,
+            // affinity-curated, seed-aware); an empty pool is honest — the
+            // session then times whatever is already playing.
             val picks = try {
-                env.surprisePick()
+                env.focusQueue(active)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                null
+                emptyList()
             }
-            if (picks != null && queue.isEmpty()) {
-                env.replaceQueue(listOf(picks))
+            if (picks.isNotEmpty() && queue.isEmpty()) {
+                env.replaceQueue(picks)
             }
             focusEngine.arm(mins)
             focusState = focusEngine.state

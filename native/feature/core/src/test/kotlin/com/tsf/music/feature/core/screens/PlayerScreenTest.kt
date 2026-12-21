@@ -1509,7 +1509,7 @@ class PlayerScreenTest : PulseComposeBase() {
         val active = fixtureTrack("f0", title = "Focus Song")
         val pick = fixtureTrack("pick", title = "Calm Pick")
         val env = playerEnv(track = active, queue = emptyList())
-        env.surprise = pick
+        env.focusQueuePicks = listOf(pick)
         var clock = 10_000_000L
         setPulseContent {
             PlayerScreen(
@@ -1529,7 +1529,8 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("focus-option-25").performClick()
         settle()
         settle()
-        assertEquals(1, env.surpriseCalls)
+        assertEquals(1, env.focusCalls)
+        assertEquals(0, env.surpriseCalls)
         assertEquals(listOf(listOf(pick)), env.replacedQueues)
         compose.onNodeWithTag("focus-mode").assertExists()
         compose.onNodeWithTag("focus-toggle").assertExists()
@@ -1577,10 +1578,10 @@ class PlayerScreenTest : PulseComposeBase() {
     }
 
     @Test
-    fun F24_player_focusArmsEvenWhenSurpriseCatalogFails() {
+    fun F24_player_focusArmsEvenWhenFocusCatalogFails() {
         val active = fixtureTrack("f1", title = "Focus Song")
         val env = playerEnv(track = active, queue = emptyList())
-        env.failSurprise = true
+        env.failFocus = true
         val clock = 20_000_000L
         setPulseContent {
             PlayerScreen(
@@ -1596,7 +1597,11 @@ class PlayerScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("focus-option-25").performClick()
         settle()
         settle()
-        assertEquals(1, env.surpriseCalls)
+        // The focus session sources its queue through the mindbeat
+        // focusQueue seam; a failed catalog is honest — no queue replace,
+        // the timer still arms.
+        assertEquals(1, env.focusCalls)
+        assertEquals(0, env.surpriseCalls)
         assertTrue(env.replacedQueues.isEmpty())
         compose.onNodeWithTag("focus-mode").assertExists()
         compose.onNodeWithText("FOCUS \u00B7 25 MIN \u2014 FIND YOUR RHYTHM").assertExists()

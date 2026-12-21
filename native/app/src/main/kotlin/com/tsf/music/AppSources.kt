@@ -114,7 +114,17 @@ class AppHomeSource(
                     searchSongs = { q, p, _ -> searchSaavn(q, 30, null, p) },
                     searchAlbums = { q, p, _ -> searchAlbumCollections(q, p, 12) },
                 ),
-                opts = FeedOptions(songQueries = null, albumQueries = null),
+                // C45: the home feed's song ladder is the mindbeat
+                // feedSongQueries output over the live profile + session
+                // (empty/disabled falls back to the shipped default ladder).
+                opts = FeedOptions(
+                    songQueries = com.tsf.music.core.mindbeat.feedSongQueries(
+                        profile.value,
+                        session.state,
+                        brainFlag.disabled,
+                    ).ifEmpty { null },
+                    albumQueries = null,
+                ),
             ).also { this@AppHomeSource.pager = it }
         }
         val batch = pager.next() ?: return FeedPage(tracks = emptyList(), hasMore = false)

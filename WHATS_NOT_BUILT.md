@@ -1,10 +1,10 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-21 06:03 UTC`)
+### Live CI Telemetry (`2026-12-21 08:29 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1066 passed` / `1066 total` (`0 failed`, `0 skipped` across 171 XML reports)
+- **JUnit Suite:** `1068 passed` / `1068 total` (`0 failed`, `0 skipped` across 173 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
@@ -29,6 +29,12 @@ Canonical docs: `docs/native-port/WAVE0-REPORT.md` · `docs/native-port/PORT_PLA
 - [x] **Wave 5 — Media3 Audio Engine & Native DSP (`:core:audio`)** — module invariants **44/44 verified** (`lane/audio` integrated; Wave 7 wired the real `Media3AudioEngine` + `PlayerControllerCore` + `PlaybackServiceCore` into `TsfContainer`/`TsfPlaybackService`) (`MediaSessionService`, dual-ExoPlayer crossfade, native Gain/Limiter `BaseAudioProcessor`, 2048-pt FFT `AudioProcessor`, `ResolvingDataSource` stale-URL recovery, `SimpleCache`, downloads, queue persistence, sleep/focus, haptics — **44 invariants: D1–D44**)
 - [x] **Wave 6 — Full PULSE Compose UI (`:feature:*`) & Dynamic Artwork Aura** — `:feature:core` and `:feature:ai` libraries integrated and green; **32 invariants: F1–F32 all verified (Wave 7)**; the real 12-screen app navigation, MiniPlayer + queue sheet wiring, real palette pipeline and adaptive layouts all ship in `TsfApp`
 - [x] **Wave 7 — Adversarial Red-Team Audit & Debug Build** (All 12 remaining invariants locked: F7/F10/F29/F30/F32 + G1–G6/G8; G7 was already locked. The real playable app wiring — `TsfContainer` full production graph, 12-screen `TsfApp`, `TsfPlaybackService`, typed ledger KV (#64 fix), fonts-ready F7 gate, parser-compatible `[TSF-PERF]` markers — verified green: **220/220 invariants, 1053/1053 unique JUnit tests, plus 74/74 release-variant `:app:testReleaseUnitTest` tests** (0 failed/0 skipped; 167 XML reports). CI run **50728382339** (`Android Kotlin (Native)`, `workflow_dispatch` on `native-kotlin-compose` @ `94bbc6f6`) succeeded and published `tsf-music-kotlin-debug.apk` (24,667,538 B, sha256 `0172bbe3f14253dbfdee0256b8fdc4863dbfe9e962c12a4a40cc791e41eaa4d5`, versionCode 50004, `com.tsf.music`, targetSdk 36, debug certificate, APK Signature Scheme v2) to `nightly-kotlin-debug`; **debug-only, not a signed release**)
+
+### Wave 7 hardening — #57 native E2E lab + #9 last L5c callers (`2026-12-21 08:27 UTC`, 1068 green tests)
+
+- **#57 (F32 native lab):** `android-e2e.yml` now builds and drives the NATIVE Kotlin APK (JDK 17 + SDK + `native/gradlew testDebugUnitTest assembleDebug` gate → `native/app/build/outputs/apk/debug/app-debug.apk` installed on the API-30 KVM emulator; the legacy RN prebuild/keystore steps are gone) and `scripts/e2e/run_lab.sh` installs that native debug APK — the same form `nightly-kotlin-debug` ships. Trigger fixed to `[main, native-kotlin-compose]` on `native/**`/`.maestro/**`/`scripts/e2e/**` paths; `F32E2eFlowGateTest` now locks the native build + APK path + test gate directly.
+- **#9 (last two L5c production callers):** `AppHomeSource`'s `EndlessFeedPager` now carries the real `feedSongQueries(profile, session, disabled)` ladder (C45; empty/disabled honestly falls back to the shipped default ladder), and focus mode now sources its session queue through the new `PulsePlaybackEnv.focusQueue(seed)` seam → `AppPlaybackEnv.focusQueue` → the real `mindbeat.focusPicks` (C44; `PlayerScreen.armFocus` no longer misuses `surprisePick` as the focus pool). Locked by `L5cProductionCallerTest` end-to-end over the real graph; `F24` focus tests updated to the corrected seam.
+- **Verification at this HEAD:** `testDebugUnitTest testReleaseUnitTest assembleDebug` → BUILD SUCCESSFUL; **220/220 invariants · 1068/1068 JUnit tests · Anti-Cheat PASS (0 stubs, 0 forbidden RNG)** across 173 XML reports.
 
 ---
 

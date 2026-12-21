@@ -144,6 +144,9 @@ class FakePlaybackEnv(
     var surprise: Track? = null
     var surpriseCalls = 0
     var failSurprise = false
+    var focusCalls = 0
+    var failFocus = false
+    var focusQueuePicks: List<Track> = emptyList()
     var intelDisabled: Boolean = false
     var intelligenceChecks = 0
     var failIntelligenceCheck = false
@@ -202,6 +205,12 @@ class FakePlaybackEnv(
         surpriseCalls += 1
         if (failSurprise) throw IllegalStateException("catalog offline")
         return surprise
+    }
+
+    override suspend fun focusQueue(seed: Track?): List<Track> {
+        focusCalls += 1
+        if (failFocus) throw IllegalStateException("catalog offline")
+        return focusQueuePicks
     }
 
     override suspend fun intelligenceEnabled(): Boolean {

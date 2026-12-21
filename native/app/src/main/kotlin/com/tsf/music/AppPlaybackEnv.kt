@@ -225,6 +225,17 @@ class AppPlaybackEnv(
         )
     }
 
+    override suspend fun focusQueue(seed: Track?): List<Track> {
+        if (brainFlag.disabled) return emptyList()
+        return com.tsf.music.core.mindbeat.focusPicks(
+            api = catalog,
+            profile = profile.value,
+            seed = seed,
+            now = System.currentTimeMillis(),
+            disabled = brainFlag.disabled,
+        )
+    }
+
     override suspend fun vibeShift(seed: Track, excludeIds: Set<String>): List<Track> {
         if (brainFlag.disabled) return emptyList()
         return vibeShift(

@@ -8,7 +8,9 @@ set -uo pipefail
 
 ART="${GITHUB_WORKSPACE:-/tmp}/lab-artifacts"
 mkdir -p "$ART"
-APK="android/app/build/outputs/apk/release/app-release.apk"
+# The native Kotlin debug APK — the same form the nightly-kotlin-debug
+# release ships (debug-signed, installable on the emulator).
+APK="native/app/build/outputs/apk/debug/app-debug.apk"
 PKG="com.tsf.music"
 ACT="${PKG}/.MainActivity"
 

@@ -1,13 +1,18 @@
 name: Android E2E Lab
 
-# TSF Music — the emulator lab. A real Android environment (KVM-accelerated
-# emulator on the GitHub runner — "the optimized form"), real APK, real
-# network to JioSaavn/YouTube/iTunes, Maestro flows for every core feature,
-# and [TSF-PERF] logcat marks turned into latency metrics:
+# TSF Music — the emulator lab for the NATIVE Kotlin port. A real Android
+# environment (KVM-accelerated emulator on the GitHub runner — "the
+# optimized form"), the real `native/` Gradle-built APK, real network to
+# JioSaavn/YouTube/iTunes, Maestro flows for every core feature, and
+# [TSF-PERF] logcat marks turned into latency metrics:
 #   cold start · play→audio · skip→audio (the Spotify-grade bar) · search.
 #
-# Required flows (01-06) gate the run. Stretch flows (07-08) are evidence.
+# Required flows (01-06) gate the run. Stretch flows (07-09) are evidence.
 # Crash / ANR / hard-latency-ceiling breaches fail the lab.
+#
+# The lab builds the SAME debug APK the `nightly-kotlin-debug` release ships
+# (testDebugUnitTest gates it first — never burn a 30-minute emulator run on
+# a red suite) and installs it on an API-30 emulator.
 #
 # Artifacts uploaded: perf-report.json, logcat, am-start, flow logs,
 # screenshots + UI dumps from any failure.
@@ -15,10 +20,9 @@ name: Android E2E Lab
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'evolve/**']
+    branches: [main, native-kotlin-compose]
     paths:
-      - 'src/**'
-      - 'App.tsx'
+      - 'native/**'
       - '.maestro/**'
       - 'scripts/e2e/**'
       - '.github/workflows/android-e2e.yml'
@@ -38,62 +42,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      # cheap insurance: never burn a 30-minute emulator run on a red suite
-      - name: Test suite + typecheck gate
-        run: |
-          bun test
-          bunx tsc --noEmit
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
 
-      - name: Ensure Android SDK platform
+      # cheap insurance: never burn a 30-minute emulator run on a red suite
+      - name: Native test suite gate + build the debug APK (the nightly form)
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
-
-      - name: Expo prebuild (generate android/ project)
-        run: bunx expo prebuild --platform android --no-install
-        env:
-          EXPO_NO_TELEMETRY: '1'
-          CI: '1'
-
-      # the lab builds the SAME signed release APK the release pipeline
-      # ships — what we test is what users get
-      - name: Decode signing keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/tsf-release.keystore
-
-      - name: Patch gradle for release signing
-        run: node ci/patch-android-signing.mjs
-
-      - name: Build signed release APK
-        working-directory: android
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          ./gradlew assembleRelease --no-daemon \
-            -PTSF_RELEASE_STORE_FILE=tsf-release.keystore \
-            -PTSF_RELEASE_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
-            -PTSF_RELEASE_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
-            -PTSF_RELEASE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+          export TSF_VERSION_CODE=$((50000 + GITHUB_RUN_NUMBER))
+          chmod +x native/gradlew
+          cd native
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
       # ── Maestro CLI (open-source, runs the flows locally on the runner) ─
       - name: Install Maestro
