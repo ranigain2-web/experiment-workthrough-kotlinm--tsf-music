@@ -49,7 +49,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * The app's ONE real PulsePlaybackEnv: the Media3 engine through
@@ -74,6 +77,7 @@ class AppPlaybackEnv(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val core = audio.controller
+    private val correctionsLock = Mutex()
     lateinit var playerController: AppPlayerController
     @Volatile private var runtimeRef: TsfContainer.Runtime? = null
 
@@ -267,30 +271,38 @@ class AppPlaybackEnv(
         return true
     }
 
+    private fun normalizedArtistKey(artist: String): String =
+        artist.trim().lowercase(Locale.ROOT)
+
     override suspend fun boostArtist(artist: String): Boolean {
-        adjustCorrections { c ->
-            c.boosts[artist] = 1.25
-            c.mutedArtists.remove(artist)
+        val key = normalizedArtistKey(artist)
+        if (key.isEmpty()) return false
+        return adjustCorrections { c ->
+            c.boosts[key] = 2.0
+            c.mutedArtists.remove(key)
         }
-        return true
     }
 
     override suspend fun muteArtist(artist: String): Boolean {
-        adjustCorrections { c ->
-            c.mutedArtists.add(artist)
-            c.boosts.remove(artist)
+        val key = normalizedArtistKey(artist)
+        if (key.isEmpty()) return false
+        return adjustCorrections { c ->
+            if (!c.mutedArtists.contains(key)) c.mutedArtists.add(key)
+            c.boosts.remove(key)
         }
-        return true
     }
 
-    private suspend fun adjustCorrections(mutate: (Corrections) -> Unit) {
-        val rt = runtimeRef ?: return
-        val current: Corrections = rt.ledgerStore.getKV<Corrections>(TrustKeys.CORRECTIONS) ?: Corrections()
-        mutate(current)
-        rt.ledgerStore.setKV(TrustKeys.CORRECTIONS, current)
-        val updatedProfile = profile.value.copy(corrections = current)
-        profile.value = updatedProfile
-        saveProfileSnapshot(rt.ledgerStore, updatedProfile)
+    private suspend fun adjustCorrections(mutate: (Corrections) -> Unit): Boolean {
+        val rt = runtimeRef ?: return false
+        correctionsLock.withLock {
+            val current: Corrections = rt.ledgerStore.getKV<Corrections>(TrustKeys.CORRECTIONS) ?: Corrections()
+            mutate(current)
+            rt.ledgerStore.setKV(TrustKeys.CORRECTIONS, current)
+            val updatedProfile = profile.value.copy(corrections = current)
+            profile.value = updatedProfile
+            saveProfileSnapshot(rt.ledgerStore, updatedProfile)
+        }
+        return true
     }
 
     // ── Stories / memories / meta overrides (real content facade) ───────
