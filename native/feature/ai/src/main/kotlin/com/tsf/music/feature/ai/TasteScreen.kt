@@ -115,7 +115,9 @@ fun TasteScreen(
             blending = true
             scope.launch {
                 try {
-                    actions.onCreateBlend(submitted)
+                    // TS `createBlend` catches seam failures and always clears
+                    // `blending` in `finally`; cancellation still propagates.
+                    tasteActionSafely { actions.onCreateBlend(submitted) }
                 } finally {
                     blending = false
                 }

@@ -226,6 +226,34 @@ class TasteScreenTest {
     }
 
     @Test
+    fun blendFailureIsReportedNotThrownAndReleasesTheBusyLock() {
+        var calls = 0
+        val actions = TasteActions(
+            onBack = {}, onShareDna = {},
+            onCreateBlend = {
+                calls += 1
+                if (calls == 1) throw IllegalStateException("blend seam failed")
+            },
+            onExport = {}, onToggleRecommendations = {}, onToggleDataSaver = {},
+            onBoostArtist = {}, onMuteArtist = { _, _ -> }, onReset = {},
+        )
+        compose.setContent { PulseTheme { TasteScreen(profile(), actions) } }
+
+        compose.onNodeWithTag("taste-blend-input").performTextInput("friend-code")
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        // TS createBlend catches failures (toasts the caller-side error) and
+        // finally clears `blending`; the screen must never crash on a bad seam.
+        compose.onNodeWithText("BLENDING…", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("CREATE BLEND PLAYLIST", ignoreCase = true).assertExists()
+        assertEquals(1, calls)
+
+        compose.onNodeWithTag("taste-create-blend").performClick()
+        compose.waitForIdle()
+        assertEquals("button remains usable after a failed blend", 2, calls)
+    }
+
+    @Test
     fun hidesGenreAndLanguageHeadingsWhenBothListsAreEmpty() {
         compose.setContent { PulseTheme { TasteScreen(emptyProfile(1_780_000_000_000L), TasteActions(
             onBack = {}, onShareDna = {}, onCreateBlend = {}, onExport = {},
