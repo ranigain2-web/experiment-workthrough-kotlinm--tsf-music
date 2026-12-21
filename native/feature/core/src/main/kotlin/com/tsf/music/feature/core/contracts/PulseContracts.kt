@@ -414,6 +414,8 @@ data class SmartCrates(
     val heavyRotation: List<Track> = emptyList(),
     val forgottenGems: List<Track> = emptyList(),
     val graveyard: List<Track> = emptyList(),
+    /** TS `recentlyRescued` — the fourth live crate row. */
+    val recentlyRescued: List<Track> = emptyList(),
 )
 
 data class LibraryData(
