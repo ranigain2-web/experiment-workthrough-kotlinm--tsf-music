@@ -65,14 +65,15 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: |
           export TSF_VERSION_CODE=$((50000 + GITHUB_RUN_NUMBER))
+          echo "TSF_VERSION_CODE=$TSF_VERSION_CODE" >> "$GITHUB_ENV"
           set -o pipefail
           chmod +x native/gradlew
-          cd native
-          ./gradlew testDebugUnitTest assembleDebug --no-daemon
-          # Run the real Anti-Cheat/invariant gate on THIS build and capture
-          # its verbatim output for the release notes. A violation fails the
-          # step, so a red gate can never publish an APK.
-          python3 ../.github/scripts/verify_invariants.py | tee /tmp/inv-report.txt
+          (cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon)
+          # Run the real Anti-Cheat/invariant gate on THIS build from the repo
+          # root (it scans native/**/build/test-results relative to CWD — a
+          # stray 0-report run must FAIL the gate, never pass vacuously) and
+          # capture its verbatim output for the release notes.
+          python3 .github/scripts/verify_invariants.py | tee /tmp/inv-report.txt
 
       - name: Publish debug APK to rolling GitHub Release (0 MB artifact storage)
         if: steps.check.outputs.ready == 'true'
