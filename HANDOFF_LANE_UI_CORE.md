@@ -1563,3 +1563,69 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
   - **Next bounded task:** no further identified in-lane behavioral drift; next
     pass should be integration wiring of the documented provider seams (or a new
     scoped issue). No push performed (runner owns publication).
+
+- 2026-12-21T02:05Z — **Twenty-fifth slice — F29 skeletons
+  (`ScreenSkeleton` + `ShelfSkeleton`) and Home loading-state parity
+  (Red→Green proven; local checkpoint).**
+  - **Recon finding:** `src/components/ScreenSkeleton.tsx` and
+    `src/components/ShelfSkeleton.tsx` had no `:feature:core` port, and
+    `HomeScreen.kt` rendered an invented `LOADING THE EDITION…` text (not in
+    TS) plus the endless-feed chrome while the first edition load was pending,
+    whereas TS `HomeScreen.tsx:1163` renders `<ShelfSkeleton />` in place of
+    the shelves and `FeedFooter` returns `null` until loading completes.
+  - **Acceptance checklist / behavior:**
+    - `components/Skeletons.kt`: `SkeletonSpec` locks every TS literal.
+    - `PulseScreenSkeleton` (`testTag("lazy-screen-skeleton")`): paper root,
+      padding H20/T24, gap 14; 44dp head at 72% width + 4×18dp full-width
+      rows; ink16 fill, radius 2; opacity 0.3↔0.75 over 850ms per leg as an
+      infinite reverse tween with RN's default `inOut(ease)` easing
+      (`CubicBezierEasing(0.42, 0, 0.58, 1)`); no `Text` nodes.
+    - `PulseShelfSkeleton` (`testTag("shelf-skeleton")`): padding H18/B16,
+      gap 13; 2 rows × 3 blocks at exact 150×150 (unbounded row + exact
+      layout so the 3rd block overflows to x=494 rather than shrinking or
+      centering, matching RN), paper2 fill, 1.5dp ink border, radius 0;
+      opacity 0.35↔0.7 over 700ms per leg; deterministic, no RNG.
+    - `HomeScreen.kt`: shows `PulseShelfSkeleton` while `loading && shown ==
+      null`, removes the invented loading text, and gates the endless-feed
+      header/rows/footer on `!loading && shown != null` (TS `FeedFooter`
+      returns null while loading).
+    - `TestFakes.kt`: `FakeHomeSource.loadHomeGate` (`CompletableDeferred?`)
+      lets tests hold the pending load deterministically.
+  - **Tests (5 new):** `SkeletonTest.F29_screenSkeleton_exactGeometryAndDeterministicLoop`,
+    `SkeletonTest.F29_shelfSkeleton_twoRowsOfThree150BlocksWithOverflowAndBottomMargin`,
+    `SkeletonTest.F29_skeletonPulse_specLiteralsEasingAndOpacityMapping`,
+    `SkeletonTest.F29_whatsNewCopy_neverClaimsThirtyPercentUnheard`,
+    `HomeScreenTest.F29_home_showsShelfSkeletonWhileLoadingThenRealShelves`.
+    Red proof (pre-change `HomeScreen.kt` stashed, targeted run of
+    `HomeScreenTest.F29*`): failed `assertExists` — `Expected exactly '1'
+    node but could not find any node that satisfies: (TestTag =
+    'shelf-skeleton')`. Green targeted run after the change.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **233 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `209/220`, F `28/32`
+      (telemetry stamp `2026-12-21 02:04 UTC`) — F29 credited from the 5
+      tests above.
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**945 passed / 945
+      total**, 0 failed, 0 errors, 0 skipped, 135 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,372,494 bytes);
+      gate re-run after the full build → exit 0, verified `209/220`, F
+      `28/32` (telemetry stamp `2026-12-21 02:05 UTC`).
+  - **Residual / out-of-lane blockers:** F29's `:app` Suspense wiring is
+    still Wave 7 — `PulseScreenSkeleton`/`PulseShelfSkeleton` now exist in
+    `:feature:core` for that consumer; `WhatsNewDialog` stays `:app`-level
+    (only the honest-copy law is checked in-lane). All earlier residuals
+    remain: integration providers for TrackMenu persistence/radio,
+    `lookupArtistPhoto`, `PulsePlaybackEnv`
+    shuffle/repeat/`intelligenceEnabled()`/queue-sheet settings/
+    `visualizerFeatures`; Player share capture host/`PulseImageLoader.RenderSettled`;
+    `applyMetaOverride`/`armFlight` wiring; `PseudoVisualizer` D28 real-FFT
+    wave; F7/F10/F30/F32 `:app`/integration-level.
+  - **Next bounded task:** integration pass wires the documented provider
+    seams and app Suspense to `PulseScreenSkeleton`; remaining in-lane audits
+    are Home empty-state (`EmptyHome`) and pull-to-refresh parity against
+    `src/screens/HomeScreen.tsx` if scoped in a future slice. No push
+    performed (runner owns publication).

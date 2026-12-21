@@ -296,6 +296,43 @@ class HomeScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F29_home_showsShelfSkeletonWhileLoadingThenRealShelves() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val track = fixtureTrack("tr1", title = "Trend One")
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(track)),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        source.loadHomeGate = gate
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+            )
+        }
+        // Pending edition load: TS renders <ShelfSkeleton /> (2×3 blocks), never
+        // invented loading copy and never the endless-feed chrome.
+        compose.onNodeWithTag("shelf-skeleton").assertExists()
+        compose.onAllNodesWithTag("shelf-skeleton-block-0-0").assertCountEquals(1)
+        compose.onAllNodesWithTag("shelf-skeleton-block-0-1").assertCountEquals(1)
+        compose.onAllNodesWithTag("shelf-skeleton-block-0-2").assertCountEquals(1)
+        compose.onAllNodesWithTag("shelf-skeleton-block-1-0").assertCountEquals(1)
+        compose.onAllNodesWithTag("shelf-skeleton-block-1-1").assertCountEquals(1)
+        compose.onAllNodesWithTag("shelf-skeleton-block-1-2").assertCountEquals(1)
+        compose.onNodeWithText("LOADING THE EDITION…").assertDoesNotExist()
+        compose.onNodeWithTag("endless-feed-songs").assertDoesNotExist()
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        compose.onNodeWithTag("shelf-skeleton").assertDoesNotExist()
+        compose.onNodeWithText("TREND ONE").assertExists()
+        compose.onNodeWithTag("endless-feed-songs").assertExists()
+    }
+
+    @Test
     fun F24_home_trendingRowShowsActiveEqBlockFromPlaybackEnv() {
         val track = fixtureTrack("tr1", title = "Trend One")
         val source = FakeHomeSource(

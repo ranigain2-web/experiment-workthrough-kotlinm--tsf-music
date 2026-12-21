@@ -47,6 +47,7 @@ import com.tsf.music.core.designsystem.Ticker
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
+import com.tsf.music.feature.core.components.PulseShelfSkeleton
 import com.tsf.music.feature.core.contracts.FeedPage
 import com.tsf.music.feature.core.contracts.PulseHomeData
 import com.tsf.music.feature.core.contracts.PulseHomeSource
@@ -156,12 +157,9 @@ fun HomeScreen(
             .testTag("home-screen"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 170.dp),
     ) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-                if (loading) {
-                    MonoText("LOADING THE EDITION…", size = 9.5.sp, color = PulseColors.ink60, bold = true)
-                }
-                if (loadError != null) {
+        if (loadError != null) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                     Column(modifier = Modifier.testTag("home-error")) {
                         MonoText(
                             "COULD NOT LOAD THE EDITION",
@@ -179,6 +177,11 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+        // TS `HomeScreen` renders `<ShelfSkeleton />` in place of the shelves
+        // while the first edition load is pending (never fake rows or text).
+        if (loading && shown == null) {
+            item { PulseShelfSkeleton() }
         }
         if (shown != null) {
             item { HomeMasthead(shown) }
@@ -384,66 +387,71 @@ fun HomeScreen(
                 }
             }
         }
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
-                    .testTag("endless-feed-songs"),
-            ) {
-                SectionLabel("THE ENDLESS FEED")
+        // TS `FeedFooter` returns null while the first load is pending, so
+        // the endless-feed header/rows/footer stay hidden until the edition
+        // arrives (and while it is absent due to a load error).
+        if (!loading && shown != null) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .testTag("endless-feed-songs"),
+                ) {
+                    SectionLabel("THE ENDLESS FEED")
+                }
             }
-        }
-        itemsIndexed(feedBatches, key = { i, t -> "feed-${t.id}-$i" }) { i, track ->
-            Box(modifier = Modifier.testTag("endless-feed-song")) {
-                SongRow(
-                    index = null,
-                    title = track.title,
-                    artist = track.artist,
-                    track = track,
-                    isActive = rowPlayback.activeTrackId == track.id,
-                    isPlaying = rowPlayback.isPlaying,
-                    onPress = { onPlay(feedBatches, i) },
-                )
+            itemsIndexed(feedBatches, key = { i, t -> "feed-${t.id}-$i" }) { i, track ->
+                Box(modifier = Modifier.testTag("endless-feed-song")) {
+                    SongRow(
+                        index = null,
+                        title = track.title,
+                        artist = track.artist,
+                        track = track,
+                        isActive = rowPlayback.activeTrackId == track.id,
+                        isPlaying = rowPlayback.isPlaying,
+                        onPress = { onPlay(feedBatches, i) },
+                    )
+                }
             }
-        }
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
-                    .testTag("endless-feed-end"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                when (feedState) {
-                    "loading" -> MonoText("TUNING THE FEED…", size = 9.5.sp, color = PulseColors.ink60)
-                    "retry" -> {
-                        MonoText("THE FEED STALLED", size = 9.5.sp, color = PulseColors.ink60, bold = true)
-                        Spacer(Modifier.height(6.dp))
-                        PulseChip(
-                            label = "RETRY FEED",
-                            active = false,
-                            onClick = { launchFeedFetch(reset = false) },
-                            testId = "endless-feed-retry",
-                        )
-                    }
-                    "exhausted" -> {
-                        MonoText("— END OF THE EDITION —", size = 9.5.sp, color = PulseColors.ink60, bold = true)
-                        Spacer(Modifier.height(4.dp))
-                        MonoText(
-                            "TSF MUSIC · PULSE EDITION · 320 KBPS ALWAYS",
-                            size = 8.5.sp,
-                            color = PulseColors.ink40,
-                        )
-                    }
-                    else -> {
-                        if (!feedExhausted) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .testTag("endless-feed-end"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when (feedState) {
+                        "loading" -> MonoText("TUNING THE FEED…", size = 9.5.sp, color = PulseColors.ink60)
+                        "retry" -> {
+                            MonoText("THE FEED STALLED", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                            Spacer(Modifier.height(6.dp))
                             PulseChip(
-                                label = "MORE FROM THE STACK",
+                                label = "RETRY FEED",
                                 active = false,
                                 onClick = { launchFeedFetch(reset = false) },
-                                testId = "endless-feed-more",
+                                testId = "endless-feed-retry",
                             )
+                        }
+                        "exhausted" -> {
+                            MonoText("— END OF THE EDITION —", size = 9.5.sp, color = PulseColors.ink60, bold = true)
+                            Spacer(Modifier.height(4.dp))
+                            MonoText(
+                                "TSF MUSIC · PULSE EDITION · 320 KBPS ALWAYS",
+                                size = 8.5.sp,
+                                color = PulseColors.ink40,
+                            )
+                        }
+                        else -> {
+                            if (!feedExhausted) {
+                                PulseChip(
+                                    label = "MORE FROM THE STACK",
+                                    active = false,
+                                    onClick = { launchFeedFetch(reset = false) },
+                                    testId = "endless-feed-more",
+                                )
+                            }
                         }
                     }
                 }

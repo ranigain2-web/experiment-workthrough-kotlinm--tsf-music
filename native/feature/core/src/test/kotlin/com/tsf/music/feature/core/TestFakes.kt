@@ -464,6 +464,7 @@ class FakePlaybackEnv(
 class FakeHomeSource(
     var data: PulseHomeData = PulseHomeData(),
     var loadHomeError: Exception? = null,
+    var loadHomeGate: CompletableDeferred<Unit>? = null,
     var feedHook: (Int) -> FeedPage = { FeedPage(emptyList(), hasMore = false) },
 ) : PulseHomeSource {
     var loadHomeCalls = 0
@@ -471,6 +472,7 @@ class FakeHomeSource(
 
     override suspend fun loadHome(): PulseHomeData {
         loadHomeCalls += 1
+        loadHomeGate?.await()
         loadHomeError?.let { throw it }
         return data
     }
