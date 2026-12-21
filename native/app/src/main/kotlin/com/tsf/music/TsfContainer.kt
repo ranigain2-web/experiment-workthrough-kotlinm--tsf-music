@@ -182,6 +182,14 @@ object TsfContainer {
         private val profileRebuildMutex = Mutex()
 
         /**
+         * Corrections mutations share the rebuild lock so an in-flight
+         * deferred rebuild can never publish a stale Corrections snapshot
+         * over a just-persisted mute/boost/block.
+         */
+        internal suspend fun <T> withProfileWrite(block: suspend () -> T): T =
+            profileRebuildMutex.withLock { block() }
+
+        /**
          * Serialized deferred rebuild: every trigger (boot, finalized listen)
          * re-reads the ledger at execution time, persists the snapshot and
          * publishes it, so an older rebuild can never overwrite a newer one.

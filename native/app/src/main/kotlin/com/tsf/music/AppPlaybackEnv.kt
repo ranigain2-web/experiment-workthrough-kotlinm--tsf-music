@@ -279,6 +279,14 @@ class AppPlaybackEnv(
     override suspend fun notForMe(track: Track): Boolean {
         val rt = runtimeRef ?: return false
         rt.ledger.notForMe(track.id, SourceSurface.USER_QUEUE)
+        // Explicit negative blocks immediately (C15): persist the corrected
+        // list, update the live profile at once, then rebuild so the ledger
+        // signal folds into affinities as well.
+        val updated = adjustCorrections { c ->
+            if (!c.mutedTracks.contains(track.id)) c.mutedTracks.add(track.id)
+        }
+        if (!updated) return false
+        rt.scheduleProfileRebuild()
         return true
     }
 
@@ -305,13 +313,15 @@ class AppPlaybackEnv(
 
     private suspend fun adjustCorrections(mutate: (Corrections) -> Unit): Boolean {
         val rt = runtimeRef ?: return false
-        correctionsLock.withLock {
-            val current: Corrections = rt.ledgerStore.getKV<Corrections>(TrustKeys.CORRECTIONS) ?: Corrections()
-            mutate(current)
-            rt.ledgerStore.setKV(TrustKeys.CORRECTIONS, current)
-            val updatedProfile = profile.value.copy(corrections = current)
-            profile.value = updatedProfile
-            saveProfileSnapshot(rt.ledgerStore, updatedProfile)
+        rt.withProfileWrite {
+            correctionsLock.withLock {
+                val current: Corrections = rt.ledgerStore.getKV<Corrections>(TrustKeys.CORRECTIONS) ?: Corrections()
+                mutate(current)
+                rt.ledgerStore.setKV(TrustKeys.CORRECTIONS, current)
+                val updatedProfile = profile.value.copy(corrections = current)
+                profile.value = updatedProfile
+                saveProfileSnapshot(rt.ledgerStore, updatedProfile)
+            }
         }
         return true
     }

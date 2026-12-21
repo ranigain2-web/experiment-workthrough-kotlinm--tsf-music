@@ -2,12 +2,25 @@ package com.tsf.music
 
 import com.tsf.music.core.database.MindbeatDb
 import com.tsf.music.core.mindbeat.AffinityEntry
+import com.tsf.music.core.mindbeat.BlockName
+import com.tsf.music.core.mindbeat.Candidate
+import com.tsf.music.core.mindbeat.CandidatePool
 import com.tsf.music.core.mindbeat.Corrections
+import com.tsf.music.core.mindbeat.DayKind
+import com.tsf.music.core.mindbeat.DecisionContext
+import com.tsf.music.core.mindbeat.EngineDeps
+import com.tsf.music.core.mindbeat.FeatureSource
+import com.tsf.music.core.mindbeat.SessionBrain
 import com.tsf.music.core.mindbeat.TasteProfile
+import com.tsf.music.core.mindbeat.TempoClass
+import com.tsf.music.core.mindbeat.TrackFeatures
 import com.tsf.music.core.mindbeat.TrustKeys
 import com.tsf.music.core.mindbeat.artistAffinity
+import com.tsf.music.core.mindbeat.decide
 import com.tsf.music.core.mindbeat.emptyProfile
+import com.tsf.music.core.mindbeat.loadProfileSnapshot
 import com.tsf.music.core.mindbeat.topArtists
+import com.tsf.music.core.model.EventType
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
@@ -169,6 +182,100 @@ class AppPlaybackFeedbackTest {
             assertTrue("missing ${name.lowercase()}: ${saved.mutedArtists}", name.lowercase() in saved.mutedArtists)
         }
         assertEquals(names.size, saved.mutedArtists.size)
+    }
+
+    @Test
+    fun notForMeBlocksTrackImmediatelyPersistsAndSchedulesRebuild() = runBlocking {
+        val runtime = boot()
+        runtime.warmUp()
+        awaitUntil {
+            runtime.ledgerStore.getKV<TasteProfile>(TrustKeys.PROFILE_SNAPSHOT) != null
+        }
+        val staleBuiltAt = System.currentTimeMillis() - 60_000L
+        runtime.profile.value = emptyProfile(staleBuiltAt)
+
+        val blocked = feedbackTrack("nfb-1", "Blocked Artist")
+        val allowed = feedbackTrack("nfb-2", "Allowed Artist")
+        assertTrue(runtime.playback.notForMe(blocked))
+
+        // C15: the live profile blocks immediately — no rebuild round-trip.
+        assertTrue(
+            "notForMe must add the id to profile.corrections.mutedTracks immediately",
+            blocked.id in runtime.profile.value.corrections.mutedTracks,
+        )
+        // Persisted corrections + the ledger signal both landed.
+        val saved = corrections(runtime)!!
+        assertTrue(blocked.id in saved.mutedTracks)
+        assertTrue(
+            runtime.ledgerStore.getEvents().any {
+                it.type == EventType.NOT_FOR_ME && it.trackId == blocked.id
+            },
+        )
+
+        // Decide excludes the muted track immediately while a non-muted track
+        // still passes through the same candidate pool.
+        val features = TrackFeatures(
+            energy = 0.5,
+            valence = 0.5,
+            tempoClass = TempoClass.MID,
+            confidence = 0.8,
+            source = FeatureSource.METADATA,
+        )
+        fun candidate(track: Track) = Candidate(
+            trackId = track.id,
+            artist = track.artist,
+            genre = "pop",
+            features = features,
+            pool = CandidatePool.AFFINITY,
+        )
+        val now = System.currentTimeMillis()
+        val deps = EngineDeps(
+            profile = runtime.profile.value,
+            session = SessionBrain(now).state,
+            now = now,
+        )
+        val ctx = DecisionContext(
+            surface = SourceSurface.USER_QUEUE,
+            block = BlockName.EVENING,
+            dayKind = DayKind.WEEKDAY,
+            seedTrackIds = emptyList(),
+            seedArtists = emptyList(),
+            requested = 2,
+        )
+        val picked = decide(listOf(candidate(blocked), candidate(allowed)), ctx, deps)
+        assertTrue("muted track must be excluded by decide", picked.none { it.trackId == blocked.id })
+        assertTrue("other tracks must still be served", picked.any { it.trackId == allowed.id })
+        assertTrue(
+            "a pool containing only the muted track must serve nothing",
+            decide(listOf(candidate(blocked)), ctx.copy(requested = 1), deps).isEmpty(),
+        )
+
+        // Repeated calls are idempotent on mutedTracks.
+        assertTrue(runtime.playback.notForMe(blocked))
+        assertEquals(1, corrections(runtime)!!.mutedTracks.count { it == blocked.id })
+
+        // The deferred rebuild runs and persists a new snapshot carrying the block.
+        awaitUntil(timeoutMs = 10_000L) {
+            val snap = runtime.ledgerStore.getKV<TasteProfile>(TrustKeys.PROFILE_SNAPSHOT)
+            snap != null &&
+                snap.builtAt > staleBuiltAt &&
+                snap.corrections.mutedTracks.contains(blocked.id)
+        }
+        awaitUntil(timeoutMs = 10_000L) {
+            runtime.profile.value.builtAt > staleBuiltAt &&
+                runtime.profile.value.corrections.mutedTracks.contains(blocked.id)
+        }
+        val reloaded = loadProfileSnapshot(runtime.ledgerStore, System.currentTimeMillis())
+        assertTrue(blocked.id in reloaded.corrections.mutedTracks)
+
+        // Survives a real process-style reload over the same persisted stores.
+        TsfContainer.resetForTests()
+        val rebooted = boot()
+        rebooted.warmUp()
+        assertTrue(
+            "corrections must survive reload/rebuild",
+            blocked.id in rebooted.profile.value.corrections.mutedTracks,
+        )
     }
 
     @Test
