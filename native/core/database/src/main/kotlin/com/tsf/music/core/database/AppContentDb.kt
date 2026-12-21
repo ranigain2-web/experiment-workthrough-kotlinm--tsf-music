@@ -93,6 +93,7 @@ object MetaOverrides {
     @Volatile private var cache: Map<String, MetaOverride> = emptyMap()
     @Volatile private var loaded = false
     @Volatile private var writeSeq = 0
+    private val listeners = LinkedHashSet<() -> Unit>()
 
     fun init(readAll: () -> Map<String, MetaOverride>) {
         val before = writeSeq
@@ -102,13 +103,27 @@ object MetaOverrides {
             DatabaseRuntime.degraded("metaOverrides.readAll", t)
             emptyMap()
         }
-        if (writeSeq == before) {
-            cache = map
-            loaded = true
+        synchronized(this) {
+            if (writeSeq == before) {
+                cache = map
+                loaded = true
+                notifyListeners()
+            }
         }
     }
 
     fun getSync(): Map<String, MetaOverride> = cache
+
+    /** Subscribe to cache updates (TS `subscribeMetaOverrides`). */
+    @Synchronized
+    fun subscribe(listener: () -> Unit): () -> Unit {
+        listeners.add(listener)
+        return { synchronized(this) { listeners.remove(listener) } }
+    }
+
+    private fun notifyListeners() {
+        listeners.toList().forEach { it() }
+    }
 
     /** Whitelist: strips everything except the four display fields. */
     fun sanitizeFields(
@@ -122,11 +137,17 @@ object MetaOverrides {
         return MetaOverride(t, a, al, ar)
     }
 
-    /** Upsert with LRU cap by updatedAt; a write makes the cache authoritative. */
+    /**
+     * Upsert with LRU cap by updatedAt; a write makes the cache authoritative.
+     * Blank/whitespace-only fields are a true no-op (TS `sanitizeFields`
+     * empty ⇒ return without mutating cache, writeSeq, listeners or storage).
+     */
     @Synchronized
     fun save(key: String, fields: MetaOverride, now: Long, persist: (Map<String, MetaOverride>) -> Unit): Map<String, MetaOverride> {
+        val clean = sanitizeFields(fields.title, fields.artist, fields.album, fields.artwork)
+            ?: return cache
         val next = LinkedHashMap(cache)
-        next[key] = fields.copy(updatedAt = now)
+        next[key] = clean.copy(updatedAt = now)
         if (next.size > META_OVERRIDES_CAP) {
             next.entries.sortedBy { it.value.updatedAt }
                 .take(next.size - META_OVERRIDES_CAP)
@@ -135,8 +156,26 @@ object MetaOverrides {
         cache = next
         loaded = true
         writeSeq++
+        notifyListeners()
         persist(next)
         return next
+    }
+
+    /**
+     * Remove one override (TS `removeMetaOverride`). Absent key is a true
+     * no-op: no rewrite, no cache mutation, no listener notification.
+     */
+    @Synchronized
+    fun remove(key: String, persist: (Map<String, MetaOverride>) -> Unit): Boolean {
+        if (!cache.containsKey(key)) return false
+        val next = LinkedHashMap(cache)
+        next.remove(key)
+        cache = next
+        loaded = true
+        writeSeq++
+        notifyListeners()
+        persist(next)
+        return true
     }
 
     /** No override (or unloaded cache) ⇒ the SAME object (identity passthrough). */
@@ -152,10 +191,12 @@ object MetaOverrides {
         )
     }
 
+    @Synchronized
     fun resetForTests() {
         cache = emptyMap()
         loaded = false
         writeSeq = 0
+        listeners.clear()
     }
 }
 

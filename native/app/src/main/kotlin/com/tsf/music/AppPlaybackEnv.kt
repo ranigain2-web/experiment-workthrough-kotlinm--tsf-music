@@ -6,13 +6,9 @@ import com.tsf.music.core.database.DownloadManager
 import com.tsf.music.core.database.Downloads
 import com.tsf.music.core.database.KeyValueStore
 import com.tsf.music.core.database.MetaOverride
+import com.tsf.music.core.database.MetaOverrides
+import com.tsf.music.core.database.MetaOverridesCodec
 import com.tsf.music.core.database.TsfStore
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 import com.tsf.music.core.database.StoreKeys
 import com.tsf.music.core.mindbeat.CatalogApi
 import com.tsf.music.core.mindbeat.Corrections
@@ -80,6 +76,25 @@ class AppPlaybackEnv(
     private val correctionsLock = Mutex()
     lateinit var playerController: AppPlayerController
     @Volatile private var runtimeRef: TsfContainer.Runtime? = null
+
+    private val _metaOverrides = MutableStateFlow(readMetaOverrideLens())
+    override val metaOverrides: StateFlow<Map<String, PulseMetaOverride>> = _metaOverrides
+
+    init {
+        MetaOverrides.subscribe {
+            _metaOverrides.value = readMetaOverrideLens()
+        }
+    }
+
+    private fun readMetaOverrideLens(): Map<String, PulseMetaOverride> =
+        MetaOverrides.getSync().mapValues { (_, raw) ->
+            PulseMetaOverride(
+                title = raw.title,
+                artist = raw.artist,
+                album = raw.album,
+                artwork = raw.artwork,
+            )
+        }
 
     fun bind(runtime: TsfContainer.Runtime) {
         runtimeRef = runtime
@@ -345,8 +360,7 @@ class AppPlaybackEnv(
     }
 
     override suspend fun metaOverride(track: Track): PulseMetaOverride? {
-        val overrides = readMetaOverrides()
-        val raw = overrides[com.tsf.music.core.network.recordingKey(track)] ?: return null
+        val raw = MetaOverrides.getSync()[com.tsf.music.core.network.recordingKey(track)] ?: return null
         return PulseMetaOverride(
             title = raw.title,
             artist = raw.artist,
@@ -356,62 +370,31 @@ class AppPlaybackEnv(
     }
 
     override suspend fun saveMetaOverride(track: Track, override: PulseMetaOverride): Boolean {
+        val clean = override.sanitized()
+        // E10: an all-blank override is an honest no-op, never a saved entry.
+        if (clean.isBlank()) return false
         val key = com.tsf.music.core.network.recordingKey(track)
-        val overrides = readMetaOverrides().toMutableMap()
-        overrides[key] = MetaOverride(
-            title = override.title,
-            artist = override.artist,
-            album = override.album,
-            artwork = override.artwork,
-            updatedAt = System.currentTimeMillis(),
-        )
-        kv.set(META_OVERRIDES_KEY, metaOverridesJson(overrides))
+        MetaOverrides.save(
+            key,
+            MetaOverride(
+                title = clean.title,
+                artist = clean.artist,
+                album = clean.album,
+                artwork = clean.artwork,
+            ),
+            System.currentTimeMillis(),
+        ) { map -> persistMetaOverrides(map) }
         return true
     }
 
     override suspend fun removeMetaOverride(track: Track): Boolean {
         val key = com.tsf.music.core.network.recordingKey(track)
-        val overrides = readMetaOverrides().toMutableMap()
-        val removed = overrides.remove(key)
-        kv.set(META_OVERRIDES_KEY, metaOverridesJson(overrides))
-        return removed != null
+        return MetaOverrides.remove(key) { map -> persistMetaOverrides(map) }
     }
 
-    private fun readMetaOverrides(): Map<String, MetaOverride> {
-        val raw = kv.get(META_OVERRIDES_KEY) ?: return emptyMap()
-        return try {
-            val root = Json.parseToJsonElement(raw) as? JsonObject ?: return emptyMap()
-            root.entries.associate { (key, el) ->
-                val obj = el as? JsonObject
-                key to MetaOverride(
-                    title = (obj?.get("title") as? JsonPrimitive)?.content,
-                    artist = (obj?.get("artist") as? JsonPrimitive)?.content,
-                    album = (obj?.get("album") as? JsonPrimitive)?.content,
-                    artwork = (obj?.get("artwork") as? JsonPrimitive)?.content,
-                    updatedAt = (obj?.get("updatedAt") as? JsonPrimitive)?.longOrNull ?: 0L,
-                )
-            }
-        } catch (t: Throwable) {
-            com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.metaOverrides.read", t)
-            emptyMap()
-        }
+    private fun persistMetaOverrides(map: Map<String, MetaOverride>) {
+        kv.set(META_OVERRIDES_KEY, MetaOverridesCodec.encode(map))
     }
-
-    private fun metaOverridesJson(map: Map<String, MetaOverride>): String =
-        buildJsonObject {
-            for ((key, value) in map) {
-                put(
-                    key,
-                    buildJsonObject {
-                        value.title?.let { put("title", JsonPrimitive(it)) }
-                        value.artist?.let { put("artist", JsonPrimitive(it)) }
-                        value.album?.let { put("album", JsonPrimitive(it)) }
-                        value.artwork?.let { put("artwork", JsonPrimitive(it)) }
-                        put("updatedAt", JsonPrimitive(value.updatedAt))
-                    },
-                )
-            }
-        }.toString()
 
     // ── Radio (real buildRadioV2 with legacy fallback) ──────────────────
 

@@ -84,6 +84,9 @@ fun interface PulseLyricsSource {
  * adds only UI-adjacent state the model does not carry (queue, tuning
  * plant, favorites, loading) and writes through the model contract.
  */
+private val EmptyMetaOverrides: StateFlow<Map<String, PulseMetaOverride>> =
+    kotlinx.coroutines.flow.MutableStateFlow(emptyMap())
+
 interface PulsePlaybackEnv {
     val controller: PlayerController
     val tuning: StateFlow<Boolean>
@@ -104,6 +107,13 @@ interface PulsePlaybackEnv {
      */
     fun visualizerFeatures(track: Track): VisualizerFeatures? = null
     val pinnedQueueIds: Set<String> get() = emptySet()
+    /**
+     * THE TEN F5 — render-lens override map keyed by recording key. The
+     * production env publishes updates from the real `MetaOverrides` cache
+     * after boot/write/remove; fakes default to an immutable empty map.
+     */
+    val metaOverrides: StateFlow<Map<String, PulseMetaOverride>>
+        get() = EmptyMetaOverrides
     suspend fun toggleFavorite(track: Track)
     suspend fun replaceQueue(tracks: List<Track>)
     /** Toggle classic shuffle (upcoming-only reorder in the provider). */

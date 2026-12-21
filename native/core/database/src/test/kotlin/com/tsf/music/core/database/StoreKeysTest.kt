@@ -8,7 +8,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
@@ -98,6 +101,106 @@ class StoreKeysTest {
         assertEquals("old-album", applied.album) // untouched field passes through
         assertEquals(t.id, applied.id)
         assertEquals(t.duration, applied.duration)
+    }
+
+    @Test
+    @DisplayName("E10: blank meta override save is a no-op; fields are sanitized; LRU cap holds")
+    fun e10MetaOverridesBlankNoOpSanitizeAndCap() {
+        MetaOverrides.resetForTests()
+        MetaOverrides.init { emptyMap() }
+        val persisted = ArrayList<Map<String, MetaOverride>>()
+
+        val blank = MetaOverrides.save(
+            "blank",
+            MetaOverride(title = "  ", artist = "\t", album = "", artwork = " \n "),
+            1L,
+        ) { persisted.add(it) }
+        assertTrue(blank.isEmpty())
+        assertTrue(persisted.isEmpty())
+
+        val key = recordingKey(track("sanitize"))
+        val map = MetaOverrides.save(
+            key,
+            MetaOverride(title = "  New  ", artist = " Artist ", album = "   ", artwork = " https://art "),
+            10L,
+        ) { persisted.add(it) }
+        assertEquals("New", map[key]?.title)
+        assertEquals("Artist", map[key]?.artist)
+        assertNull(map[key]?.album)
+        assertEquals("https://art", map[key]?.artwork)
+        assertEquals(1, persisted.size)
+
+        MetaOverrides.resetForTests()
+        MetaOverrides.init { emptyMap() }
+        fun save(k: String, at: Long) {
+            MetaOverrides.save(k, MetaOverride(title = "T $k"), at) {}
+        }
+        save("oldest", 1L)
+        for (i in 0 until 499) save("k$i", 100L + i)
+        // Refresh the oldest key: updatedAt becomes newest, so k0 is now oldest.
+        save("oldest", 5_000L)
+        save("overflow", 6_000L)
+
+        val capped = MetaOverrides.getSync()
+        assertEquals(500, capped.size)
+        assertTrue(capped.containsKey("oldest"))
+        assertTrue(capped.containsKey("overflow"))
+        assertFalse(capped.containsKey("k0"))
+        assertEquals("T oldest", capped["oldest"]?.title)
+    }
+
+    @Test
+    @DisplayName("E10: stale boot read never clobbers a concurrent write (writeSeq)")
+    fun e10MetaOverridesStaleBootReadCannotClobberWrite() {
+        MetaOverrides.resetForTests()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val boot = Thread {
+            MetaOverrides.init {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                mapOf("stale" to MetaOverride(title = "Stale", updatedAt = 1L))
+            }
+            finished.countDown()
+        }
+        boot.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        MetaOverrides.save("fresh", MetaOverride(title = "Fresh"), 10L) {}
+        release.countDown()
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        boot.join(5_000L)
+
+        assertNull(MetaOverrides.getSync()["stale"])
+        assertEquals("Fresh", MetaOverrides.getSync()["fresh"]?.title)
+    }
+
+    @Test
+    @DisplayName("E4: meta overrides publish listener updates and ignore absent removes")
+    fun e4MetaOverridesRemoveAndListeners() {
+        MetaOverrides.resetForTests()
+        MetaOverrides.init { emptyMap() }
+        val events = ArrayList<Map<String, MetaOverride>>()
+        val off = MetaOverrides.subscribe { events.add(MetaOverrides.getSync()) }
+        val persisted = ArrayList<Map<String, MetaOverride>>()
+
+        assertFalse(MetaOverrides.remove("missing") { persisted.add(it) })
+        assertTrue(persisted.isEmpty())
+        assertTrue(events.isEmpty())
+
+        MetaOverrides.save("a", MetaOverride(title = "A"), 10L) { persisted.add(it) }
+        assertEquals(1, events.size)
+        assertEquals("A", events.last()["a"]?.title)
+
+        assertTrue(MetaOverrides.remove("a") { persisted.add(it) })
+        assertEquals(2, events.size)
+        assertTrue(events.last().isEmpty())
+        assertEquals(2, persisted.size)
+        assertTrue(persisted.last().isEmpty())
+
+        off()
+        MetaOverrides.save("b", MetaOverride(title = "B"), 20L) { persisted.add(it) }
+        assertEquals(2, events.size)
     }
 
     @Test

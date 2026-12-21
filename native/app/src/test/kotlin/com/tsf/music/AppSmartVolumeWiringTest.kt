@@ -92,6 +92,12 @@ class AppSmartVolumeWiringTest {
         try {
             assertEquals(1, runtime.audio.controller.playQueue(listOf(track), 0))
             awaitUntil { runtime.audio.controller.ui.value.active?.id == track.id }
+            // The active-track effect (audio application) is delivered through
+            // the controller's transition channel after `active` flips, so
+            // wait for the curve before asserting the applied bus state.
+            awaitUntil {
+                kotlin.math.abs(VolumeBus.currentSmartVolumeMultiplier() - 0.82) < 1e-9
+            }
             assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
             assertEquals(0.82, VolumeBus.currentWrittenVolume(), 1e-9)
 

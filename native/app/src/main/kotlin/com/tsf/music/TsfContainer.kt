@@ -22,8 +22,11 @@ import com.tsf.music.core.database.ContentStoreImpl
 import com.tsf.music.core.database.DatabaseRuntime
 import com.tsf.music.core.database.DownloadManager
 import com.tsf.music.core.database.KeyValueStore
+import com.tsf.music.core.database.MetaOverrides
+import com.tsf.music.core.database.MetaOverridesCodec
 import com.tsf.music.core.database.MindbeatDb
 import com.tsf.music.core.database.OkHttpDownloadHttp
+import com.tsf.music.core.database.StoreKeys
 import com.tsf.music.core.database.TsfStore
 import com.tsf.music.core.mindbeat.BanditStore
 import com.tsf.music.core.mindbeat.EventLedger
@@ -337,6 +340,9 @@ object TsfContainer {
         val app = context.applicationContext
         val kv = AndroidKeyValueStore(app)
         val store = TsfStore(kv)
+        // E4/E10: hydrate the metadata-override display lens from tsf.metaOverrides.v1
+        // before the playback env subscribes to it.
+        MetaOverrides.init { MetaOverridesCodec.decode(kv.get(StoreKeys.META_OVERRIDES)) }
         val contentDb = AppContentDb(File(app.filesDir, "appcontent.db").absolutePath)
         val content = ContentStoreImpl(contentDb)
         val downloads = DownloadManager(app.filesDir.absolutePath, store, OkHttpDownloadHttp())
@@ -527,5 +533,6 @@ object TsfContainer {
         poBridge?.uninstall()
         poBridge = null
         instance = null
+        MetaOverrides.resetForTests()
     }
 }
