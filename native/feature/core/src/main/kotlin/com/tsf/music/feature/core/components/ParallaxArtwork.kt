@@ -1,15 +1,21 @@
 package com.tsf.music.feature.core.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.tsf.music.core.designsystem.PulseColors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -42,20 +48,34 @@ fun ParallaxArtwork(
     reduceMotion: Boolean,
     dataSaver: Boolean,
     modifier: Modifier = Modifier,
+    shape: ArtworkShape = ArtworkShape.SQUARE,
 ) {
     if (!parallaxMode(reduceMotion, dataSaver, visible)) {
-        Artwork(uri = uri, seed = seed, size = size, modifier = modifier)
+        Artwork(uri = uri, seed = seed, size = size, modifier = modifier, shape = shape)
         return
     }
     val drift = parallaxOffset(scrollY)
-    Box(modifier = modifier.size(size).clipToBounds()) {
+    val clipShape = if (shape == ArtworkShape.CIRCLE) CircleShape else RectangleShape
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(clipShape)
+            .background(PulseColors.paper2)
+            .border(1.5.dp, PulseColors.ink, clipShape)
+            .clipToBounds(),
+    ) {
         Box(
             modifier = Modifier
                 .requiredSize(size + (ParallaxSpec.CAP_PX * 2).dp)
                 .offset(x = (-ParallaxSpec.CAP_PX).dp, y = (-ParallaxSpec.CAP_PX).dp)
                 .graphicsLayer { translationY = drift.dp.toPx() },
         ) {
-            Artwork(uri = uri, seed = seed, size = size + (ParallaxSpec.CAP_PX * 2).dp)
+            Artwork(
+                uri = uri,
+                seed = seed,
+                size = size + (ParallaxSpec.CAP_PX * 2).dp,
+                bordered = false,
+            )
         }
     }
 }

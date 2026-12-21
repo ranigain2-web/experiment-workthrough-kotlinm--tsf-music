@@ -50,6 +50,7 @@ fun fixtureTrack(
     artwork: String = "",
     year: Int? = null,
     album: String? = null,
+    albumId: String? = null,
     duration: Double = 200.0,
     source: TrackSource = TrackSource.SAAVN,
     isRecommended: Boolean = false,
@@ -62,6 +63,7 @@ fun fixtureTrack(
     source = source,
     year = year,
     album = album,
+    albumId = albumId,
     isRecommended = isRecommended,
 )
 

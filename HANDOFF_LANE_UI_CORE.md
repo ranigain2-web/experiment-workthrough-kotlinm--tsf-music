@@ -1870,3 +1870,79 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
     or Playlist/Collection if Library has no remaining visual drift. No push
     performed (runner owns publication).
+
+- 2026-12-21T03:57Z — **Twenty-ninth slice — LibraryScreen visual/behavior
+  parity against `src/screens/LibraryScreen.tsx` (Red→Green proven; local
+  checkpoint).**
+  - **Data/contracts:** added defaulted `SmartCrates.recentlyRescued` and
+    render the shipped fourth crate row (`Recently Rescued`, key `rescued`)
+    plus honest unavailable row whenever crates are null/failed. Preserved
+    the existing single-resolution contract at boot and one resolve per
+    Crates visit (re-tap re-resolves) instead of TS's duplicate effect+press
+    fetch. `LibraryItem` now carries TS-matching artwork seeds (`artist`
+    name, album name, track id, playlist id, crate key) and provider
+    `albumId`; artists/albums build from recents-first then favorites,
+    keeping album dedupe/artist metadata. Added defaulted callbacks
+    `onOpenStats`, `onOpenCollection`, and `onOpenAlbumById`; stats/crates
+    with tracks/album provider ids route to real callbacks instead of dead
+    no-ops, and local/artist/track selections match the shipped collection
+    navigation.
+  - **UI parity:** masthead `THE CRATES` 34/36/−0.2 outline 1.5, 38dp
+    add button; `FlowRow` chips 18dp gutter/8dp gap, 13×7 padding, 1.5dp
+    border, 10.5sp bold/0.8 tracking, active acid/ink vs paper/ink60;
+    centered stretched genre-map button with map glyph; sort/grid row with
+    swap/grid/list glyphs and accessibility labels; list rows 70dp min,
+    18×11 padding, ink16 bottom rule, 01 index left, 48dp kind tiles
+    (liked/stats/AI/crate glyphs with exact palettes/2dp crate border),
+    uppercase 13.5 bold/0.2 title, 9.5 mono meta, chevron; grid cells use
+    full-bleed `floor((frame−36−10)/2)` covers with parallax, kind tiles,
+    12.5 bold/0.2 uppercase titles, 9 mono meta; non-playlist empty states
+    (`albums-outline`/`arrow-down-circle-outline` 40sp ink40, 17sp display
+    titles + mono copy); premium banner paper2/1.5 border/16 padding,
+    display 15 title, mono 10/16 body, ink CTA 14×9 acid 10/1; centered
+    9sp/1.4 colophon; dialog outline/paper/24 padding, 17sp uppercase
+    titles, 44dp monoBold/0.6 input, equal flex CANCEL/acid confirm buttons;
+    bottom-anchored sheet left/right 16 bottom 24 with 15sp title, 10.5sp
+    action labels, pencil/trash/close glyphs and orangeDeep delete.
+  - **Parallax polish:** `ParallaxArtwork` open gate now matches the TS
+    frame (paper2 fill, 1.5dp ink border, clip-overflow, optional circle
+    shape passthrough); closed gate still renders plain `Artwork`.
+  - **Tests (LibraryScreenTest expanded to 10 tests, 4 new):** chrome
+    metrics/editorial layout, smart-crates fourth row + unavailable/empty
+    truth, non-playlist empty copy/icons, album provider-id routing,
+    provider callback/navigation coverage, and distinct glyph vocabulary.
+    Red proof: first targeted compile failed on missing `onOpenStats`,
+    `recentlyRescued`, and `onOpenAlbumById`; after implementation one
+    merged-semantics style lookup failed (sort icon 13sp surfaced instead
+    of child 10sp), fixed test-only with unmerged tree lookup; lane green.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **253 tests**, 0 failed, 0 errors,
+      0 skipped; +4 tests over prior 249).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**992 passed / 992
+      total**, 0 failed, 0 errors, 0 skipped across 137 XML reports; debug
+      APK `native/app/build/outputs/apk/debug/app-debug.apk`, 24,503,566
+      bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit
+      0 `209 / 220`, `F:28/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** Ionicons remain distinct text
+    glyphs (project convention, no icon dependency); Compose
+    `combinedClickable` uses platform long-press timeout rather than TS's
+    explicit 300ms; grid parallax uses the screen scroll state with
+    `visible = true` and `reduceMotion = false`/`dataSaver = false` because
+    this in-lane surface has no shared system motion/data-saver provider
+    (non-lazy list treats all cells as attached); TS's proactive
+    unavailable row briefly shows while boot crates resolve, matched via
+    null state; CRUD failures intentionally toast honest failure copy
+    instead of TS's unhandled rejection behavior; LibraryScreen still has no
+    `:app` call site. All earlier residuals remain (integration providers
+    for TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight`, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level).
+  - **Next bounded task:** continue screen parity with the next coherent
+    slice — PlaylistScreen against `src/screens/PlaylistScreen.tsx` (or
+    Collection if Playlist has no remaining visual drift). No push performed
+    (runner owns publication).
