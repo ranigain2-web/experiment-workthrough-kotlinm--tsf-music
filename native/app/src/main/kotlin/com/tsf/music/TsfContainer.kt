@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
+import com.tsf.music.core.audio.AudioLog
 import com.tsf.music.core.audio.ControllerDeps
 import com.tsf.music.core.audio.DebouncedQueueSaver
 import com.tsf.music.core.audio.EventLedgerPlayerBridge
@@ -37,6 +38,7 @@ import com.tsf.music.core.mindbeat.deferProfileRebuild
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.loadProfileSnapshot
+import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.CipherCacheDeps
 import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.core.network.NetworkState
@@ -45,16 +47,19 @@ import com.tsf.music.core.network.networkStateProvider
 import com.tsf.music.core.network.refreshNetworkKind
 import com.tsf.music.feature.core.library.MemoryTagsService
 import com.tsf.music.feature.core.player.BookmarkService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Real Android KV backend — SharedPreferences, not a test double. */
 class AndroidKeyValueStore(context: Context) : KeyValueStore {
@@ -74,6 +79,17 @@ private class AppCipherCacheDeps(private val kv: KeyValueStore) : CipherCacheDep
 /** Volatile kill-switch flag shared by the non-suspend seams (search/bridge). */
 class BrainFlag {
     @Volatile var disabled: Boolean = false
+}
+
+/**
+ * Single shared foreground/background source. `OwnershipCore` gives the
+ * foreground provider transitions only while `"active"`, and the headless
+ * service transitions otherwise; both read this one state.
+ */
+class AppStateSource {
+    private val ref = AtomicReference("background")
+    val current: String get() = ref.get()
+    fun set(state: String) { ref.set(state) }
 }
 
 /** The real audio stack over the Media3 engine + ledger bridge. */
@@ -127,10 +143,15 @@ object TsfContainer {
         val librarySource: AppLibrarySource,
         val crateSource: AppCrateSource,
         val scope: CoroutineScope,
+        val appStateSource: AppStateSource,
     ) {
         var brainDisabled: Boolean
             get() = brainFlag.disabled
             set(value) { brainFlag.disabled = value }
+
+        /** Shared foreground lifecycle state consumed by controller + service. */
+        val appState: String get() = appStateSource.current
+        fun setAppState(state: String) = appStateSource.set(state)
 
         fun now(): Long = System.currentTimeMillis()
 
@@ -155,6 +176,28 @@ object TsfContainer {
 
         private val warmLock = Mutex()
         private val warmed = AtomicBoolean(false)
+        private val profileRebuildMutex = Mutex()
+
+        /**
+         * Serialized deferred rebuild: every trigger (boot, finalized listen)
+         * re-reads the ledger at execution time, persists the snapshot and
+         * publishes it, so an older rebuild can never overwrite a newer one.
+         */
+        fun scheduleProfileRebuild() {
+            scope.launch {
+                try {
+                    profileRebuildMutex.withLock {
+                        deferProfileRebuild(ledgerStore, scope, now()) { rebuilt ->
+                            profile.value = rebuilt
+                        }.join()
+                    }
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    AudioLog.warn("container.profileRebuild", t)
+                }
+            }
+        }
 
         /**
          * Idempotent boot: ledger recovery + compaction, kill-switch hydrate,
@@ -171,9 +214,7 @@ object TsfContainer {
             }
             refreshNetworkKind(force = true)
             // Full rebuild runs off the boot path and persists the new snapshot.
-            deferProfileRebuild(ledgerStore, scope, now()) { rebuilt ->
-                profile.value = rebuilt
-            }
+            scheduleProfileRebuild()
         }
 
         /** A47 — real boot refresh with force=true (player setup seam). */
@@ -238,6 +279,8 @@ object TsfContainer {
 
         // ── Real audio stack: Media3 engine + ledger bridge + controller ──
         val catalog = AppCatalogApi()
+        val appStateSource = AppStateSource()
+        lateinit var runtime: Runtime
         fun liveSurfaceCtx(): SurfaceCtx = SurfaceCtx(
             api = catalog,
             profile = profile.value,
@@ -251,6 +294,12 @@ object TsfContainer {
             radioProvider = { seed, count -> buildRadioV2(liveSurfaceCtx(), seed, count) },
             legacyRadioProvider = { seed, count -> legacyRadio(catalog, seed, count) },
             shuffleProvider = { upcoming, _ -> buildShuffleRecs(liveSurfaceCtx(), upcoming) },
+            onListenFinalized = { record ->
+                runtime.pushListen(record)
+                bandit.observe(record)
+                bandit.scheduleFlushAsync()
+                runtime.scheduleProfileRebuild()
+            },
         )
         val engine = Media3AudioEngine(
             context = app,
@@ -272,7 +321,11 @@ object TsfContainer {
         )
         val serviceCore = PlaybackServiceCore(
             engine = engine,
-            deps = ServiceDeps(store = store, bridge = bridge),
+            deps = ServiceDeps(
+                store = store,
+                bridge = bridge,
+                appState = { appStateSource.current },
+            ),
         )
         val audio = AudioGraph(engine, bridge, controller, serviceCore, queueSaver)
 
@@ -303,7 +356,7 @@ object TsfContainer {
         val aiImageLoader = AppAiImageLoader()
         val genreImageLoader = AppGenreImageLoader()
 
-        val runtime = Runtime(
+        val runtimeRef = Runtime(
             appContext = app,
             store = store,
             content = content,
@@ -332,11 +385,29 @@ object TsfContainer {
             librarySource = librarySource,
             crateSource = crateSource,
             scope = scope,
+            appStateSource = appStateSource,
         )
-        homeSource.bind(runtime)
-        searchSource.bind(runtime)
-        crateSource.bind(runtime)
-        playback.bind(runtime)
+        runtime = runtimeRef
+        homeSource.bind(runtimeRef)
+        searchSource.bind(runtimeRef)
+        crateSource.bind(runtimeRef)
+        playback.bind(runtimeRef)
+
+        // #74 — engine active-track transitions feed the single owner in order.
+        val activeTransitions = Channel<Track?>(Channel.UNLIMITED)
+        engine.onActiveTrackChanged = { track -> activeTransitions.trySend(track) }
+        scope.launch {
+            for (track in activeTransitions) {
+                if (track == null || track.id.isEmpty()) continue
+                try {
+                    controller.handleActiveTrackChange(track, appStateSource.current)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    AudioLog.warn("container.activeTrack", t)
+                }
+            }
+        }
 
         // A33: hidden PO-token WebView host + bridge installed at app boot
         // (main thread only — WebView creation is a UI-thread operation).
@@ -344,8 +415,8 @@ object TsfContainer {
             installPoHost(app)
         }
 
-        instance = runtime
-        return runtime
+        instance = runtimeRef
+        return runtimeRef
     }
 
     private fun installPoHost(app: Context) {

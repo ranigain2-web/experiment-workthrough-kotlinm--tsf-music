@@ -1,17 +1,25 @@
 package com.tsf.music
 
+import com.tsf.music.core.database.MindbeatDb
 import com.tsf.music.core.mindbeat.AffinityEntry
 import com.tsf.music.core.mindbeat.Corrections
+import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.TrustKeys
 import com.tsf.music.core.mindbeat.artistAffinity
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.topArtists
+import com.tsf.music.core.model.ListenGrade
+import com.tsf.music.core.model.SourceSurface
+import com.tsf.music.core.model.Track
+import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.network.FetchFn
 import com.tsf.music.core.network.NetworkRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 
 /**
@@ -50,6 +59,30 @@ class AppPlaybackFeedbackTest {
 
     private suspend fun corrections(runtime: TsfContainer.Runtime): Corrections? =
         runtime.ledgerStore.getKV<Corrections>(TrustKeys.CORRECTIONS)
+
+    private fun feedbackTrack(id: String, artist: String): Track = Track(
+        id = id,
+        title = "Song $id",
+        artist = artist,
+        artwork = "https://art/$id.jpg",
+        duration = 200.0,
+        source = TrackSource.SAAVN,
+        artistId = "artist-$id",
+        saavnId = id,
+        streamUrl = "https://stream/$id/audio.mp4",
+        language = "hindi",
+        genre = "pop",
+        year = 2024,
+    )
+
+    private suspend fun awaitUntil(
+        timeoutMs: Long = 5_000L,
+        condition: suspend () -> Boolean,
+    ) {
+        withTimeout(timeoutMs) {
+            while (!condition()) delay(20L)
+        }
+    }
 
     @Test
     fun boostArtistNormalizesKeyWritesFactorTwoAndArtistAffinitySeesIt() = runBlocking {
@@ -136,5 +169,81 @@ class AppPlaybackFeedbackTest {
             assertTrue("missing ${name.lowercase()}: ${saved.mutedArtists}", name.lowercase() in saved.mutedArtists)
         }
         assertEquals(names.size, saved.mutedArtists.size)
+    }
+
+    @Test
+    fun realQueuePlaybackRecordsListenRecentsPlayCountSessionBanditAndProfile() = runBlocking {
+        val runtime = boot()
+        runtime.warmUp()
+        awaitUntil {
+            runtime.ledgerStore.getKV<TasteProfile>(TrustKeys.PROFILE_SNAPSHOT) != null
+        }
+        // The activity lifecycle sets the shared ownership state to active;
+        // with the app in the foreground the provider owns transitions.
+        runtime.setAppState("active")
+        assertEquals("active", runtime.appState)
+
+        val first = feedbackTrack("fb-1", "Artist One")
+        val second = feedbackTrack("fb-2", "Artist Two")
+        val played = runtime.audio.controller.playQueue(
+            listOf(first, second),
+            0,
+            SourceSurface.USER_PLAYLIST,
+        )
+        assertEquals(2, played)
+        awaitUntil {
+            runtime.audio.controller.ui.value.active?.id == "fb-1" &&
+                runtime.store.getPlayCounts()["fb-1"]?.count == 1 &&
+                runtime.store.getRecents().any { it.id == "fb-1" }
+        }
+        assertTrue(runtime.session.state.window.isEmpty())
+
+        // next() moves the real engine; the active-track callback finalizes
+        // track 1 (one graded listen row) and instruments track 2 once.
+        runtime.audio.controller.next()
+        awaitUntil {
+            runtime.audio.controller.ui.value.active?.id == "fb-2" &&
+                runtime.ledgerStore.getListens().any { it.trackId == "fb-1" } &&
+                runtime.profile.value.skipProfiles.containsKey("fb-1")
+        }
+
+        val listens = runtime.ledgerStore.getListens()
+        val finished = listens.single { it.trackId == "fb-1" }
+        assertEquals(ListenGrade.INSTANT_REJECT, finished.grade)
+        assertEquals("fb-1", finished.trackId)
+        assertEquals(listOf("fb-2", "fb-1"), runtime.store.getRecents().take(2).map { it.id })
+        assertEquals(1, runtime.store.getPlayCounts()["fb-1"]?.count)
+        assertEquals(1, runtime.store.getPlayCounts()["fb-2"]?.count)
+
+        // Session brain received the finalized listen; the readout reflects it.
+        assertEquals(1, runtime.session.state.window.size)
+        assertEquals("fb-1", runtime.session.state.window.single().trackId)
+        val readout = runtime.playback.sessionReadout()
+        assertEquals(1, readout.listens)
+        assertEquals("WARMUP", readout.vibe)
+
+        // Bandit observed the finalized record (negative evidence -> beta bump)
+        // and the serialized profile rebuild persisted the learned skip profile.
+        val trackArm = runtime.bandit.trackArm("fb-1")
+        assertTrue(trackArm != null && trackArm.beta > 1.0)
+        val artistArm = runtime.bandit.artistArm("Artist One")
+        assertTrue(artistArm != null && artistArm.beta > 1.0)
+        // scheduleFlushAsync persists the observed arms after the debounce;
+        // a reopened production database reads them back through its codec.
+        val verifyDb = MindbeatDb(File(runtime.appContext.filesDir, "mindbeat.db").absolutePath)
+        try {
+            val persistedKv = SqliteBanditKV(verifyDb)
+            awaitUntil(timeoutMs = 7_000L) {
+                val persisted = persistedKv.get("banditArms")
+                (persisted?.get("t:fb-1")?.beta ?: 0.0) > 1.0 &&
+                    (persisted?.get("a:artist one")?.beta ?: 0.0) > 1.0
+            }
+        } finally {
+            verifyDb.close()
+        }
+        val snapshot = runtime.ledgerStore.getKV<TasteProfile>(TrustKeys.PROFILE_SNAPSHOT)
+        assertTrue(snapshot != null && snapshot.skipProfiles.containsKey("fb-1"))
+        // Still one open listen (track 2) and exactly one finalized backing row.
+        assertEquals(1, runtime.ledgerStore.getListens().size)
     }
 }

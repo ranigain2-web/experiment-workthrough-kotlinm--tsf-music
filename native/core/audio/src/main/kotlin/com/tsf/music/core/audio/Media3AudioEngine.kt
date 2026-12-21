@@ -105,6 +105,9 @@ class Media3AudioEngine(
 
     var onPlaybackError: (() -> Unit)? = null
     var onQueueEnded: (() -> Unit)? = null
+    /** Real engine active-track transitions (null when the queue/active row clears). */
+    var onActiveTrackChanged: ((Track?) -> Unit)? = null
+    private var lastNotifiedActiveId: String? = null
 
     private val watchRunnable = object : Runnable {
         override fun run() {
@@ -169,7 +172,23 @@ class Media3AudioEngine(
             if (idx >= 0 && idx != activeIndex) {
                 activeIndex = idx
                 VolumeBus.clearFadeFactor("crossfade")
+                notifyActiveTrackChanged()
             }
+        }
+    }
+
+    /** Emit one callback per real active-track identity change (never duplicates). */
+    private fun notifyActiveTrackChanged() {
+        val track = activeIndex?.let { queue.getOrNull(it) }
+        val id = track?.id
+        if (id == lastNotifiedActiveId) return
+        lastNotifiedActiveId = id
+        try {
+            onActiveTrackChanged?.invoke(track)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("audio.engine.activeChanged", t)
         }
     }
 
@@ -279,6 +298,7 @@ class Media3AudioEngine(
         playerA.playbackParameters = defaultParams
         playerB.playbackParameters = defaultParams
         VolumeBus.clearFadeFactor("crossfade")
+        notifyActiveTrackChanged()
     }
 
     override suspend fun add(tracks: List<Track>, at: Int?) = onMainSuspend {
@@ -324,6 +344,7 @@ class Media3AudioEngine(
             wantPlaying = false
             player.stop()
         }
+        notifyActiveTrackChanged()
     }
 
     override suspend fun skipTo(index: Int, positionMs: Long) = onMainSuspend {
@@ -335,6 +356,7 @@ class Media3AudioEngine(
         val items = mediaItemsOf(queue)
         if (items.isEmpty()) {
             activeIndex = index
+            notifyActiveTrackChanged()
             return
         }
         val target = queue.getOrNull(index)?.id?.let { id -> items.indexOfFirst { it.mediaId == id } }
@@ -352,6 +374,7 @@ class Media3AudioEngine(
         VolumeBus.clearFadeFactor("crossfade")
         applyCurrentVolumes()
         if (wantPlaying) startWatch()
+        notifyActiveTrackChanged()
     }
 
     override suspend fun skipToNext() = onMainSuspend { skipToNextMain() }
@@ -417,6 +440,7 @@ class Media3AudioEngine(
         player.playWhenReady = true
         applyCurrentVolumes()
         startWatch()
+        notifyActiveTrackChanged()
     }
 
     override suspend fun pause() = onMainSuspend { pauseMain() }
@@ -589,6 +613,7 @@ class Media3AudioEngine(
             fresh.addListener(l)
         }
         applyCurrentVolumes()
+        notifyActiveTrackChanged()
         val timeline: Timeline = fresh.currentTimeline
         for (l in oldListeners) {
             l.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)

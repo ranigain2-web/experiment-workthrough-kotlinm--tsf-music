@@ -1,6 +1,7 @@
 package com.tsf.music.core.audio
 
 import com.tsf.music.core.mindbeat.EventLedger
+import com.tsf.music.core.mindbeat.ListenRecord
 import com.tsf.music.core.mindbeat.TrackBrief
 import com.tsf.music.core.mindbeat.TrackStartMeta
 import com.tsf.music.core.mindbeat.lookupBakedFeatures
@@ -80,6 +81,7 @@ class EventLedgerPlayerBridge(
     private val radioProvider: suspend (Track, Int) -> List<Track> = { _, _ -> emptyList() },
     private val legacyRadioProvider: suspend (Track, Int) -> List<Track> = { _, _ -> emptyList() },
     private val shuffleProvider: suspend (List<Track>, Track?) -> List<Track> = { _, _ -> emptyList() },
+    private val onListenFinalized: suspend (ListenRecord) -> Unit = {},
 ) : PlayerMindbeatBridge {
     override fun markPendingSkip() {
         ledger.markPendingSkip()
@@ -108,7 +110,8 @@ class EventLedgerPlayerBridge(
     }
 
     override suspend fun trackFinished(userInitiated: Boolean, cause: String) {
-        ledger.finalizeTrack(userInitiated, cause)
+        val record = ledger.finalizeTrack(userInitiated, cause) ?: return
+        onListenFinalized(record)
     }
 
     override suspend fun liked(track: Track, surface: SourceSurface) {

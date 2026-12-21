@@ -33,4 +33,16 @@ class MainActivity : ComponentActivity() {
         // F32: [TSF-PERF] cold-start marker (lab latency metric).
         PerfMark.event("cold-start", "${SystemClock.elapsedRealtime() - bootAtMs}ms")
     }
+
+    override fun onStart() {
+        super.onStart()
+        // Shared ownership source: foreground provider owns track transitions
+        // only while the activity is visible; the service owns them otherwise.
+        TsfContainer.get().setAppState("active")
+    }
+
+    override fun onStop() {
+        TsfContainer.get().setAppState("background")
+        super.onStop()
+    }
 }
