@@ -1,0 +1,132 @@
+name: OpenCode Autonomous Kotlin Builder
+
+# Thin wrapper kept on `native-kotlin-compose` (manual workflow_dispatch only —
+# the legacy 8x/day watchdog cron was retired in favor of the 5-runner
+# Orchestrator + Workers + Tester factory).
+# All runner logic lives in `.github/scripts/run_opencode_builder.sh` on
+# `native-kotlin-compose` so updates take effect without touching `main`.
+#
+# Optional Repo Secrets (Settings -> Secrets and variables -> Actions -> Secrets):
+#   - CHAIN_DISPATCH_TOKEN : Fine-grained PAT (Actions: Read & Write on this repo)
+#                            enables immediate 24/7 run-to-run chaining.
+#                            If omitted, gracefully falls back to the 3-hour cron.
+#
+# Optional Repo Variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   - MAX_CHAIN            : Max consecutive chained runs (default: 10)
+#   - CRITIC_EVERY_N       : Run Brutal Critic QA mode every Nth chained run (default: 4)
+#   - BUILDER_PAUSED       : Set to "true" for an instant 1-click kill-switch (default: false)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'OpenCode model selector (provider/model#variant)'
+        required: false
+        default: 'opencode/deepseek-v4.1-flash-free#max'
+      budget_minutes:
+        description: 'OpenCode time budget in minutes (default 110)'
+        required: false
+        default: '110'
+      mode:
+        description: 'Execution mode: auto, build, or critic'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - build
+          - critic
+      chain_depth:
+        description: 'Internal chain counter (leave 0 for manual runs)'
+        required: false
+        default: '0'
+      extra_instruction:
+        description: 'Optional extra focus for this run'
+        required: false
+        default: ''
+      force_run:
+        description: 'Bypass 2-strike breaker / pause flag if true'
+        required: false
+        default: 'false'
+  # Legacy 8x/day watchdog cron retired: the 5-runner factory
+  # (orchestrator + workers + tester) now owns all scheduled cadences.
+
+concurrency:
+  group: opencode-kotlin-builder
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  build-wave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 135
+
+    steps:
+      - name: Checkout native-kotlin-compose
+        uses: actions/checkout@v4
+        with:
+          ref: native-kotlin-compose
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "tsf-opencode-bot"
+          git config user.email "tsf-opencode-bot@users.noreply.github.com"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Install OpenCode v2 CLI
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+          opencode --version
+
+      - name: Run 24/7 OpenCode Factory (Builder / Critic + Gradle Gate + Auto-Chain)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHAIN_DISPATCH_TOKEN: ${{ secrets.CHAIN_DISPATCH_TOKEN }}
+          MAX_CHAIN_VAR: ${{ vars.MAX_CHAIN || '10' }}
+          CRITIC_EVERY_N_VAR: ${{ vars.CRITIC_EVERY_N || '4' }}
+          BUILDER_PAUSED_VAR: ${{ vars.BUILDER_PAUSED || 'false' }}
+          OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#max' }}
+          OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '110' }}
+          RUN_MODE_INPUT: ${{ github.event.inputs.mode || 'auto' }}
+          CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
+          EXTRA_INSTRUCTION_INPUT: ${{ github.event.inputs.extra_instruction }}
+          FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
+        run: |
+          chmod +x .github/scripts/run_opencode_builder.sh
+          bash .github/scripts/run_opencode_builder.sh
+
+      - name: Upload gzipped run logs (auto-pruned to latest 3 runs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-run-${{ github.run_id }}
+          retention-days: 3
+          path: |
+            /tmp/artifact-bundle/logs-${{ github.run_id }}.tar.gz
+            /tmp/artifact-bundle/HANDOFF.md
+            /tmp/artifact-bundle/WHATS_NOT_BUILT.md
+          if-no-files-found: ignore

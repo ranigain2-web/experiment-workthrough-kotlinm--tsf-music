@@ -13,6 +13,20 @@ on:
         required: false
         default: 45
         type: number
+      drain_level:
+        description: 'Issue-drain horizon: P0, P1, or P2 (P2 drains P2-gaps too)'
+        required: false
+        default: P2
+        type: choice
+        options:
+          - P0
+          - P1
+          - P2
+      force_run:
+        description: Bypass the clean QA auto-stop
+        required: false
+        default: false
+        type: boolean
   schedule:
     - cron: "45 */4 * * *"
 
@@ -70,6 +84,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPENCODE_MODEL_INPUT: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '45' }}
+          DRAIN_LEVEL_INPUT: ${{ github.event.inputs.drain_level || 'P2' }}
+          FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
         run: bash .github/scripts/run_tester.sh
 
       - name: Run Compose UI tests on headless API 36 emulator

@@ -23,6 +23,15 @@ on:
         required: false
         default: 0
         type: number
+      drain_level:
+        description: 'Issue-drain horizon: P0, P1, or P2 (P2 drains P2-gaps too)'
+        required: false
+        default: P2
+        type: choice
+        options:
+          - P0
+          - P1
+          - P2
   schedule:
     - cron: "05 */2 * * *"
 
@@ -82,6 +91,7 @@ jobs:
           OPENCODE_BUDGET_MINUTES: ${{ github.event.inputs.budget_minutes || '105' }}
           CHAIN_DEPTH_INPUT: ${{ github.event.inputs.chain_depth || '0' }}
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run || 'false' }}
+          DRAIN_LEVEL_INPUT: ${{ github.event.inputs.drain_level || 'P2' }}
           BUILDER_PAUSED_VAR: ${{ vars.BUILDER_PAUSED || 'false' }}
           MAX_CHAIN_VAR: ${{ vars.MAX_CHAIN || '8' }}
           CHAIN_DISPATCH_TOKEN: ${{ secrets.CHAIN_DISPATCH_TOKEN }}
