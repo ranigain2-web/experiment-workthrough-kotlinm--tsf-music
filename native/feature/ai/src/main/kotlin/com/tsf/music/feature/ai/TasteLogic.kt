@@ -52,10 +52,17 @@ internal suspend fun tasteActionSafely(action: suspend () -> Unit): Boolean = tr
     false
 }
 
+/** Resolved blend result: rows actually added plus whether the resolution time budget cut it short. */
+data class BlendOutcome(val added: Int, val partial: Boolean = false)
+
 /** Resolver seam for a friend's blend — a stable contract, never a shipped fake. */
 fun interface BlendResolver {
     /** Tracks actually resolved, or null on failure. Never a candidate count. */
     fun resolve(artistNames: List<String>): Int?
+
+    /** Extended result carrying the TS time-partial flag; defaults to a complete resolve(). */
+    fun resolveOutcome(artistNames: List<String>): BlendOutcome? =
+        resolve(artistNames)?.let { BlendOutcome(it, partial = false) }
 }
 
 /** Side-effect descriptions the screen renders; no hidden channel, no fabrication. */
@@ -106,21 +113,25 @@ class TasteController(
         }
     }
 
-    fun createBlend(pastedCode: String): TasteEffect {
+    fun createBlend(pastedCode: String): TasteEffect = try {
         if (pastedCode.isBlank()) return TasteEffect.None
         if (dnaCode() == null) {
             return TasteEffect.Toast("YOUR DNA IS TOO YOUNG TO BLEND — LISTEN A LITTLE FIRST")
         }
-        val theirs = decodeTasteDna(pastedCode) ?: return TasteEffect.Toast("COULDN'T READ THAT CODE — ASK FOR A FRESH ONE")
+        val theirs = decodeTasteDna(pastedCode)
+            ?: return TasteEffect.Toast("COULDN'T READ THAT CODE — ASK FOR A FRESH ONE")
         val blend = computeBlend(buildTasteDna(profile, now), theirs)
-        val names = (blend.shared.map { it.n } + blend.bridge.map { it.n }).distinct()
+        val names = blend.shared.map { it.n } + blend.bridge.map { it.n }
         if (names.isEmpty()) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
-        val added = resolver.resolve(names)
+        val outcome = resolver.resolveOutcome(names)
             ?: return TasteEffect.Toast("COULD NOT SAVE THE BLEND — TRY AGAIN")
-        if (added <= 0) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
-        val partial = blend.bridge.size > TasteDnaConfig.BRIDGE_PER_SIDE
-        val suffix = if (partial) " · PARTIAL (TIME)" else ""
-        return TasteEffect.Toast("BLEND CREATED · $added SONGS · ${blend.shared.size} SHARED$suffix")
+        if (outcome.added <= 0) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
+        val suffix = if (outcome.partial) " · PARTIAL (TIME)" else ""
+        TasteEffect.Toast("BLEND CREATED · ${outcome.added} SONGS · ${blend.shared.size} SHARED$suffix")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        TasteEffect.Toast("BLEND FAILED — TRY AGAIN")
     }
 
     fun exportJson(): TasteEffect = TasteEffect.Exported(
@@ -143,21 +154,24 @@ class TasteController(
     }
 
     fun boostArtist(name: String): TasteEffect {
-        profile.corrections.boosts[name.trim().lowercase(Locale.ROOT)] = 2.0 // ×2 boost (C15)
-        return TasteEffect.Toast("${titleCaseDisplay(name)} boosted")
+        profile.corrections.boosts[artistKey(name)] = 2.0 // ×2 boost (C15)
+        return TasteEffect.Toast("${titleCaseDisplay(name.trim())} boosted")
     }
 
     fun setMuted(name: String, muted: Boolean): TasteEffect {
+        val key = artistKey(name)
         val stored = profile.corrections.mutedArtists
         if (muted) {
-            if (name !in stored) stored.add(name)
+            if (key !in stored) stored.add(key)
         } else {
-            stored.remove(name)
+            stored.remove(key)
         }
-        return TasteEffect.Toast("${titleCaseDisplay(name)} ${if (muted) "muted" else "un-muted"}")
+        return TasteEffect.Toast("${titleCaseDisplay(name.trim())} ${if (muted) "muted" else "un-muted"}")
     }
 
-    fun isMuted(name: String): Boolean = name in profile.corrections.mutedArtists
+    fun isMuted(name: String): Boolean = artistKey(name) in profile.corrections.mutedArtists
+
+    private fun artistKey(name: String): String = name.trim().lowercase(Locale.ROOT)
 
     fun reset(): TasteEffect {
         profile = emptyProfile(now)
