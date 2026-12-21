@@ -1716,3 +1716,83 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     seams and app Suspense to `PulseScreenSkeleton`; no further identified
     in-lane behavioral drift in `HomeScreen` after this slice. No push
     performed (runner owns publication).
+
+- 2026-12-21T02:59Z — **Twenty-seventh slice — F18 Search editorial UI parity
+  against `src/screens/SearchScreen.tsx` (Red→Green proven; local
+  checkpoint).**
+  - **Contract extensions (all defaulted / source compatible):**
+    `SearchSuggestion` gained `subtitle`, `image`, `isArtist`;
+    `SearchOutcome` gained `vibeChips`, `partialTitle`, `corrected`,
+    `relaxedQuery`, `noteHits`; added `SearchNoteSource { TAG, STORY }` and
+    `SearchNoteHit(snippet, recordingKey, source)`. Added defaulted
+    `SearchScreen(onGoAI = {}, onNoteClick = {})`. Existing `notes:
+    List<String>` still maps to TAG rows. `SearchSourceFilter` enum literals
+    (`ALL/SAAVN/ITUNES/YOUTUBE`) remain pinned by `ComponentsPureTest`.
+  - **UI parity implemented in `SearchScreen.kt`:** `THE INDEX` masthead as
+    34sp OutlineText (`-0.2` tracking / 36 lineHeight) + 7dp orange edition
+    dot + `TYPO-TOLERANT · LYRIC-VERIFIED · SIX-STAGE ENGINE`; mode row
+    above the 48dp hard-shadow field (orange shadow on focus, monoBold 11.5,
+    4dp ink offset, exact placeholder `TYPE A SONG, ARTIST, OR A LINE YOU
+    REMEMBER`); source filter row hidden while browsing; recent-search
+    FlowRow + clear; 18 numbered paper genre cards (1.45 aspect, 1.5dp ink
+    border, display 13 label, 7.5/11 hint) with search-on-tap; Counting House
+    chart chips; acid `MINDBEAT WIRE` banner (`TYPE A VIBE · GET 25 SONGS`,
+    invokes `onGoAI`) and centered colophon; suggestion rail rows now use
+    shared `search-suggest-row` tags with 34dp bordered art/icon, uppercase
+    title/subtitle, acid `BEST GUESS` badge (`search-suggest-topquery`) and
+    arrow for non-top rows, plus TS's always-present `YOUR RECENT SEARCHES`
+    header when recents exist with filtered rows (≤3); centered orange
+    loading spinner + monoBold 10 `SEARCHING THE STACKS…`; dashed 2dp `ink40`
+    zero card (`NOT IN THE STACKS` display 17, honest copy 10.5/16/0.3,
+    `DID YOU MEAN` label/chips only for ≥3-char queries, `TRY YOUTUBE`
+    honest source switch and `FILE THE VIBE` invoking `onGoAI`); orange
+    `📝 YOUR NOTES` section with TAG/STORY badge, snippet, key (`| → ·`) and
+    note-click callback; partial-artist note (border 1.5, lineHeight 15,
+    artist chips execute `${partialTitle ?: query} ${artist}`); rescue /
+    degraded / relaxed notes + corrected `DID YOU MEAN “…”` tap-to-search
+    chip (debounced search); `N VERIFIED` ink/acid tag + `FOR “QUERY”`;
+    top-result `Brutal` card (92dp Artwork, uppercase display 17 title,
+    source chip `SONG/PREVIEW/YT SONG/YT VIDEO`, uppercase artist, lyric or
+    reason chip, 44dp ink play FAB), `SONGS` rule label, remaining rows via
+    `SongRow` index-preserving with playback env EQ state; bottom probe 480px
+    wired through `snapshotFlow(scrollState)` while retaining the legacy
+    manual `LOAD MORE` contract chip and honest `END OF RESULTS`.
+  - **Tests (8 new in `SearchScreenTest.kt`, existing assertions updated to
+    TS literals/testIDs):** chrome/browse/wire/colophon, loading + suggestion
+    rail/recent rows, top-result hero artwork 92 + FAB 44 + type chip,
+    rescue/partial flow, VIBE chips + corrected note + notes, zero-state
+    dashed copy/actions/AI, rich STORY/TAG note key/click + recent-rail
+    header, bottom-probe 480 law. Red proof: first targeted run after adding
+    parity tests failed on missing `onGoAI`/style/field contract and old
+    literals; after implementation targeted Search suite green (15 tests).
+    Rich-notes Red proof: compile failed on unresolved
+    `SearchNoteHit`/`SearchNoteSource`/`noteHits`/`onNoteClick`; targeted
+    green after implementation → 16 tests passed. Full lane suite green.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **246 tests**, 0 failed, 0 errors,
+      0 skipped; final targeted Search suite 16/16).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**958 passed / 958
+      total**, 0 failed, 0 errors, 0 skipped, 135 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,438,030 bytes).
+  - **Residual / out-of-lane blockers:** TS renders two source choices
+    (`CATALOG`/`YOUTUBE`) while the Kotlin contract keeps four pinned filter
+    values and testIDs (`ALL/SAAVN/ITUNES/YOUTUBE`); TS plan-driven
+    did-you-mean corrections remain suggestion-derived here; TS deep engine
+    behaviors (uncontrolled stable-field throttle, AbortController
+    generation/seatbelt final paint/page-2 composition/LRCLIB float/prefetch
+    LRU, async storage recents/notes FTS, data-saver colophon) stay behind
+    the `PulseSearchSource` seam and existing contract tests; `SearchScreen`
+    still has no `:app` call site. All earlier residuals remain: integration
+    providers for TrackMenu persistence/radio, `lookupArtistPhoto`,
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()`/queue-sheet
+    settings/`visualizerFeatures`; Player share capture host/
+    `PulseImageLoader.RenderSettled`; `applyMetaOverride`/`armFlight` wiring;
+    `PseudoVisualizer` D28 real-FFT wave; F7/F10/F29 `:app` wiring/F30/F32
+    `:app`/integration-level.
+  - **Next bounded task:** continue the screen parity audit with the next
+    smallest coherent slice — LibraryScreen against
+    `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
+    or Playlist/Collection if Library has no remaining visual drift. No push
+    performed (runner owns publication).
