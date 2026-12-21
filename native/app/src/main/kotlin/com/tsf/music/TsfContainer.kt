@@ -38,6 +38,7 @@ import com.tsf.music.core.mindbeat.deferProfileRebuild
 import com.tsf.music.core.mindbeat.emptyProfile
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.loadProfileSnapshot
+import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.CipherCacheDeps
 import com.tsf.music.core.network.NetworkRuntime
@@ -174,8 +175,37 @@ object TsfContainer {
             session = session.state,
             now = now(),
             listens = listens,
+            banditArms = bandit.snapshot(),
+            onExposure = { trackId, surface, rank, exploration ->
+                recordExposure(trackId, surface, rank, exploration)
+            },
             disabled = brainFlag.disabled,
         )
+
+        /** Surface context over the ledger's last 7 days (radio/shuffle dedup). */
+        suspend fun surfaceCtx7d(): SurfaceCtx = surfaceCtx(listens = ledger.getListens(7))
+
+        /**
+         * REC_EXPOSURE is a fire-and-forget ledger write from the synchronous
+         * surface callback. Scope it to the runtime and let the ledger's write
+         * chain serialize the append.
+         */
+        private fun recordExposure(
+            trackId: String,
+            surface: SourceSurface,
+            rank: Int,
+            exploration: Boolean,
+        ) {
+            scope.launch {
+                try {
+                    ledger.recExposed(trackId, surface, rank, exploration)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    AudioLog.warn("container.recExposure", t)
+                }
+            }
+        }
 
         private val warmLock = Mutex()
         private val warmed = AtomicBoolean(false)
@@ -313,19 +343,11 @@ object TsfContainer {
         val catalog = AppCatalogApi()
         val appStateSource = AppStateSource()
         lateinit var runtime: Runtime
-        fun liveSurfaceCtx(): SurfaceCtx = SurfaceCtx(
-            api = catalog,
-            profile = profile.value,
-            session = session.state,
-            now = System.currentTimeMillis(),
-            listens = emptyList(),
-            disabled = brainFlag.disabled,
-        )
         val bridge = EventLedgerPlayerBridge(
             ledger = ledger,
-            radioProvider = { seed, count -> buildRadioV2(liveSurfaceCtx(), seed, count) },
+            radioProvider = { seed, count -> buildRadioV2(runtime.surfaceCtx7d(), seed, count) },
             legacyRadioProvider = { seed, count -> legacyRadio(catalog, seed, count) },
-            shuffleProvider = { upcoming, _ -> buildShuffleRecs(liveSurfaceCtx(), upcoming) },
+            shuffleProvider = { upcoming, _ -> buildShuffleRecs(runtime.surfaceCtx7d(), upcoming) },
             onListenFinalized = { record ->
                 runtime.pushListen(record)
                 bandit.observe(record)
@@ -346,7 +368,7 @@ object TsfContainer {
                 loadPersistedQueue = { restorePersistedQueue(kv) },
                 getDownloadIndex = { store.getDownloadIndex() },
                 onQueueChanged = { queue, activeId -> queueSaver.save(queue, activeId) },
-                recommendations = { upcoming, _ -> buildShuffleRecs(liveSurfaceCtx(), upcoming) },
+                recommendations = { upcoming, _ -> buildShuffleRecs(runtime.surfaceCtx7d(), upcoming) },
                 perfMark = { event -> PerfMark.event(event) },
             ),
             scope = scope,

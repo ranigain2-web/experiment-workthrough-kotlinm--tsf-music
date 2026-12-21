@@ -1,0 +1,187 @@
+package com.tsf.music
+
+import com.tsf.music.core.mindbeat.ListenRecord
+import com.tsf.music.core.mindbeat.trackArmKey
+import com.tsf.music.core.model.EventType
+import com.tsf.music.core.model.ListenGrade
+import com.tsf.music.core.model.SourceSurface
+import com.tsf.music.core.model.Track
+import com.tsf.music.core.model.TrackSource
+import com.tsf.music.core.network.FetchFn
+import com.tsf.music.core.network.FetchResponse
+import com.tsf.music.core.network.NetworkRuntime
+import com.tsf.music.feature.core.contracts.PulseRadioOutcome
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.IOException
+
+/**
+ * Production MINDBEAT surface wiring (#81/#82):
+ * - both production SurfaceCtx builders carry bandit arms + onExposure;
+ * - hard vetoed arms exclude their track on real radio/shuffle calls;
+ * - REC_EXPOSURE rows are persisted through the real EventLedger;
+ * - the 7-day listen window reaches radio/shuffle for cross-session dedup.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33])
+class AppMindbeatSurfaceWiringTest {
+
+    // DES-ECB("38346591") of https://cdn.example.com/song_96.mp4
+    private val encryptedUrl = "ID2ieOjCrwdZ1xQ7dJUnHIRTnJ7wtrF84nWBwalU1hKD8xWi/2ivew=="
+
+    private fun row(id: String, title: String, artist: String): String =
+        """{"id":"$id","title":"$title","image":"https://cdn/150x150.jpg",""" +
+            """"encrypted_media_url":"$encryptedUrl","duration":"200",""" +
+            """"more_info":{"artistMap":{"primary_artists":[{"name":"$artist","id":"artist-$id"}]}}}"""
+
+    private fun catalogBody(): String = """
+        {"results":[
+            ${row("veto1", "Veto Song", "Artist A")},
+            ${row("old1", "Old Song", "Artist A")},
+            ${row("allowed1", "Allowed Song", "Artist A")}
+        ]}
+    """.trimIndent()
+
+    @Before
+    fun setUp() {
+        NetworkRuntime.fetchImpl = FetchFn { _, _, _ -> FetchResponse(200, catalogBody()) }
+    }
+
+    @After
+    fun tearDown() {
+        TsfContainer.resetForTests()
+        NetworkRuntime.fetchImpl = null
+    }
+
+    private fun boot(): TsfContainer.Runtime {
+        val runtime = TsfContainer.init(RuntimeEnvironment.getApplication())
+        runBlocking { runtime.warmUp() }
+        return runtime
+    }
+
+    private fun seedTrack(id: String, artist: String = "Artist A", title: String = "Seed"): Track =
+        Track(
+            id = id,
+            title = title,
+            artist = artist,
+            artwork = "https://art/$id.jpg",
+            duration = 200.0,
+            source = TrackSource.SAAVN,
+            artistId = "artist-seed",
+            saavnId = id,
+            streamUrl = "https://stream/$id/audio.mp4",
+        )
+
+    private suspend fun seedOldListen(runtime: TsfContainer.Runtime, trackId: String, now: Long) {
+        // 3 days ago: outside the <24h radio exclusion, inside the 7d blocklist.
+        runtime.ledgerStore.appendListen(
+            ListenRecord(
+                trackId = trackId,
+                artistId = "artist-old",
+                artist = "Artist A",
+                title = "Old Song",
+                energy = 0.5,
+                valence = 0.5,
+                sessionId = "session-old",
+                surface = SourceSurface.RADIO,
+                startedTs = now - 3L * 86_400_000L,
+                listenedMs = 200_000.0,
+                durationMs = 200_000.0,
+                completionRatio = 1.0,
+                grade = ListenGrade.COMPLETED,
+                wasRecommended = false,
+                explorationSlot = false,
+            ),
+        )
+    }
+
+    private suspend fun awaitUntil(timeoutMs: Long = 5_000L, condition: suspend () -> Boolean) {
+        withTimeout(timeoutMs) {
+            while (!condition()) delay(20L)
+        }
+    }
+
+    @Test
+    fun productionSurfaceCtxCarriesBanditArmsExposuresAndSevenDayListens() = runBlocking {
+        val runtime = boot()
+        val now = System.currentTimeMillis()
+        seedOldListen(runtime, "saavn-old1", now)
+        // A hard-vetoed track arm: >75% reject rate with >=3 net evidence.
+        runtime.bandit.bumpExternal(trackArmKey("saavn-veto1"), 0.0, 20.0)
+
+        val ctx = runtime.surfaceCtx()
+        assertNotNull("production SurfaceCtx must carry bandit arms", ctx.banditArms)
+        assertNotNull("production SurfaceCtx must carry onExposure", ctx.onExposure)
+        assertTrue(ctx.banditArms!!.containsKey(trackArmKey("saavn-veto1")))
+
+        // Both production bridge providers use the real context builder.
+        val radioSeed = seedTrack("seed-radio", "Seed Singer")
+        val radioPicks = runtime.audio.bridge.radio(radioSeed, 12)
+        assertTrue("radio must serve a non-vetoed candidate: ${radioPicks.map { it.id }}", radioPicks.any { it.id == "saavn-allowed1" })
+        assertFalse("radio must exclude vetoed arm", radioPicks.any { it.id == "saavn-veto1" })
+        assertFalse("radio must exclude 7d listen", radioPicks.any { it.id == "saavn-old1" })
+
+        awaitUntil {
+            runtime.ledgerStore.getEvents().any {
+                it.type == EventType.REC_EXPOSURE &&
+                    it.trackId == "saavn-allowed1" &&
+                    it.surface == SourceSurface.RADIO
+            }
+        }
+
+        val shufflePicks = runtime.audio.bridge.shuffleRecs(
+            listOf(seedTrack("seed-a", "Seed Singer"), seedTrack("seed-b", "Other Singer")),
+            null,
+        )
+        assertTrue(
+            "shuffle must serve a non-vetoed candidate: ${shufflePicks.map { it.id }}",
+            shufflePicks.any { it.id == "saavn-allowed1" },
+        )
+        assertFalse("shuffle must exclude vetoed arm", shufflePicks.any { it.id == "saavn-veto1" })
+        assertFalse("shuffle must exclude 7d listen", shufflePicks.any { it.id == "saavn-old1" })
+
+        awaitUntil {
+            runtime.ledgerStore.getEvents().any {
+                it.type == EventType.REC_EXPOSURE &&
+                    it.trackId == "saavn-allowed1" &&
+                    it.surface == SourceSurface.SMART_SHUFFLE
+            }
+        }
+    }
+
+    @Test
+    fun playbackEnvStartRadioUsesProductionCtxWithVetoAndSevenDayDedupe() = runBlocking {
+        val runtime = boot()
+        val now = System.currentTimeMillis()
+        seedOldListen(runtime, "saavn-old1", now)
+        runtime.bandit.bumpExternal(trackArmKey("saavn-veto1"), 0.0, 20.0)
+
+        val outcome = runtime.playback.startRadio(seedTrack("seed-app", "Seed Singer"))
+        assertTrue("startRadio must queue recommendations: $outcome", outcome is PulseRadioOutcome.Queued)
+        val queuedIds = runtime.audio.controller.ui.value.queue.map { it.id }
+        assertTrue("radio queue should include the eligible track: $queuedIds", "saavn-allowed1" in queuedIds)
+        assertFalse("radio queue must not include vetoed track", "saavn-veto1" in queuedIds)
+        assertFalse("radio queue must not include a 7d listen", "saavn-old1" in queuedIds)
+        assertEquals(1, queuedIds.count { it == "saavn-allowed1" })
+
+        awaitUntil {
+            runtime.ledgerStore.getEvents().any {
+                it.type == EventType.REC_EXPOSURE &&
+                    it.trackId == "saavn-allowed1" &&
+                    it.surface == SourceSurface.RADIO
+            }
+        }
+    }
+}

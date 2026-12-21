@@ -417,7 +417,7 @@ class AppPlaybackEnv(
         val rt = runtimeRef ?: return PulseRadioOutcome.NoSongs
         if (brainFlag.disabled) return PulseRadioOutcome.NoSongs
         val primary = try {
-            buildRadioV2(rt.surfaceCtx(), track, 12)
+            buildRadioV2(rt.surfaceCtx7d(), track, 12)
         } catch (t: Throwable) {
             com.tsf.music.core.network.NetworkRuntime.bestEffortFailure("env.radio.v2", t)
             emptyList()
