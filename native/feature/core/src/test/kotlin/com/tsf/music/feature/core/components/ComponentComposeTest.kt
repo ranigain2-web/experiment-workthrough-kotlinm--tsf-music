@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -397,8 +398,99 @@ class ComponentComposeTest : PulseComposeBase() {
         settle()
         compose.onNodeWithText("!", useUnmergedTree = true).assertExists()
         controller.hide()
-        settle()
+        advance(ToastSpec.HIDE_MS + 50)
         compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun F25_toastHost_keepsSnapshotDuringExitAndReplacementCancelsExit() {
+        val controller = ToastController()
+        setPulseContent { ToastHost(controller) }
+        compose.runOnIdle { controller.show("FADING OUT", "heart", 5_000L) }
+        settle()
+        advance(400)
+        compose.onNodeWithText("FADING OUT", useUnmergedTree = true).assertExists()
+
+        // Explicit hide starts the 220ms exit, but the row must stay rendered
+        // with the last toast snapshot while the pill fades/slides out.
+        compose.runOnIdle { controller.hide() }
+        settle()
+        assertNull(controller.current)
+        advance(100)
+        compose.onNodeWithTag("pulse-toast", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("FADING OUT", useUnmergedTree = true).assertExists()
+
+        // A replacement toast during the exit cancels the pending clear.
+        compose.runOnIdle { controller.show("REPLACEMENT", "alert-outline", 5_000L) }
+        settle()
+        compose.onNodeWithText("REPLACEMENT", useUnmergedTree = true).assertExists()
+        advance(ToastSpec.HIDE_MS + 50)
+        compose.onNodeWithText("REPLACEMENT", useUnmergedTree = true).assertExists()
+
+        // Auto-dismiss keeps the same mid-exit snapshot, then clears the row
+        // only after the exit completes.
+        compose.runOnIdle { controller.show("AUTO FADE", "heart", 600L) }
+        settle()
+        advance(600)
+        assertNull(controller.current)
+        advance(100)
+        compose.onNodeWithTag("pulse-toast", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("AUTO FADE", useUnmergedTree = true).assertExists()
+        advance(ToastSpec.HIDE_MS)
+        compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun F25_toastHost_iconGlyphCoversShippedVocabularyDistinctly() {
+        // Every icon name passed by a shipped toast caller must render its own
+        // representative glyph instead of silently collapsing to the bullet.
+        val expected = linkedMapOf(
+            "heart-outline" to "\u2661",
+            "heart" to "\u2665",
+            "checkmark-circle" to "\u2713",
+            "checkmark-circle-outline" to "\u2611",
+            "alert-outline" to "!",
+            "alert-circle-outline" to "\u26A0",
+            "information-circle-outline" to "i",
+            "refresh-outline" to "\u21BB",
+            "create-outline" to "\u270E",
+            "trash-outline" to "\uD83D\uDDD1",
+            "play" to "\u25B6",
+            "pause" to "\u23F8",
+            "add" to "+",
+            "add-circle" to "\u2295",
+            "arrow-down-circle-outline" to "\u2913",
+            "remove-outline" to "\u2296",
+            "remove-circle-outline" to "\u2298",
+            "bookmarks-outline" to "\u2691",
+            "time-outline" to "\u25F7",
+            "timer-outline" to "\u23F1",
+            "sparkles" to "\u2726",
+            "sparkles-outline" to "\u2727",
+            "radio" to "\u25C9",
+            "radio-outline" to "\u25CE",
+            "desktop-outline" to "\u25AD",
+            "pulse" to "\u223F",
+            "folder-open-outline" to "\uD83D\uDCC2",
+            "trending-up" to "\u2197",
+            "volume-mute" to "\uD83D\uDD07",
+        )
+        val controller = ToastController()
+        setPulseContent { ToastHost(controller) }
+        val seen = mutableSetOf<String>()
+        for ((icon, glyph) in expected) {
+            compose.runOnIdle { controller.show("ICON CHECK", icon, 5_000L) }
+            settle()
+            val text = compose.onNodeWithTag("toast-icon", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+            assertEquals("glyph for $icon", glyph, text)
+            assertTrue("$icon must not collapse to the bullet fallback", text != "\u2022")
+            assertTrue("$icon glyph $text must be distinct", seen.add(text))
+        }
+        controller.hide()
+        advance(ToastSpec.HIDE_MS + 50)
     }
 
     @Test
@@ -419,7 +511,7 @@ class ComponentComposeTest : PulseComposeBase() {
         compose.onNodeWithTag("toast-icon", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
         controller.hide()
-        settle()
+        advance(ToastSpec.HIDE_MS + 50)
         compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
     }
 
