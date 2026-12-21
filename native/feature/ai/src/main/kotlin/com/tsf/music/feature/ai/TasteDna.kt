@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.util.Calendar
-import kotlin.math.round
+import kotlin.math.floor
 
 /** Aggregate-only, shareable taste summary. */
 data class DnaArtist(val n: String, val w: Double)
@@ -37,7 +37,8 @@ data class TasteBlend(
 
 private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-private fun round2(x: Double): Double = if (x.isFinite()) round(x * 100.0) / 100.0 else 0.0
+/** JS `Math.round(x * 100) / 100` — ties go toward +∞; non-finite propagates until JSON maps it to null. */
+private fun round2(x: Double): Double = floor(x * 100.0 + 0.5) / 100.0
 
 private fun localMidnight(now: Long): Long {
     val cal = Calendar.getInstance().apply {
