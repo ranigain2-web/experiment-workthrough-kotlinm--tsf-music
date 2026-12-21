@@ -98,7 +98,6 @@ fun StatsScreen(
     topArtists: List<ArtistPlay>,
     onOpenTaste: () -> Unit,
     onShareRadar: (String) -> Unit,
-    onResumeSession: () -> Unit,
     onDecadeRadio: () -> Unit,
     // F21 presentation completion (defaulted — earlier callers are untouched):
     // the caller supplies the ledger's 24 hour buckets and session snapshots;
@@ -107,7 +106,6 @@ fun StatsScreen(
     sessions: List<SessionSnapshot> = emptyList(),
     resumeBusyId: String? = null,
     onResumeSessionById: (String) -> Unit = {},
-    decadeYear: Int? = null,
     decadeBusy: Boolean = false,
     // F21 visual fidelity (defaulted): top songs, rewind share and Time Machine.
     topTracks: List<StatsTopTrack> = emptyList(),
@@ -126,14 +124,18 @@ fun StatsScreen(
     val scope = rememberCoroutineScope()
     var radarSharing by remember { mutableStateOf(false) }
     var rewindSharing by remember { mutableStateOf(false) }
+    val currentAudit = audit
     AiResponsiveColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(PulseColors.paper)
-            .verticalScroll(rememberScrollState())
-            .padding(PulseTokens.SPACING_LG.dp),
+            .background(PulseColors.paper),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(PulseTokens.SPACING_LG.dp),
+        ) {
             Brutal(onClick = onBack, shadow = 0.dp, modifier = Modifier.size(38.dp).testTag("stats-back")) {
                 MonoText("←", color = PulseColors.ink, bold = true)
             }
@@ -144,6 +146,23 @@ fun StatsScreen(
                 MonoText("◎", color = PulseColors.ink)
             }
         }
+        if (currentAudit == null) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                MonoText(STATS_LOADING, color = PulseColors.ink60, bold = true)
+            }
+        } else {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(PulseTokens.SPACING_LG.dp),
+        ) {
         Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
         OutlineText("The Audit", outline = 1.4.dp, style = PulseTypeStyles.heroDisplay)
         MonoText("YOUR SOUND · FROM THE LEDGER", color = PulseColors.ink60, bold = true)
@@ -172,16 +191,15 @@ fun StatsScreen(
             }
             Spacer(Modifier.size(PulseTokens.SPACING_MD.dp))
             Row {
-                AuditCell(formatStatsMinutes(audit?.minutes ?: 0), "MINUTES", Modifier.weight(1f))
-                AuditCell("${audit?.streams ?: 0}", "STREAMS", Modifier.weight(1f))
-                AuditCell("${audit?.songs ?: 0}", "SONGS", Modifier.weight(1f))
+                AuditCell(formatStatsMinutes(currentAudit.minutes), "MINUTES", Modifier.weight(1f))
+                AuditCell("${currentAudit.streams}", "STREAMS", Modifier.weight(1f))
+                AuditCell("${currentAudit.songs}", "SONGS", Modifier.weight(1f))
             }
-            val auditNow = audit
-            if (auditNow != null && auditNow.streakDays > 0) {
+            if (currentAudit.streakDays > 0) {
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                 MonoText(
-                    "${auditNow.streakDays}-DAY STREAK · ${statsSkipPercent(auditNow.skipRate)}% SKIP RATE" +
-                        if (auditNow.sessions > 0) " · ${auditNow.sessions} SESSIONS" else "",
+                    "${currentAudit.streakDays}-DAY STREAK · ${statsSkipPercent(currentAudit.skipRate)}% SKIP RATE" +
+                        if (currentAudit.sessions > 0) " · ${currentAudit.sessions} SESSIONS" else "",
                     color = PulseColors.ink60,
                     bold = true,
                 )
@@ -229,19 +247,14 @@ fun StatsScreen(
                 StatsRadarChart(radar, Modifier.align(Alignment.CenterHorizontally))
                 Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    MonoText(STATS_RADAR_FOOT.format(audit?.streams ?: 0), color = PulseColors.ink40)
+                    MonoText(STATS_RADAR_FOOT.format(currentAudit.streams), color = PulseColors.ink40)
                 }
             }
         }
 
-        Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
-        Kicker("SESSION MEMORY")
-        if (sessions.isEmpty()) {
-            Brutal(onClick = onResumeSession, modifier = Modifier.fillMaxWidth().testTag("stats-resume")) {
-                MonoText("RESUME A SESSION", color = PulseColors.ink, bold = true)
-            }
-        } else {
-            AiCard(Modifier.fillMaxWidth().testTag("stats-session-memory")) {
+        if (sessions.isNotEmpty()) {
+            Spacer(Modifier.size(PulseTokens.SPACING_LG.dp))
+            AiCard(Modifier.fillMaxWidth().testTag("session-memory-card")) {
                 MonoText("RESUME A SESSION", color = PulseColors.ink, bold = true)
                 sessions.take(SessionMemory.MAX_SNAPSHOTS).forEach { snapshot ->
                     Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
@@ -296,7 +309,7 @@ fun StatsScreen(
                     Brutal(
                         onClick = onDecadeRadio,
                         enabled = !decadeBusy,
-                        modifier = Modifier.fillMaxWidth().testTag("stats-decade"),
+                        modifier = Modifier.fillMaxWidth().testTag("decade-radio-btn"),
                     ) {
                         MonoText(
                             statsDecadeButtonLabel(decadeBusy, statsTimeMachineYear(timeMachine.dayStartTs)),
@@ -313,18 +326,6 @@ fun StatsScreen(
                         "NOT ENOUGH HISTORY YET — THIS CARD FILLS AS THE DAYS STACK UP",
                         color = PulseColors.ink60,
                         modifier = Modifier.testTag("time-machine-empty"),
-                    )
-                }
-                Spacer(Modifier.size(PulseTokens.SPACING_SM.dp))
-                Brutal(
-                    onClick = onDecadeRadio,
-                    enabled = !decadeBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("stats-decade"),
-                ) {
-                    MonoText(
-                        statsDecadeButtonLabel(decadeBusy, decadeYear),
-                        color = PulseColors.ink,
-                        bold = true,
                     )
                 }
             }
@@ -499,6 +500,8 @@ fun StatsScreen(
             }
         }
         Spacer(Modifier.height(80.dp))
+        }
+        }
     }
 }
 

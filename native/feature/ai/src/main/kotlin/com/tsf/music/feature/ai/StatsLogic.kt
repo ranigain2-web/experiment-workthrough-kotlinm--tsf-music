@@ -33,6 +33,7 @@ data class StatsAudit(
     val sessions: Int,
 )
 
+const val STATS_LOADING = "CRUNCHING YOUR LISTENING DATA…"
 const val STATS_RADAR_UNAVAILABLE = "THE LEDGER IS UNAVAILABLE — THE RADAR SITS THIS ONE OUT"
 const val STATS_RADAR_COLD = "PLAY SOME MUSIC (30 SECONDS +) AND THE RADAR TAKES SHAPE"
 const val STATS_RADAR_FOOT = "ENERGY · VIBE · RANGE · FINDS · LOYALTY · ERAS — FROM %d COUNTED STREAMS"
@@ -275,9 +276,6 @@ fun statsTimeMachineSub(minutes: Double, streams: Int): String {
 fun statsTimeMachineTrackLine(track: HistoricalTrack): String =
     "▸ ${track.title} — ${track.artist}"
 
-/** Decade-radio button label: busy, targeted year, or the neutral dial fallback. */
-fun statsDecadeButtonLabel(busy: Boolean, year: Int?): String = when {
-    busy -> STATS_BUSY_DIALING
-    year != null -> "PLAY THE SOUND OF $year"
-    else -> "PLAY THE SOUND OF A DECADE"
-}
+/** Decade-radio button label: busy while dialing, otherwise the Time Machine year. */
+fun statsDecadeButtonLabel(busy: Boolean, year: Int): String =
+    if (busy) STATS_BUSY_DIALING else "PLAY THE SOUND OF $year"

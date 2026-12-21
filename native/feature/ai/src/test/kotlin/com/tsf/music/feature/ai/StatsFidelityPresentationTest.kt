@@ -89,13 +89,11 @@ class StatsFidelityPresentationTest {
         onOpenTaste: () -> Unit = {},
         onShareRadar: (String) -> Unit = {},
         onShareRadarAsync: suspend (String) -> Unit = { onShareRadar(it) },
-        onResumeSession: () -> Unit = {},
         onDecadeRadio: () -> Unit = {},
         byHour: List<Int>? = null,
         sessions: List<com.tsf.music.core.mindbeat.SessionSnapshot> = emptyList(),
         resumeBusyId: String? = null,
         onResumeSessionById: (String) -> Unit = {},
-        decadeYear: Int? = null,
         decadeBusy: Boolean = false,
         topTracks: List<StatsTopTrack> = emptyList(),
         onPlayTopTracks: (List<Track>, Int) -> Unit = { _, _ -> },
@@ -113,13 +111,11 @@ class StatsFidelityPresentationTest {
             onOpenTaste = onOpenTaste,
             onShareRadar = onShareRadar,
             onShareRadarAsync = onShareRadarAsync,
-            onResumeSession = onResumeSession,
             onDecadeRadio = onDecadeRadio,
             byHour = byHour,
             sessions = sessions,
             resumeBusyId = resumeBusyId,
             onResumeSessionById = onResumeSessionById,
-            decadeYear = decadeYear,
             decadeBusy = decadeBusy,
             topTracks = topTracks,
             onPlayTopTracks = onPlayTopTracks,
@@ -391,7 +387,7 @@ class StatsFidelityPresentationTest {
         compose.onNodeWithText("31 MIN · 1 STREAM", ignoreCase = true).assertExists()
         for (i in 0 until 3) compose.onNodeWithTag("time-machine-track-$i").assertExists()
         compose.onNodeWithTag("time-machine-track-3").assertDoesNotExist()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertEquals(listOf("decade"), clicks)
     }
 
@@ -408,7 +404,7 @@ class StatsFidelityPresentationTest {
             }
         }
         compose.onNodeWithText("DIALING THE DECADE…", ignoreCase = true).assertExists()
-        compose.onNodeWithTag("stats-decade").performScrollTo().performClick()
+        compose.onNodeWithTag("decade-radio-btn").performScrollTo().performClick()
         assertEquals(emptyList<String>(), clicks)
     }
 
@@ -417,6 +413,8 @@ class StatsFidelityPresentationTest {
         compose.setContent { PulseTheme { screen(timeMachine = null) } }
         compose.onNodeWithTag("time-machine-card").assertExists()
         compose.onNodeWithTag("time-machine-empty").assertExists()
+        compose.onNodeWithTag("decade-radio-btn").assertDoesNotExist()
+        compose.onNodeWithTag("stats-decade").assertDoesNotExist()
         compose.onNodeWithText(
             "NOT ENOUGH HISTORY YET — THIS CARD FILLS AS THE DAYS STACK UP",
             ignoreCase = true,

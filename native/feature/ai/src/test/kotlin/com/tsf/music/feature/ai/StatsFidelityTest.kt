@@ -166,7 +166,6 @@ class StatsFidelityTest {
         )
         assertEquals("DIALING THE DECADE…", statsDecadeButtonLabel(busy = true, year = 2025))
         assertEquals("PLAY THE SOUND OF 2025", statsDecadeButtonLabel(busy = false, year = 2025))
-        assertEquals("PLAY THE SOUND OF A DECADE", statsDecadeButtonLabel(busy = false, year = null))
     }
 
     @Test
