@@ -834,3 +834,28 @@ Behavior source of truth: `src/ai/tasteDna.ts` rounds with JS `Math.round(x * 10
 **Known remaining minor gaps:** Taste/Taste Control rows still use text glyphs approximating Ionicons and default Material `OutlinedTextField` styling; some card shadows/borders remain visually close but not pixel-identical. No other behavioral gaps identified in this slice.
 
 **Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If continuing parity, audit remaining visual-only glyph/shadow differences or copy drift against `src/screens/*` inside `native/feature/ai/`.
+
+## 25. F28 Premium CTA/fine-print spacing + check glyph parity (2026-12-21 03:53 UTC)
+
+**Code commit:** `02147ba2ebefe6e37d20208ae91145c913509c4c` (`fix(ui-ai): align Premium CTA and fine-print spacing with TS`), followed by this handoff docs commit. Bounded parity slice continuing the §24 visual audit against `src/screens/PremiumScreen.tsx`; no open `lane:ui-ai` issue and no WIP branch existed. No push performed.
+
+Behavior source of truth: `src/screens/PremiumScreen.tsx` `styles.body` is `gap: 12`, `styles.cta` adds `marginTop: 14` (Brutal default shadow 4 + haptic, already matched by Kotlin defaults), `styles.fine` adds `marginTop: 2`, and the feature check uses `Ionicons name="checkmark" size={14}`. Hero copy `lineHeight: 17` was already rendered at the matching two-line 34dp height in Compose and is now locked.
+
+- [x] **CTA spacing** (`PremiumScreen.kt`): wrapped the CTA `Brutal` in a full-width `Box` with `padding(top = 14.dp)` so the effective gap from feature rows is the TS `12dp` body gap + `14dp` marginTop (`26dp` from the feature row's outer edge, `32dp` from the tagged text box which excludes its 6dp row bottom padding). CTA ink fill, orange-on-ink shadow, 16dp vertical padding, and label are unchanged.
+- [x] **Fine-print spacing** (`PremiumScreen.kt`): wrapped the terms line in `Box(padding(top = 2.dp))` and added test tag `premium-fine`, giving the TS `12dp` body gap + `2dp` marginTop (`14dp`) below the CTA.
+- [x] **Check glyph size** (`PremiumScreen.kt`): raised the acid-box check glyph from `12.sp` to `14.sp` to match the TS Ionicons `size={14}`; check box remains 20dp acid with 1.5dp ink border.
+- [x] **Test added** (`TastePremiumVisualFidelityTest.kt`): `premiumBodySpacingHeroCopyAndFinePrintMatchTsGeometry` locks hero copy two-line height at `34dp`, feature-to-CTA gap at `32dp` (6dp row padding + 12dp body gap + 14dp marginTop), and CTA-to-fine-print gap at `14dp` (12dp body gap + 2dp marginTop). Lane tests: 189 → **190**.
+- [x] **Red/Green TDD (honest log):** focused Red `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.TastePremiumVisualFidelityTest.premiumBodySpacingHeroCopyAndFinePrintMatchTsGeometry" --quiet --console=plain` → **1 test completed, 1 failed** (`CTAs sit ... expected:<26.0> but was:<18.0>`); the 18dp reading exposed that the existing `premium-feature-4` tag bounds exclude its 6dp bottom padding, so the lock target was corrected to the full 32dp visual gap from the tagged content box. After implementing the two margins and 14sp glyph, focused `TastePremiumVisualFidelityTest` exit **0**.
+
+**Verification (real output, 2026-12-21 03:53 UTC):**
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0**; `:feature:ai` JUnit XML **190 / 190 tests, 0 failed, 0 errors, 0 skipped** across 22 XML reports (was 189).
+- Lint: `cd native && ./gradlew :feature:ai:lintDebug --quiet --console=plain` → exit **0**.
+- Full gate (run once at end): `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **exit 0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled (24,438,030 bytes).
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **209 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:28/32 · G:1/8`), **985 passed / 985 total** (`0 failed`, `0 skipped` across 137 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` production/tests + this handoff; no shared contracts, build files, workflows, or other lanes; no new catches, `TODO`/`FIXME`, `NotImplementedError`, RNG, or stubs; `git diff --check` clean.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration and owns the `onGetPremium` toast/navigation and `onSeeYourSound` Stats navigation callbacks.
+
+**Known remaining minor gaps:** Premium sound button still approximates Ionicons `pulse` with the `◉` text glyph; other screens continue to approximate Ionicons glyphs and some card shadows/borders remain visually close but not pixel-identical. No behavioral gaps identified in this slice.
+
+**Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If continuing parity, audit remaining Stats/Wire/Genre screen geometry or copy against `src/screens/*` inside `native/feature/ai/`.
