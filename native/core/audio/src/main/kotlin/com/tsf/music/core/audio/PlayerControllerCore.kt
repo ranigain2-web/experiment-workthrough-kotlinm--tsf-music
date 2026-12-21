@@ -112,6 +112,8 @@ class PlayerControllerCore(
     private val optimisticLock = Any()
     private var optimisticTimer: Any? = null
     private var optimisticToken: Long = 0L
+    @Volatile
+    private var lastSmartVolumeSetting: Boolean? = null
 
     val pinnedIdsSnapshot: Set<String> get() = pinnedIds.toSet()
     val originalQueueSnapshot: List<Track> get() = originalQueue.toList()
@@ -262,13 +264,95 @@ class PlayerControllerCore(
         }
     }
 
+    private fun notifyQueueChanged(
+        queue: List<Track> = _ui.value.queue,
+        activeId: String? = _ui.value.active?.id,
+    ) {
+        try {
+            deps.onQueueChanged(queue, activeId)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.queue.notify", t)
+        }
+    }
+
     /** Engine reports progress on this path; it never touches queue state. */
     fun updateProgress(positionMs: Long, durationMs: Long, isPlaying: Boolean) {
+        // D24 — the UI toggle writes the persisted store; pick up an external
+        // change on the 1s service tick so playback never keeps a stale
+        // Smart Volume multiplier until the next track transition.
+        syncSmartVolumeSetting()
         _progress.value = PlayerProgressState(
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = durationMs.coerceAtLeast(0L),
             isPlaying = isPlaying,
         )
+    }
+
+    private fun applySmartVolumeMultiplier(active: Track?, enabled: Boolean) {
+        val energy = active?.let { BakedAudioLookup.energy(it) }
+        VolumeBus.setSmartVolumeMultiplier(
+            SmartVolumeCore.effectiveSmartMultiplier(energy, enabled),
+        )
+    }
+
+    private fun syncSmartVolumeSetting() {
+        val persisted = try {
+            deps.store.getSmartVolume()
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.read", t)
+            return
+        }
+        val previous = lastSmartVolumeSetting
+        if (previous == null) {
+            lastSmartVolumeSetting = persisted
+            return
+        }
+        if (previous == persisted) return
+        lastSmartVolumeSetting = persisted
+        try {
+            applySmartVolumeMultiplier(_ui.value.active, persisted)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.sync", t)
+        }
+    }
+
+    /**
+     * D24 — live toggle seam: apply the current track's Smart Volume curve
+     * synchronously (OFF ⇒ exactly 1.0) and persist the setting. Never
+     * touches device volume.
+     */
+    suspend fun setSmartVolume(on: Boolean) {
+        lastSmartVolumeSetting = on
+        val engineActive = try {
+            val queue = engine.getQueue()
+            val idx = engine.getActiveIndex()
+            if (idx != null && idx in queue.indices) queue[idx] else null
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.currentTrack", t)
+            null
+        }
+        try {
+            applySmartVolumeMultiplier(_ui.value.active ?: _ui.value.optimistic ?: engineActive, on)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.apply", t)
+        }
+        try {
+            deps.store.setSmartVolume(on)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.persist", t)
+        }
     }
 
     suspend fun boot() {
@@ -501,7 +585,7 @@ class PlayerControllerCore(
             )
         }
         refreshQueue()
-        deps.onQueueChanged(playable, wantedId)
+        notifyQueueChanged(playable, wantedId)
         if (_ui.value.smartShuffle) {
             injectRecommendations(startAt.coerceAtLeast(0))
         }
@@ -592,6 +676,7 @@ class PlayerControllerCore(
             _ui.update { state ->
                 state.copy(queue = listOf(q[currentIdx]) + _ui.value.queue.drop(1))
             }
+            notifyQueueChanged()
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -642,7 +727,7 @@ class PlayerControllerCore(
                 }
             }
             refreshQueue()
-            deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+            notifyQueueChanged()
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -671,7 +756,7 @@ class PlayerControllerCore(
                     .sortedDescending()
                 for (i in removeIdx) engine.remove(listOf(i))
                 refreshQueue()
-                deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+                notifyQueueChanged()
                 return
             }
             val currentIdx = engine.getActiveIndex() ?: 0
@@ -680,47 +765,6 @@ class PlayerControllerCore(
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("controller.smartShuffle.toggle", t)
-        }
-    }
-
-    /**
-     * D24 — live Smart Volume toggle. Applies the current track's multiplier
-     * to the bus synchronously (OFF == exactly 1.0 immediately, ON == the
-     * current energy curve), then persists; a persistence failure never
-     * blocks the apply.
-     */
-    suspend fun setSmartVolume(on: Boolean) {
-        try {
-            VolumeBus.setSmartVolumeMultiplier(
-                SmartVolumeCore.effectiveSmartMultiplier(currentTrackEnergy(), on),
-            )
-        } catch (t: CancellationException) {
-            throw t
-        } catch (t: Throwable) {
-            AudioLog.warn("controller.smartVolume.apply", t)
-        }
-        try {
-            deps.store.setSmartVolume(on)
-        } catch (t: CancellationException) {
-            throw t
-        } catch (t: Throwable) {
-            AudioLog.warn("controller.smartVolume.persist", t)
-        }
-    }
-
-    private suspend fun currentTrackEnergy(): Double? {
-        val active = _ui.value.active ?: _ui.value.optimistic
-        if (active != null) return BakedAudioLookup.energy(active)
-        return try {
-            val queue = engine.getQueue()
-            val idx = engine.getActiveIndex()
-            val current = idx?.let { queue.getOrNull(it) }
-            current?.let { BakedAudioLookup.energy(it) }
-        } catch (t: CancellationException) {
-            throw t
-        } catch (t: Throwable) {
-            AudioLog.warn("controller.smartVolume.currentTrack", t)
-            null
         }
     }
 
@@ -755,6 +799,7 @@ class PlayerControllerCore(
 
     suspend fun prev() {
         deps.perfMark("skip-request")
+        var skipped = false
         try {
             val pos = engine.getPositionMs()
             if (pos > (AudioTuning.PREV_SEEK_THRESHOLD_SEC * 1000.0).toLong()) {
@@ -762,6 +807,7 @@ class PlayerControllerCore(
                 return
             }
             engine.skipToPrevious()
+            skipped = true
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -774,6 +820,9 @@ class PlayerControllerCore(
                 AudioLog.warn("controller.prev.seek", e)
             }
         }
+        if (!skipped) return
+        refreshQueue()
+        notifyQueueChanged()
     }
 
     suspend fun seek(positionMs: Long) {
@@ -833,6 +882,7 @@ class PlayerControllerCore(
                         AudioLog.warn("controller.next.recommendedSkip", t)
                     }
                     refreshQueue()
+                    notifyQueueChanged()
                     return
                 }
             }
@@ -851,6 +901,7 @@ class PlayerControllerCore(
             AudioLog.warn("controller.next.plainSkip", t)
         }
         refreshQueue()
+        notifyQueueChanged()
     }
 
     // ── D10 — playNext / addToQueue / removeFromQueue / vibe shift ───
@@ -876,7 +927,7 @@ class PlayerControllerCore(
             refreshQueue()
             deps.bridge.queueAdded(track, surface)
             toast("Playing next: ${track.title}", "play")
-            deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+            notifyQueueChanged()
             true
         } catch (t: CancellationException) {
             throw t
@@ -905,7 +956,7 @@ class PlayerControllerCore(
             engine.add(playable)
             refreshQueue()
             toast("Added to queue: ${track.title}", "add")
-            deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+            notifyQueueChanged()
             true
         } catch (t: CancellationException) {
             throw t
@@ -933,7 +984,7 @@ class PlayerControllerCore(
                 AudioLog.warn("controller.queueRemove.evidence", t)
             }
             toast("Removed from queue", "remove")
-            deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+            notifyQueueChanged()
             true
         } catch (t: CancellationException) {
             throw t
@@ -953,7 +1004,7 @@ class PlayerControllerCore(
             engine.add(playable, (currentIdx ?: -1) + 1)
             refreshQueue()
             for (t in playable) deps.bridge.queueAdded(t, surface)
-            deps.onQueueChanged(_ui.value.queue, _ui.value.active?.id)
+            notifyQueueChanged()
             playable.size
         } catch (t: CancellationException) {
             throw t
@@ -1002,7 +1053,7 @@ class PlayerControllerCore(
             refreshQueue()
             val mappedActive = _ui.value.active ?: current
             _ui.update { st -> st.copy(queue = listOf(mappedActive) + playable) }
-            deps.onQueueChanged(_ui.value.queue, mappedActive.id)
+            notifyQueueChanged(_ui.value.queue, mappedActive.id)
             VibeSortResult(
                 count = playable.size,
                 largestStep = result.largestStep,
@@ -1071,6 +1122,7 @@ class PlayerControllerCore(
                 optimistic = if (it.optimistic != null) null else it.optimistic,
             )
         }
+        notifyQueueChanged(_ui.value.queue, track.id)
 
         if (!OwnershipCore.providerOwnsTransition(appState, track.id, prevTrackId)) {
             prevTrackId = track.id
@@ -1124,11 +1176,9 @@ class PlayerControllerCore(
 
     private fun applyTrackAudio(active: Track) {
         try {
-            val energy = BakedAudioLookup.energy(active)
             val smartOn = deps.store.getSmartVolume()
-            VolumeBus.setSmartVolumeMultiplier(
-                SmartVolumeCore.effectiveSmartMultiplier(energy, smartOn),
-            )
+            lastSmartVolumeSetting = smartOn
+            applySmartVolumeMultiplier(active, smartOn)
             val queue = _ui.value.queue
             val loudness = BakedAudioLookup.loudness(active)
             if (ReplayGainCore.isSingleAlbumQueue(active, queue)) {

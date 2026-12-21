@@ -58,6 +58,7 @@ class AudioControllerTest {
         setTimer: (fn: () -> Unit, delayMs: Long) -> Any = { _, _ -> Any() },
         clearTimer: (Any) -> Unit = {},
         perfMark: (String) -> Unit = {},
+        onQueueChanged: (List<Track>, String?) -> Unit = { _, _ -> },
     ) = ControllerDeps(
         store = store,
         bridge = bridge,
@@ -70,7 +71,7 @@ class AudioControllerTest {
         ytStreamUrlForTrack = ytResolve,
         resolveStreamUrl = resolve,
         loadPersistedQueue = loadPersisted,
-        onQueueChanged = { _, _ -> },
+        onQueueChanged = onQueueChanged,
         recommendations = { _, _ -> emptyList() },
         toast = { message, _ -> toasts.add(message) },
         setTimer = setTimer,
@@ -605,6 +606,149 @@ class AudioControllerTest {
         } finally {
             resetFeatureTableForTests()
         }
+    }
+
+    @Test
+    fun D24_smart_volume_toggle_reapplies_live_multiplier_and_writer() = runBlocking {
+        val rows = mapOf(
+            recordingKeyOf("Song banger", "Artist-banger") to BakedFeatures(e = 1.0, v = 0.5, d = 0.5),
+        )
+        setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
+        try {
+            val store = testStore()
+            store.setSmartVolume(true)
+            val writes = ArrayList<Double>()
+            VolumeBus.writer = { writes.add(it) }
+            val track = audioTrack("banger", artist = "Artist-banger")
+            val engine = FakeAudioEngine().apply {
+                q.add(track)
+                idx = 0
+                dur = 200_000L
+            }
+            val c = PlayerControllerCore(engine, deps(store = store))
+            assertTrue(c.handleActiveTrackChange(track, "active"))
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(0.82, writes.last(), 1e-12)
+
+            // Production UI path (store-only write) must be picked up by the
+            // service/controller progress tick without waiting for a track change.
+            store.setSmartVolume(false)
+            c.updateProgress(1_000L, 200_000L, true)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(1.0, writes.last(), 1e-12)
+            c.updateProgress(2_000L, 200_000L, true)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+
+            // Direct controller seam applies immediately in both directions.
+            c.setSmartVolume(true)
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(0.82, writes.last(), 1e-12)
+            assertTrue(store.getSmartVolume())
+            c.setSmartVolume(false)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(1.0, writes.last(), 1e-12)
+            assertFalse(store.getSmartVolume())
+        } finally {
+            resetFeatureTableForTests()
+        }
+    }
+
+    @Test
+    fun P2_setShuffle_notifies_new_queue_order_and_active() = runBlocking {
+        val engine = FakeAudioEngine()
+        val seen = ArrayList<Pair<List<String>, String?>>()
+        val c = PlayerControllerCore(
+            engine,
+            deps(onQueueChanged = { q, id -> seen.add(q.map { it.id } to id) }),
+        )
+        val tracks = (0 until 8).map { audioTrack("t$it", artist = "artist-$it") }
+        c.playQueue(tracks, 0)
+        val before = c.ui.value.queue.map { it.id }
+        seen.clear()
+
+        c.setShuffle(true)
+
+        val after = c.ui.value.queue.map { it.id }
+        assertEquals(before.toSet(), after.toSet())
+        assertTrue(seen.isNotEmpty())
+        assertEquals(after, seen.last().first)
+        assertEquals("t0", seen.last().second)
+        assertTrue(after != before, "fixture should reorder under spread shuffle")
+    }
+
+    @Test
+    fun P2_next_notifies_on_plain_and_recommended_skip_branches() = runBlocking {
+        val seen = ArrayList<Pair<List<String>, String?>>()
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("a"), audioTrack("b")))
+            idx = 0
+        }
+        val c = PlayerControllerCore(
+            engine,
+            deps(onQueueChanged = { q, id -> seen.add(q.map { it.id } to id) }),
+        )
+        seen.clear()
+        c.next()
+        assertEquals("b", c.ui.value.active?.id)
+        assertEquals(listOf("a", "b") to "b", seen.last())
+
+        val recSeen = ArrayList<Pair<List<String>, String?>>()
+        val recStore = testStore().apply { setSmartShuffle(true) }
+        val recEngine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("r", recommended = true), audioTrack("t")))
+            idx = 0
+        }
+        val rec = PlayerControllerCore(
+            recEngine,
+            deps(store = recStore, onQueueChanged = { q, id -> recSeen.add(q.map { it.id } to id) }),
+        )
+        recSeen.clear()
+        rec.next()
+        assertEquals("t", rec.ui.value.active?.id)
+        assertEquals(listOf("r", "t") to "t", recSeen.last())
+    }
+
+    @Test
+    fun P2_prev_refreshes_ui_and_notifies_previous_active() = runBlocking {
+        val seen = ArrayList<Pair<List<String>, String?>>()
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("a"), audioTrack("b")))
+            idx = 1
+            pos = 0L
+        }
+        val c = PlayerControllerCore(
+            engine,
+            deps(onQueueChanged = { q, id -> seen.add(q.map { it.id } to id) }),
+        )
+        c.handleActiveTrackChange(audioTrack("b"), "active")
+        seen.clear()
+
+        c.prev()
+
+        assertEquals(0, engine.idx)
+        assertEquals("a", c.ui.value.active?.id)
+        assertEquals(listOf("a", "b") to "a", seen.last())
+    }
+
+    @Test
+    fun P2_handleActiveTrackChange_notifies_only_when_active_id_changes() = runBlocking {
+        val seen = ArrayList<Pair<List<String>, String?>>()
+        val engine = FakeAudioEngine().apply {
+            q.addAll(listOf(audioTrack("a"), audioTrack("b")))
+            idx = 1
+        }
+        val c = PlayerControllerCore(
+            engine,
+            deps(onQueueChanged = { q, id -> seen.add(q.map { it.id } to id) }),
+        )
+        c.refreshQueue()
+        seen.clear()
+
+        assertTrue(c.handleActiveTrackChange(audioTrack("b"), "active"))
+        assertEquals(listOf("a", "b") to "b", seen.last())
+        val count = seen.size
+        assertFalse(c.handleActiveTrackChange(audioTrack("b"), "active"))
+        assertEquals(count, seen.size)
     }
 
     @Test

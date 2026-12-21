@@ -85,10 +85,22 @@ object SmartVolumeCore {
 
         fun active(): Boolean = active
         fun setActive(on: Boolean) {
+            applyActive(on, lastEnergy)
+            writeSetting(on)
+        }
+
+        /**
+         * Apply an already-persisted setting without rewriting the store,
+         * using the caller's current-track energy (null when none).
+         */
+        fun syncActive(on: Boolean, energy: Double?) {
+            applyActive(on, energy)
+        }
+
+        private fun applyActive(on: Boolean, energy: Double?) {
             active = on
             listeners.forEach { it(active) }
-            applyForTrack(lastEnergy)
-            writeSetting(on)
+            applyForTrack(energy)
         }
 
         fun applyForTrack(energy: Double?): Double {

@@ -577,6 +577,7 @@ class Media3AudioEngine(
         if (!crossfadeActive) {
             crossfadeTargetIndex = -1
             crossfadeProgress = 0.0
+            applyCurrentVolumes()
             return
         }
         val standby = standbyPlayer()
@@ -587,9 +588,11 @@ class Media3AudioEngine(
         crossfadeActive = false
         crossfadeTargetIndex = -1
         crossfadeProgress = 0.0
-        // D20: canceling the ramp restores the active stream to the current
-        // non-crossfade base (set 0 / back-jump) instead of leaving it at the
-        // last attenuated equal-power gain.
+        // D20 — canceling a ramp (setting→0, back-jump seek, or retarget)
+        // must restore the active player's non-crossfade base stream gain
+        // immediately (respecting higher-priority sleep/focus fades); otherwise
+        // it keeps the attenuated equal-power gain (down to ~0 near the end)
+        // while watch ticks return early.
         applyCurrentVolumes()
     }
 

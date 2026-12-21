@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 object SaavnRescueCore {
     const val FAILED_CAP: Int = 200
 
+    private val lock = Any()
     private val failedIds = LinkedHashSet<String>()
 
     fun saavnRescueId(t: Track): String? {
@@ -23,9 +24,22 @@ object SaavnRescueCore {
         return rawId.ifEmpty { null }
     }
 
+    private fun isFailed(rawId: String): Boolean =
+        synchronized(lock) { failedIds.contains(rawId) }
+
+    private fun rememberFailure(rawId: String) {
+        synchronized(lock) {
+            failedIds.add(rawId)
+            while (failedIds.size > FAILED_CAP) {
+                val oldest = failedIds.firstOrNull() ?: break
+                failedIds.remove(oldest)
+            }
+        }
+    }
+
     suspend fun resolveSaavnRow(t: Track, fetchById: suspend (String) -> Track?): Track? {
         val rawId = saavnRescueId(t) ?: return null
-        if (failedIds.contains(rawId)) return null
+        if (isFailed(rawId)) return null
         val fresh = try {
             fetchById(rawId)
         } catch (e: CancellationException) {
@@ -35,19 +49,15 @@ object SaavnRescueCore {
             null
         }
         if (fresh == null) {
-            failedIds.add(rawId)
-            while (failedIds.size > FAILED_CAP) {
-                val oldest = failedIds.firstOrNull() ?: break
-                failedIds.remove(oldest)
-            }
+            rememberFailure(rawId)
             return null
         }
         return fresh
     }
 
-    fun failedCount(): Int = failedIds.size
+    fun failedCount(): Int = synchronized(lock) { failedIds.size }
 
     fun resetForTests() {
-        failedIds.clear()
+        synchronized(lock) { failedIds.clear() }
     }
 }
