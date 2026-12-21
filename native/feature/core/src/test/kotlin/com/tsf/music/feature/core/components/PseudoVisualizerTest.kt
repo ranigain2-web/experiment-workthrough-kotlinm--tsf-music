@@ -10,8 +10,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.feature.core.PulseComposeBase
+import com.tsf.music.feature.core.player.BarTransform
 import com.tsf.music.feature.core.player.VisualizerFeatures
 import com.tsf.music.feature.core.player.VisualizerTempoClass
+import com.tsf.music.feature.core.player.barAnimatedTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,6 +120,29 @@ class PseudoVisualizerTest : PulseComposeBase() {
             kotlin.math.abs((before.bottom - before.top).value - (after.bottom - after.top).value) > 0.01f ||
                 kotlin.math.abs(before.top.value - after.top.value) > 0.01f,
         )
+    }
+
+    @Test
+    fun F11_pseudoVisualizer_linearInterpolateCurveMatchesShippedComponent() {
+        // TS PseudoVisualizer.tsx:118-125 maps Animated.Value 0→1 linearly onto
+        // scaleY [0.35, 1] with bottom-anchored translateY, not the clamped
+        // pure-helper curve (which only agrees at the endpoints/floor).
+        val at0 = barAnimatedTransform(0.0, 40.0)
+        assertEquals(0.35, at0.scaleY, 1e-12)
+        assertEquals(13.0, at0.translateY, 1e-12)
+        val at35 = barAnimatedTransform(0.35, 40.0)
+        assertEquals(0.5775, at35.scaleY, 1e-12)
+        assertEquals(8.45, at35.translateY, 1e-12)
+        val at50 = barAnimatedTransform(0.5, 40.0)
+        assertEquals(0.675, at50.scaleY, 1e-12)
+        assertEquals(6.5, at50.translateY, 1e-12)
+        val at1 = barAnimatedTransform(1.0, 40.0)
+        assertEquals(1.0, at1.scaleY, 1e-12)
+        assertEquals(0.0, at1.translateY, 1e-12)
+        // Inputs are clamped to the animation's 0..1 domain.
+        assertEquals(0.35, barAnimatedTransform(-1.0, 40.0).scaleY, 1e-12)
+        assertEquals(at0.translateY, barAnimatedTransform(-1.0, 40.0).translateY, 1e-12)
+        assertEquals(BarTransform(1.0, 0.0), barAnimatedTransform(2.0, 40.0))
     }
 
     @Test
