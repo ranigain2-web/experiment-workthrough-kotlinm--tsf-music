@@ -287,4 +287,39 @@ class TastePremiumVisualFidelityTest {
             px[img.width / 2, img.height - (density * 4f).toInt()],
         )
     }
+
+    @Test
+    fun premiumBodySpacingHeroCopyAndFinePrintMatchTsGeometry() {
+        compose.setContent {
+            PulseTheme {
+                PremiumScreen(onBack = {}, onGetPremium = {}, onSeeYourSound = {})
+            }
+        }
+
+        val copy = compose.onNodeWithTag("premium-copy").fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "hero copy is two 17dp lines (320dp max width)",
+            34f * density,
+            copy.height,
+            2f,
+        )
+
+        val lastFeature = compose.onNodeWithTag("premium-feature-4")
+            .performScrollTo().fetchSemanticsNode().boundsInRoot
+        val cta = compose.onNodeWithTag("premium-cta").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "CTAs sit below the feature row's 6dp bottom padding + 12dp body gap + 14dp marginTop",
+            32f * density,
+            cta.top - lastFeature.bottom,
+            2f,
+        )
+
+        val fine = compose.onNodeWithTag("premium-fine").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertEquals(
+            "fine print sits 12dp body gap + 2dp marginTop below the CTA",
+            14f * density,
+            fine.top - cta.bottom,
+            2f,
+        )
+    }
 }
