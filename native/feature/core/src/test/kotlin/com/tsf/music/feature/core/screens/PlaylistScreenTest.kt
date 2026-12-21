@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -10,7 +11,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeCrateSource
 import com.tsf.music.feature.core.FakePlaybackEnv
@@ -34,6 +38,15 @@ class PlaylistScreenTest : PulseComposeBase() {
     private fun waitLoaded(times: Int = 2) {
         repeat(times) { settle() }
     }
+
+    private fun layoutOf(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    private fun styleOf(text: String) = layoutOf(text).layoutInput.style
 
     @Test
     fun F20_playlist_loadsRendersPlaysShufflesAndBack() {
@@ -347,6 +360,76 @@ class PlaylistScreenTest : PulseComposeBase() {
         val ai = compose.onNodeWithTag("playlist-ai-art").getUnclippedBoundsInRoot()
         assertEquals(180f, (ai.right - ai.left).value, 0.5f)
         assertEquals(180f, (ai.bottom - ai.top).value, 0.5f)
+        // TS aiArt renders Ionicons `sparkles` at size 40.
+        assertEquals(40f, styleOf("\u2726").fontSize.value, 0.01f)
+    }
+
+    @Test
+    fun F20_playlist_topBarHeaderMetaAndListSpacingMatchShippedLayout() {
+        val t1 = fixtureTrack("t1", title = "Song One")
+        val t2 = fixtureTrack("t2", title = "Song Two")
+        val source = FakeCrateSource().apply {
+            playlists["layout"] = fixturePlaylist("layout", name = "Layout Crate", tracks = listOf(t1, t2))
+        }
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "layout",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+
+        // TS topBar MonoText: letterSpacing 2, flex 1, textAlign center.
+        val topBarTitle = styleOf("YOUR CRATE")
+        assertEquals(TextAlign.Center, topBarTitle.textAlign)
+        assertEquals(9.5f, topBarTitle.fontSize.value, 0.01f)
+        assertEquals(2f, topBarTitle.letterSpacing.value, 0.01f)
+
+        // TS header meta: size 10, letterSpacing 1, textAlign center, 2 lines.
+        val meta = styleOf("CRATE \u00B7 2 SONGS")
+        assertEquals(TextAlign.Center, meta.textAlign)
+        assertEquals(10f, meta.fontSize.value, 0.01f)
+        assertEquals(1f, meta.letterSpacing.value, 0.01f)
+
+        // TS FlatList puts rows straight after headerCard's 8dp bottom padding.
+        val fab = compose.onNodeWithTag("playlist-play").getUnclippedBoundsInRoot()
+        val firstRow = compose.onAllNodesWithTag("track-row")[0].getUnclippedBoundsInRoot()
+        assertEquals(8f, (firstRow.top - fab.bottom).value, 0.5f)
+    }
+
+    @Test
+    fun F20_playlist_emptyStateMatchesShippedMetrics() {
+        val source = FakeCrateSource().apply {
+            playlists["empty-layout"] = fixturePlaylist("empty-layout", name = "Empty Crate", tracks = emptyList())
+        }
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "empty-layout",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("playlist-empty").performScrollTo().assertExists()
+
+        // TS: Ionicons albums-outline 38sp, gap 10 between icon/title/body.
+        val icon = compose.onNodeWithText("\u25A4").getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText("THIS CRATE IS EMPTY").getUnclippedBoundsInRoot()
+        val bodyCopy = "SEARCH FOR SONGS AND USE \"ADD TO PLAYLIST\" FROM A LONG-PRESS"
+        val body = compose.onNodeWithText(bodyCopy).getUnclippedBoundsInRoot()
+        assertEquals(10f, (title.top - icon.bottom).value, 0.5f)
+        assertEquals(10f, (body.top - title.bottom).value, 0.5f)
+        assertEquals(38f, styleOf("\u25A4").fontSize.value, 0.01f)
+        assertEquals(16f, styleOf("THIS CRATE IS EMPTY").fontSize.value, 0.01f)
+
+        // TS empty MonoText: size 10, textAlign center, lineHeight 16.
+        val bodyStyle = styleOf(bodyCopy)
+        assertEquals(TextAlign.Center, bodyStyle.textAlign)
+        assertEquals(10f, bodyStyle.fontSize.value, 0.01f)
+        assertEquals(16f, bodyStyle.lineHeight.value, 0.01f)
     }
 
     @Test

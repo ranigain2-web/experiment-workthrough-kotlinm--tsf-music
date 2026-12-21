@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -175,13 +177,18 @@ fun PlaylistScreen(
                         Text("\u2039", color = PulseColors.ink, fontSize = 22.sp)
                     }
                 }
-                MonoText(
-                    if (p?.aiGenerated == true) "MINDBEAT DISPATCH" else "YOUR CRATE",
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                    size = 9.5.sp,
+                Text(
+                    text = if (p?.aiGenerated == true) "MINDBEAT DISPATCH" else "YOUR CRATE",
+                    modifier = Modifier.weight(1f),
                     color = PulseColors.ink60,
-                    bold = true,
-                    letterSpacing = 2.sp,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFamily = PulseFonts.spaceMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 2.sp,
+                        textAlign = TextAlign.Center,
+                    ),
                 )
                 Spacer(Modifier.size(38.dp))
             }
@@ -225,7 +232,7 @@ fun PlaylistScreen(
                                 .testTag("playlist-ai-art"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("\u2726", color = PulseColors.ink, fontSize = 42.sp)
+                            Text("\u2726", color = PulseColors.ink, fontSize = 40.sp)
                         }
                     } else {
                         Box(modifier = Modifier.size(180.dp).hardShadow(6.dp, PulseColors.ink)) {
@@ -248,13 +255,20 @@ fun PlaylistScreen(
                         textAlign = TextAlign.Center,
                     )
                     val promptText = p.prompt
-                    MonoText(
-                        "CRATE \u00B7 ${p.tracks.size} SONGS" +
-                            (if (!promptText.isNullOrBlank()) " \u00B7 FROM \"${promptText.uppercase(Locale.ROOT)}\"" else ""),
-                        size = 10.sp,
+                    Text(
+                        text = (
+                            "CRATE \u00B7 ${p.tracks.size} SONGS" +
+                                (if (!promptText.isNullOrEmpty()) " \u00B7 FROM \"${promptText.uppercase(Locale.ROOT)}\"" else "")
+                            ).uppercase(Locale.ROOT),
                         color = PulseColors.ink60,
-                        letterSpacing = 1.sp,
                         maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            fontFamily = PulseFonts.spaceMono,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                            textAlign = TextAlign.Center,
+                        ),
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -325,26 +339,38 @@ fun PlaylistScreen(
 
                 if (p.tracks.isEmpty()) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp).testTag("playlist-empty"),
+                        modifier = Modifier.fillMaxWidth().padding(32.dp).testTag("playlist-empty"),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        MonoText("\u25A1", size = 28.sp, color = PulseColors.ink40)
                         Text(
-                            "THIS CRATE IS EMPTY",
-                            modifier = Modifier.padding(top = 8.dp),
+                            text = "\u25A4",
+                            color = PulseColors.ink40,
+                            fontFamily = PulseFonts.archivo,
+                            fontSize = 38.sp,
+                        )
+                        Text(
+                            text = "THIS CRATE IS EMPTY",
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.display,
                             fontSize = 16.sp,
+                            textAlign = TextAlign.Center,
                         )
-                        MonoText(
-                            "SEARCH FOR SONGS AND USE \"ADD TO PLAYLIST\" FROM A LONG-PRESS",
-                            modifier = Modifier.padding(top = 6.dp),
-                            size = 10.sp,
+                        Text(
+                            text = "SEARCH FOR SONGS AND USE \"ADD TO PLAYLIST\" FROM A LONG-PRESS",
                             color = PulseColors.ink60,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(
+                                fontFamily = PulseFonts.spaceMono,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp,
+                                lineHeight = 16.sp,
+                                textAlign = TextAlign.Center,
+                            ),
                         )
                     }
                 } else {
-                    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         p.tracks.forEachIndexed { i, track ->
                             SongRow(
                                 index = i,
