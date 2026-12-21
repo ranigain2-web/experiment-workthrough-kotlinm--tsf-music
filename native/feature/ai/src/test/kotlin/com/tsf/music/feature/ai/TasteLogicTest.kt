@@ -152,6 +152,31 @@ class TasteLogicTest {
     }
 
     @Test
+    @DisplayName("F22 · only the ok blend toast carries an explicit created signal")
+    fun blendCreatedSignal() {
+        val mine = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)
+        val theirs = TasteDna(
+            v = 1,
+            artists = listOf(DnaArtist("Arijit Singh", 3.8), DnaArtist("Coldplay", 1.0), DnaArtist("Pritam", 2.2)),
+            genres = listOf(DnaArtist("bollywood", 3.0)),
+            energy = 0.4,
+            valence = 0.6,
+            at = NOW,
+        )
+        val code = encodeTasteDna(theirs)
+
+        assertTrue(controller(mine) { 7 }.createBlend(code).isBlendCreated(), "a created blend reports success")
+        assertFalse(controller(mine) { 3 }.createBlend("%%%garbage%%%").isBlendCreated(), "bad code is not a created blend")
+        assertFalse(controller(mine) { 0 }.createBlend(code).isBlendCreated(), "nothing resolved is not a created blend")
+        assertFalse(controller(mine) { null }.createBlend(code).isBlendCreated(), "resolver failure is not a created blend")
+        assertFalse(
+            controller(profileWith("a" to 1.0, "b" to 2.0)) { 3 }.createBlend(code).isBlendCreated(),
+            "too-young DNA is not a created blend",
+        )
+        assertFalse(controller(mine).createBlend("   ").isBlendCreated(), "blank code is not a created blend")
+    }
+
+    @Test
     @DisplayName("F22 · blend partial marker follows the resolver time budget, not bridge count")
     fun blendPartialFollowsResolverOutcome() {
         val mine = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)

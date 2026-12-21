@@ -52,6 +52,14 @@ data class TasteActions(
     val onShareDna: () -> Unit,
     /** Awaited inside the blend button's busy guard so duplicate taps are ignored. */
     val onCreateBlend: suspend (String) -> Unit,
+    /**
+     * Awaited blend seam carrying an explicit success signal. TS clears the pasted
+     * code only on the `ok` branch; `true` means a blend was actually created,
+     * `false` means an honest failure (the code stays for retry), and `null` means
+     * the caller has no signal (legacy seam) so the code is never cleared on a guess.
+     * When non-null, this seam replaces [onCreateBlend].
+     */
+    val onCreateBlendResult: (suspend (String) -> Boolean)? = null,
     val onExport: () -> Unit,
     val onToggleRecommendations: () -> Unit,
     val onToggleDataSaver: () -> Unit,
@@ -117,7 +125,17 @@ fun TasteScreen(
                 try {
                     // TS `createBlend` catches seam failures and always clears
                     // `blending` in `finally`; cancellation still propagates.
-                    tasteActionSafely { actions.onCreateBlend(submitted) }
+                    val resultSeam = actions.onCreateBlendResult
+                    if (resultSeam != null) {
+                        // TS clears the pasted code only on the `ok` branch;
+                        // honest failure keeps it for retry, and a legacy seam
+                        // with no success signal never clears on a guess.
+                        if (tasteActionResult { resultSeam(submitted) }) {
+                            pastedCode = ""
+                        }
+                    } else {
+                        tasteActionSafely { actions.onCreateBlend(submitted) }
+                    }
                 } finally {
                     blending = false
                 }
