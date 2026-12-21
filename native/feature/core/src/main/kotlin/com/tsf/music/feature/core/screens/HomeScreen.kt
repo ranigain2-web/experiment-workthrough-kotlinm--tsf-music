@@ -327,6 +327,33 @@ fun HomeScreen(
                         }
                     }
                 }
+                if (chip != "music" && shown.onTheRise.isNotEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .testTag("home-on-the-rise"),
+                        ) {
+                            SectionLabel("ON THE RISE")
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScrollable(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                shown.onTheRise.take(10).forEachIndexed { i, track ->
+                                    MixCard(
+                                        mixTitle = track.artist,
+                                        subtitle = track.reason ?: "",
+                                        artwork = track.artwork,
+                                        onClick = { onPlay(shown.onTheRise, i) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (shown.quickTracks.isNotEmpty()) {
                     item {
                         BoxWithConstraints(
@@ -659,7 +686,9 @@ private fun NowSoundHero(data: PulseHomeData, onPlay: (List<Track>, Int) -> Unit
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("Now Sound", style = PulseTypeStyles.title, color = PulseColors.ink)
-            val heroTracks = data.trending.ifEmpty { data.quickTracks }
+            val heroTracks = data.nowSoundTracks.ifEmpty {
+                data.trending.ifEmpty { data.quickTracks }
+            }
             if (heroTracks.isNotEmpty()) {
                 Brutal(
                     onClick = { onPlay(heroTracks, 0) },
@@ -674,7 +703,9 @@ private fun NowSoundHero(data: PulseHomeData, onPlay: (List<Track>, Int) -> Unit
         Spacer(Modifier.height(8.dp))
         Brutal(
             onClick = {
-                val tracks = data.trending.ifEmpty { data.quickTracks }
+                val tracks = data.nowSoundTracks.ifEmpty {
+                    data.trending.ifEmpty { data.quickTracks }
+                }
                 if (tracks.isNotEmpty()) onPlay(tracks, 0)
             },
             shadow = 5.dp,

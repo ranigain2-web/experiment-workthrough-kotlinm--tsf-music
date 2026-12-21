@@ -170,21 +170,30 @@ class G6PrivacyTest {
 
         // 15: the home "popular artists" recommendation is gated by the same
         // app kill-switch flag (AppHomeSource.topArtistsFromProfile).
+        val homeKv = object : com.tsf.music.core.database.KeyValueStore {
+            override fun get(key: String): String? = null
+            override fun set(key: String, value: String) {}
+            override fun remove(key: String) {}
+        }
+        val homeFlag = BrainFlag().also { it.disabled = true }
+        val homeSession = SessionBrain(now)
         val homeSource = AppHomeSource(
-            store = com.tsf.music.core.database.TsfStore(
-                object : com.tsf.music.core.database.KeyValueStore {
-                    override fun get(key: String): String? = null
-                    override fun set(key: String, value: String) {}
-                    override fun remove(key: String) {}
-                },
-            ),
+            store = com.tsf.music.core.database.TsfStore(homeKv),
             catalog = catalog,
             profile = kotlinx.coroutines.flow.MutableStateFlow(profile),
-            session = SessionBrain(now),
-            brainFlag = BrainFlag().also { it.disabled = true },
+            session = homeSession,
+            brainFlag = homeFlag,
+            kv = homeKv,
+            surfaceCtx = { days ->
+                com.tsf.music.core.mindbeat.SurfaceCtx(
+                    api = catalog,
+                    profile = profile,
+                    session = homeSession.state,
+                    now = now - days * 86_400_000L,
+                    disabled = homeFlag.disabled,
+                )
+            },
         )
-        // No bind needed: the gate under test reads the constructor-bound
-        // brain flag, not the runtime reference.
         gated.add("15 home recommendations (app gate)" to homeSource.loadHome().popularArtists)
 
         assertEquals(15, gated.size)

@@ -442,7 +442,18 @@ object TsfContainer {
             session = session,
             catalog = catalog,
         )
-        val homeSource = AppHomeSource(store, catalog, profile, session, brainFlag)
+        lateinit var runtimeRef: TsfContainer.Runtime
+        val homeSource = AppHomeSource(
+            store = store,
+            catalog = catalog,
+            profile = profile,
+            session = session,
+            brainFlag = brainFlag,
+            kv = kv,
+            surfaceCtx = { days ->
+                runtimeRef.surfaceCtx(listens = runtimeRef.ledger.getListens(days))
+            },
+        )
         val searchSource = AppSearchSource(store, searchDeps, catalog, session, brainFlag)
         val librarySource = AppLibrarySource(store, ledger)
         val crateSource = AppCrateSource(store, downloads, ledger)
@@ -453,7 +464,7 @@ object TsfContainer {
         val aiImageLoader = AppAiImageLoader()
         val genreImageLoader = AppGenreImageLoader()
 
-        val runtimeRef = Runtime(
+        runtimeRef = Runtime(
             appContext = app,
             store = store,
             content = content,
@@ -485,7 +496,6 @@ object TsfContainer {
             appStateSource = appStateSource,
         )
         runtime = runtimeRef
-        homeSource.bind(runtimeRef)
         searchSource.bind(runtimeRef)
         crateSource.bind(runtimeRef)
         playback.bind(runtimeRef)

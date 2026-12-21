@@ -15,8 +15,10 @@ import com.tsf.music.core.mindbeat.Corrections
 import com.tsf.music.core.mindbeat.MindbeatKillSwitch
 import com.tsf.music.core.mindbeat.SessionBrain
 import com.tsf.music.core.mindbeat.TasteProfile
+import com.tsf.music.core.mindbeat.TempoClass
 import com.tsf.music.core.mindbeat.TrustKeys
 import com.tsf.music.core.mindbeat.buildRadioV2
+import com.tsf.music.core.mindbeat.estimateFeatures
 import com.tsf.music.core.mindbeat.legacyRadio
 import com.tsf.music.core.mindbeat.pickSurprise
 import com.tsf.music.core.mindbeat.saveProfileSnapshot
@@ -36,6 +38,8 @@ import com.tsf.music.feature.core.contracts.PulsePlaylistAddResult
 import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
+import com.tsf.music.feature.core.player.VisualizerFeatures
+import com.tsf.music.feature.core.player.VisualizerTempoClass
 import com.tsf.music.core.model.Playlist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -196,6 +200,30 @@ class AppPlaybackEnv(
             profile = profile.value,
             session = session.state,
             catalog = currentQueue.ifEmpty { return null },
+        )
+    }
+
+    /**
+     * F11 — pseudo-visualizer features (TS `Mindbeat.featuresForTrack`):
+     * a SYNC passthrough to the pure proxy estimator (baked table → prior →
+     * metadata rules; no ledger, no cold-start impact). Empty title/artist
+     * is the one honest null — the visualizer then renders its calm wash.
+     */
+    override fun visualizerFeatures(track: Track): VisualizerFeatures? {
+        if (track.title.isBlank() || track.artist.isBlank()) return null
+        val est = estimateFeatures(
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+        )
+        return VisualizerFeatures(
+            energy = est.energy,
+            valence = est.valence,
+            tempoClass = when (est.tempoClass) {
+                TempoClass.SLOW -> VisualizerTempoClass.SLOW
+                TempoClass.MID -> VisualizerTempoClass.MID
+                TempoClass.FAST -> VisualizerTempoClass.FAST
+            },
         )
     }
 

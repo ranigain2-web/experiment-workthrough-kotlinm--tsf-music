@@ -320,6 +320,8 @@ data class PulseHomeData(
     val userName: String = "",
     val nowSoundTitle: String = "Now Sound",
     val nowSoundSubtitle: String = "",
+    /** Real Now Sound card tracks; empty when unavailable (hero falls back). */
+    val nowSoundTracks: List<Track> = emptyList(),
     val ticker: List<String> = emptyList(),
     val quickTracks: List<Track> = emptyList(),
     val mixes: List<DailyMix> = emptyList(),

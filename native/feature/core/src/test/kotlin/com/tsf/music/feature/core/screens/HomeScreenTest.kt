@@ -180,6 +180,66 @@ class HomeScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F17_home_rendersRealNowSoundTracksAndOnTheRiseShelf() {
+        val ns1 = fixtureTrack("ns1", title = "Now One")
+        val ns2 = fixtureTrack("ns2", title = "Now Two")
+        val tr1 = fixtureTrack("tr1", title = "Trend One")
+        val rise1 = fixtureTrack("rise1", title = "Rise One").copy(
+            reason = "Because you play Arijit Singh",
+            reasonCode = "neighbor",
+        )
+        val rise2 = fixtureTrack("rise2", title = "Rise Two").copy(
+            reason = "Because you play Arijit Singh",
+            reasonCode = "neighbor",
+        )
+        val source = FakeHomeSource(
+            data = PulseHomeData(
+                userName = "Ravi",
+                nowSoundTitle = "Fresh Chai Warm",
+                nowSoundSubtitle = "Afternoon · updates with your day",
+                nowSoundTracks = listOf(ns1, ns2),
+                trending = listOf(tr1),
+                onTheRise = listOf(rise1, rise2),
+            ),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { list, i -> plays += list to i },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+
+        compose.onNodeWithText("Fresh Chai Warm").assertExists()
+        compose.onNodeWithTag("now-sound-play").performClick()
+        scrollHomeTo("home-on-the-rise")
+        compose.onNodeWithTag("home-on-the-rise").assertExists()
+        compose.onNodeWithText("ON THE RISE").assertExists()
+        compose.onNodeWithText("ARTIST RISE1").assertExists()
+        compose.onAllNodesWithTag("shelf-card")[1].performClick()
+        settle()
+        assertEquals(
+            listOf(
+                listOf(ns1, ns2) to 0,
+                listOf(rise1, rise2) to 1,
+            ),
+            plays,
+        )
+
+        // The AI shelf hides under the music chip like the mixes shelf.
+        scrollHomeTo("home-chip-music")
+        compose.onNodeWithTag("home-chip-music").performClick()
+        settle()
+        compose.onNodeWithTag("home-on-the-rise").assertDoesNotExist()
+    }
+
+    @Test
     fun F17_home_collectionShelfOpensCollection() {
         val c1 = fixtureCollection("c1", title = "New One")
         val c2 = fixtureCollection("c2", title = "Chart One")

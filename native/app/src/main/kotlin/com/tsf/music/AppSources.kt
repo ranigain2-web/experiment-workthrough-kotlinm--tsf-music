@@ -1,9 +1,20 @@
 package com.tsf.music
 
 import com.tsf.music.core.database.DownloadManager
+import com.tsf.music.core.database.KeyValueStore
 import com.tsf.music.core.database.TsfStore
 import com.tsf.music.core.mindbeat.CatalogApi
+import com.tsf.music.core.mindbeat.DailyMixesCache
 import com.tsf.music.core.mindbeat.EventLedger
+import com.tsf.music.core.mindbeat.NowSoundCache
+import com.tsf.music.core.mindbeat.NowSoundCard
+import com.tsf.music.core.mindbeat.OnTheRiseCache
+import com.tsf.music.core.mindbeat.OnTheRiseCard
+import com.tsf.music.core.mindbeat.SurfaceCtx
+import com.tsf.music.core.mindbeat.buildDailyMixesV2
+import com.tsf.music.core.mindbeat.buildNowSound
+import com.tsf.music.core.mindbeat.buildOnTheRise
+import com.tsf.music.core.mindbeat.localHourOf
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.mindbeat.SessionBrain
 import com.tsf.music.core.mindbeat.TasteProfile
@@ -40,12 +51,14 @@ import com.tsf.music.feature.core.contracts.PulseSearchSource
 import com.tsf.music.feature.core.contracts.SearchOutcome
 import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.contracts.SmartCrates
+import com.tsf.music.feature.core.screens.dayPartForHour
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * The four real data sources behind the PULSE screens (issue #24): home feed
@@ -61,32 +74,48 @@ class AppHomeSource(
     private val profile: MutableStateFlow<TasteProfile>,
     private val session: SessionBrain,
     private val brainFlag: BrainFlag,
+    private val kv: KeyValueStore,
+    /** Surface context over the last [days] of ledger listens (runtime-owned). */
+    private val surfaceCtx: suspend (days: Int) -> SurfaceCtx,
 ) : PulseHomeSource {
 
-    @Volatile private var runtime: TsfContainer.Runtime? = null
-    fun bind(runtime: TsfContainer.Runtime) { this.runtime = runtime }
+    private val mixesCache = DailyMixesCache()
+    private val nowSoundCache = NowSoundCache()
+    private val riseCache = OnTheRiseCache()
 
     private val feedLock = Mutex()
     private var pager: EndlessFeedPager? = null
 
-    override suspend fun loadHome(): PulseHomeData = withContext(Dispatchers.IO) {
+    override suspend fun loadHome(): PulseHomeData = loadHome(force = false)
+
+    /** TS `load(force = true)`: pull-to-refresh bypasses same-day caches. */
+    override suspend fun refreshHome(): PulseHomeData = loadHome(force = true)
+
+    private suspend fun loadHome(force: Boolean): PulseHomeData = withContext(Dispatchers.IO) {
         val favorites = store.getFavorites()
         val recents = store.getRecents()
         val charts = runCatching { getCharts() }.getOrDefault(emptyList())
         val trending = runCatching { catalog.trending(12) }.getOrDefault(emptyList())
         val feed = runCatching { getHomepageFeed() }.getOrNull()
-        val mixes = store.getDailyMixCache() ?: emptyList()
-        val daypart = session.state.daypart
+        val userName = kv.get(USER_NAME_KEY)?.trim().orEmpty()
+        val nowSound = loadNowSound(force)
+        val onTheRise = loadOnTheRise(force)
+        val mixes = loadDailyMixes(force)
+        val (daypartTitle, daypartSubtitle) =
+            dayPartForHour(localHourOf(System.currentTimeMillis()))
         PulseHomeData(
-            userName = "",
-            nowSoundTitle = "Now Sound",
-            nowSoundSubtitle = daypart.wire,
-            ticker = listOf(
-                "TSF MUSIC · v6.0.0",
-                "ON-DEVICE INTELLIGENCE",
-                "NEVER UPLOADED",
+            userName = userName,
+            // TS `HomeScreen`: a real card owns the hero; otherwise the
+            // local daypart copy is the honest fallback (never "Now Sound").
+            nowSoundTitle = nowSound?.title ?: daypartTitle,
+            nowSoundSubtitle = nowSound?.subtitle ?: daypartSubtitle,
+            nowSoundTracks = nowSound?.tracks ?: emptyList(),
+            ticker = buildTicker(
+                trending = trending,
+                newAlbums = feed?.newAlbums.orEmpty(),
+                favoritesCount = favorites.size,
             ),
-            quickTracks = favorites.take(6),
+            quickTracks = favorites.ifEmpty { recents }.take(6),
             mixes = mixes,
             popularArtists = topArtistsFromProfile(),
             trending = trending,
@@ -94,8 +123,60 @@ class AppHomeSource(
             charts = charts,
             favorites = favorites,
             recents = recents,
+            onTheRise = onTheRise?.tracks?.map { it.track } ?: emptyList(),
         )
     }
+
+    /**
+     * #72 — TS `Mindbeat.dailyMixes`: same-day persisted cache first, else
+     * build the clusters × moods axes over the live surface context (7d
+     * listens), map to the UI `DailyMix`, and persist for restart stability.
+     */
+    private suspend fun loadDailyMixes(force: Boolean): List<DailyMix> {
+        if (brainFlag.disabled) return emptyList()
+        if (!force) store.getDailyMixCache()?.let { return it }
+        val built = mixesCache.getOrBuild(sessionsSinceBuild = 0, force = force) { yesterdayIds ->
+            buildDailyMixesV2(surfaceCtx(7), yesterdayIds)
+        }
+        if (built.isEmpty()) return store.getDailyMixCache() ?: emptyList()
+        val mapped = built.map { mix ->
+            DailyMix(
+                id = mix.id,
+                title = mix.title,
+                subtitle = mix.subtitle,
+                artwork = mix.artwork,
+                tracks = mix.tracks,
+            )
+        }
+        store.setDailyMixCache(mapped)
+        return mapped
+    }
+
+    private suspend fun loadNowSound(force: Boolean): NowSoundCard? {
+        if (brainFlag.disabled) return null
+        return nowSoundCache.getOrBuild(force) { buildNowSound(surfaceCtx(7)) }
+    }
+
+    private suspend fun loadOnTheRise(force: Boolean): OnTheRiseCard? {
+        if (brainFlag.disabled) return null
+        return riseCache.getOrBuild(force) { buildOnTheRise(surfaceCtx(30)) }
+    }
+
+    /** TS `HomeScreen` ticker items — derived from the loaded edition. */
+    private fun buildTicker(
+        trending: List<Track>,
+        newAlbums: List<Collection>,
+        favoritesCount: Int,
+    ): List<String> = listOf(
+        trending.firstOrNull()?.let { "NOW CHARTING · ${it.title.uppercase(Locale.ROOT)}" }
+            ?: "320 KBPS · ALWAYS",
+        "MINDBEAT · RECOMMENDATIONS EXPLAIN THEMSELVES",
+        newAlbums.firstOrNull()?.let { "NEW DROP · ${it.title.uppercase(Locale.ROOT)}" }
+            ?: "JIOSAAVN · FULL CATALOG",
+        "SEARCH · TYPO-TOLERANT · LYRIC-VERIFIED",
+        if (favoritesCount > 0) "YOUR CRATES · $favoritesCount LIKED"
+        else "PULL TO REFRESH THE EDITION",
+    )
 
     private fun topArtistsFromProfile(): List<TopArtist> {
         if (brainFlag.disabled) return emptyList()
