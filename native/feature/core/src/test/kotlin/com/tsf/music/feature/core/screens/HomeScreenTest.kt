@@ -1,5 +1,6 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -10,6 +11,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
+import com.tsf.music.core.designsystem.PulseColors
+import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.DailyMix
 import com.tsf.music.core.model.TopArtist
@@ -22,7 +29,10 @@ import com.tsf.music.feature.core.fixtureCollection
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.contracts.FeedPage
 import com.tsf.music.feature.core.contracts.PulseHomeData
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +81,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { list, i -> plays += list to i },
                 onOpenCollection = {},
                 onOpenArtist = { openedArtists += it },
+                onGoAI = {},
             )
         }
         settle()
@@ -132,6 +143,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { list, i -> plays += list to i },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         settle()
@@ -182,6 +194,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { _, _ -> },
                 onOpenCollection = { opened += it },
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         settle()
@@ -213,6 +226,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { list, i -> plays += list to i },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         settle()
@@ -252,6 +266,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { _, _ -> },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         settle()
@@ -279,6 +294,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { _, _ -> },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         settle()
@@ -310,6 +326,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { _, _ -> },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
             )
         }
         // Pending edition load: TS renders <ShelfSkeleton /> (2×3 blocks), never
@@ -350,6 +367,7 @@ class HomeScreenTest : PulseComposeBase() {
                 onPlay = { _, _ -> },
                 onOpenCollection = {},
                 onOpenArtist = {},
+                onGoAI = {},
                 env = env,
             )
         }
@@ -358,5 +376,244 @@ class HomeScreenTest : PulseComposeBase() {
         scrollHomeTo("track-row")
         compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun F17_home_emptyStateShowsEmptyHomeAndCtaNavigatesToAI() {
+        val source = FakeHomeSource(
+            data = PulseHomeData(),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        var goAICalls = 0
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = { goAICalls += 1 },
+            )
+        }
+        settle()
+        settle()
+
+        compose.onNodeWithTag("home-empty").assertExists()
+        compose.onNodeWithText("YOUR FRONT PAGE, YOUR MUSIC").assertExists()
+        compose.onNodeWithText(
+            "SEARCH FOR SOMETHING YOU LOVE — TSF LEARNS YOUR TASTE AND BUILDS MIXES, RADIOS AND RECOMMENDATIONS JUST FOR YOU.",
+        ).assertExists()
+        compose.onNodeWithTag("home-empty-cta").assertExists()
+        compose.onNodeWithText("FILE A VIBE WITH THE WIRE ▸").assertExists()
+
+        val emptyBounds = compose.onNodeWithTag("home-empty").getUnclippedBoundsInRoot()
+        assertEquals(18f, emptyBounds.left.value, 0.5f)
+        assertEquals(393f, emptyBounds.right.value, 0.5f)
+
+        // TS order: EmptyHome sits above the always-rendered colophon divider.
+        compose.onNodeWithText("TSF MUSIC · PULSE EDITION · 320 KBPS ALWAYS").assertExists()
+        val colophonBounds = compose.onNodeWithText("TSF MUSIC · PULSE EDITION · 320 KBPS ALWAYS").getUnclippedBoundsInRoot()
+        assertTrue(colophonBounds.top.value >= emptyBounds.bottom.value)
+
+        val iconLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("▤").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(iconLayouts)
+        }
+        val iconStyle = iconLayouts.single().layoutInput.style
+        assertEquals(44f, iconStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.ink40, iconStyle.color)
+
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("YOUR FRONT PAGE, YOUR MUSIC").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(titleLayouts)
+        }
+        val titleStyle = titleLayouts.single().layoutInput.style
+        assertEquals(17f, titleStyle.fontSize.value, 0.01f)
+        assertEquals(PulseFonts.display, titleStyle.fontFamily)
+        assertEquals(PulseColors.ink, titleStyle.color)
+
+        val bodyLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(
+            "SEARCH FOR SOMETHING YOU LOVE — TSF LEARNS YOUR TASTE AND BUILDS MIXES, RADIOS AND RECOMMENDATIONS JUST FOR YOU.",
+        ).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(bodyLayouts) }
+        val bodyStyle = bodyLayouts.single().layoutInput.style
+        assertEquals(10.5f, bodyStyle.fontSize.value, 0.01f)
+        assertEquals(16f, bodyStyle.lineHeight.value, 0.01f)
+        assertEquals(0.6f, bodyStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseFonts.spaceMono, bodyStyle.fontFamily)
+        assertEquals(PulseColors.ink60, bodyStyle.color)
+
+        val ctaLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("FILE A VIBE WITH THE WIRE ▸").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(ctaLayouts)
+        }
+        val ctaStyle = ctaLayouts.single().layoutInput.style
+        assertEquals(10.5f, ctaStyle.fontSize.value, 0.01f)
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, ctaStyle.fontWeight)
+        assertEquals(PulseColors.ink, ctaStyle.color)
+
+        compose.onNodeWithTag("home-empty-cta").performClick()
+        settle()
+        assertEquals(1, goAICalls)
+    }
+
+    @Test
+    fun F17_home_emptyStateLawAndHiddenWhenShelvesExist() {
+        assertTrue(homeShowEmpty(PulseHomeData()))
+        assertFalse(homeShowEmpty(PulseHomeData(mixes = listOf(DailyMix("m", "M", "", "", emptyList())))))
+        assertFalse(homeShowEmpty(PulseHomeData(recents = listOf(fixtureTrack("r1")))))
+        assertFalse(homeShowEmpty(PulseHomeData(trending = listOf(fixtureTrack("t1")))))
+
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(fixtureTrack("t1", title = "Trend One"))),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+        compose.onNodeWithTag("home-empty").assertDoesNotExist()
+        compose.onNodeWithText("FILE A VIBE WITH THE WIRE ▸").assertDoesNotExist()
+    }
+
+    @Test
+    fun F17_home_pullToRefreshResetsFeedForcesLoadAndKeepsStaleUntilResolved() {
+        val oldTrack = fixtureTrack("tr-old", title = "Old Shelf")
+        val newTrack = fixtureTrack("tr-new", title = "New Shelf")
+        val feedTrack = fixtureTrack("f1", title = "Feed One")
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(oldTrack)),
+            refreshData = PulseHomeData(trending = listOf(newTrack)),
+            refreshHomeGate = gate,
+            feedHook = { FeedPage(listOf(feedTrack), hasMore = false) },
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+        assertEquals(1, source.loadHomeCalls)
+        assertEquals(0, source.refreshHomeCalls)
+        assertEquals(listOf(0), source.feedPages)
+        compose.onNodeWithText("OLD SHELF").assertExists()
+        compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(1)
+
+        compose.onNodeWithTag("home-screen").performTouchInput { swipeDown() }
+        advance(600)
+        settle()
+        assertEquals(1, source.refreshHomeCalls)
+        assertEquals(1, source.loadHomeCalls)
+        // Stale edition stays on screen while the forced load is in flight;
+        // resetFeed() already dropped the old feed rows.
+        compose.onNodeWithText("OLD SHELF").assertExists()
+        compose.onNodeWithText("NEW SHELF").assertDoesNotExist()
+        compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(0)
+
+        // A second pull while refreshing must not stack a second forced load.
+        compose.onNodeWithTag("home-screen").performTouchInput { swipeDown() }
+        advance(600)
+        settle()
+        assertEquals(1, source.refreshHomeCalls)
+
+        gate.complete(Unit)
+        settle()
+        settle()
+        compose.onNodeWithText("NEW SHELF").assertExists()
+        compose.onNodeWithText("OLD SHELF").assertDoesNotExist()
+        assertEquals(listOf(0, 0), source.feedPages)
+        compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(1)
+    }
+
+    @Test
+    fun F17_home_pullToRefreshFailureKeepsStaleEditionAndShowsHonestError() {
+        val oldTrack = fixtureTrack("tr-old", title = "Old Shelf")
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(oldTrack)),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        source.refreshHomeError = IllegalStateException("offline")
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+        compose.onNodeWithTag("home-error").assertDoesNotExist()
+
+        compose.onNodeWithTag("home-screen").performTouchInput { swipeDown() }
+        advance(600)
+        settle()
+        settle()
+        assertEquals(1, source.refreshHomeCalls)
+        assertEquals(1, source.loadHomeCalls)
+        compose.onNodeWithText("OLD SHELF").assertExists()
+        compose.onNodeWithTag("home-error").assertExists()
+        compose.onNodeWithTag("home-retry").assertExists()
+    }
+
+    @Test
+    fun F17_home_pullToRefreshEpochGuardDropsStaleFeedBatch() {
+        val staleFeed = fixtureTrack("stale", title = "Stale Feed")
+        val freshFeed = fixtureTrack("fresh", title = "Fresh Feed")
+        val firstGate = CompletableDeferred<Unit>()
+        var feedCalls = 0
+        val source = FakeHomeSource(
+            data = PulseHomeData(trending = listOf(fixtureTrack("tr", title = "Trend One"))),
+            feedHook = {
+                val call = feedCalls
+                feedCalls += 1
+                if (call == 0) {
+                    firstGate.await()
+                    FeedPage(listOf(staleFeed), hasMore = false)
+                } else {
+                    FeedPage(listOf(freshFeed), hasMore = false)
+                }
+            },
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+        // Initial feed page is still in flight (gated).
+        compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(0)
+
+        compose.onNodeWithTag("home-screen").performTouchInput { swipeDown() }
+        advance(600)
+        settle()
+        settle()
+        assertEquals(1, source.refreshHomeCalls)
+
+        firstGate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(listOf(0, 0), source.feedPages)
+        compose.onNodeWithText("FRESH FEED").assertExists()
+        compose.onNodeWithText("STALE FEED").assertDoesNotExist()
+        compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(1)
     }
 }

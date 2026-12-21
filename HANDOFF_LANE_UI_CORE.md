@@ -1629,3 +1629,90 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     are Home empty-state (`EmptyHome`) and pull-to-refresh parity against
     `src/screens/HomeScreen.tsx` if scoped in a future slice. No push
     performed (runner owns publication).
+
+- 2026-12-21T02:31Z — **Twenty-sixth slice — F17 Home empty state
+  (`EmptyHome`) and pull-to-refresh parity (Red→Green proven; local
+  checkpoint).**
+  - **Recon finding:** `HomeScreen.kt` had no `EmptyHome` when mixes, recents
+    and trending are all empty, and no pull-to-refresh path; TS
+    `src/screens/HomeScreen.tsx:599, 607-618, 733, 1318-1337, 1459-1482`
+    renders `EmptyHome` between the feed footer pieces and the colophon
+    divider, and wires `RefreshControl` (`tintColor`/`colors` orange) to
+    `setRefreshing(true) → resetFeed() → load(force = true) → finally
+    setRefreshing(false)`.
+  - **Acceptance checklist / behavior:**
+    - `contracts/PulseContracts.kt`: added defaulted
+      `PulseHomeSource.refreshHome(): PulseHomeData = loadHome()` as the TS
+      `load(force = true)` seam (integration implementors stay source
+      compatible).
+    - `screens/HomeScreen.kt`: added required `onGoAI: () -> Unit` callback;
+      `homeShowEmpty(data)` exact TS predicate (mixes && recents && trending
+      all empty). `EmptyHome` (`testTag("home-empty")`) matches TS literals:
+      horizontal margin 18, 2dp `ink40` dashed border (inside stroke, dash
+      on/off `width*3`/`width*2` like RN Android), padding 28, gap 12,
+      centered 44sp mono `ink40` glyph stand-in for `albums-outline`, 17sp
+      display uppercase ink title `YOUR FRONT PAGE, YOUR MUSIC`, 10.5sp mono
+      `ink60` centered body with lineHeight 16 / letterSpacing 0.6, acid
+      `Brutal` CTA (shadow 3, 1.5dp ink border, padding 16×11, marginTop 4)
+      with 10.5sp bold ink `FILE A VIBE WITH THE WIRE ▸`, invoking `onGoAI`.
+      Footer keeps TS order: feed-state slot → `EmptyHome` → colophon
+      divider (`24%` 2dp ink rule + 9sp letterSpacing 1.4 `ink40` copy),
+      gated by `!loading && shown != null`.
+    - Pull-to-refresh: Material3 `PullToRefreshBox` with orange indicator on
+      paper. Re-entry while `refreshing` is a no-op. Refresh increments the
+      feed epoch, clears feed batches/page/exhausted/primed and state idle,
+      keeps stale `data` on screen (`loading = data == null`), and forces
+      `source.refreshHome()`. Feed re-priming is gated on
+      `!feedPrimed && !refreshing` and epoch-checked, so a stale in-flight
+      feed batch cannot land after reset. Failure keeps the stale edition,
+      clears the spinner in `finally`, and surfaces honest `home-error` +
+      `home-retry`; cancellation is rethrown. Existing `retryKey` renamed
+      `loadSeq` to serve both retry and refresh requests.
+    - `TestFakes.kt`: `FakeHomeSource` gained `refreshHomeCalls`,
+      `refreshData`, `refreshHomeError`, `refreshHomeGate` and a suspending
+      `feedHook` (still implements the real `PulseHomeSource`).
+  - **Tests (5 new in `HomeScreenTest.kt`):**
+    `F17_home_emptyStateShowsEmptyHomeAndCtaNavigatesToAI` (copy, bounds
+    margin 18..393, icon 44/ink40, title/body/CTA text styles incl. 17sp
+    display, 10.5/16/0.6 mono, CTA 10.5 bold ink, colophon below empty box,
+    CTA click fires `onGoAI` once),
+    `F17_home_emptyStateLawAndHiddenWhenShelvesExist`,
+    `F17_home_pullToRefreshResetsFeedForcesLoadAndKeepsStaleUntilResolved`
+    (gated forced refresh, stale shelf stays, old feed rows dropped, second
+    pull during refresh does not stack, new shelf + re-primed feed page 0
+    after resolve),
+    `F17_home_pullToRefreshFailureKeepsStaleEditionAndShowsHonestError`,
+    `F17_home_pullToRefreshEpochGuardDropsStaleFeedBatch` (stale in-flight
+    page 0 resolves after refresh but is dropped; fresh feed page wins).
+    Red proof: initial targeted run of `HomeScreenTest` →
+    `13 tests completed, 4 failed`, first failure
+    `Failed: assertExists. Reason: Expected exactly '1' node but could not
+    find any node that satisfies: (TestTag = 'home-empty')`; green targeted
+    run after implementation → exit 0.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **238 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**950 passed / 950
+      total**, 0 failed, 0 errors, 0 skipped, 135 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,388,878 bytes).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `209/220`, F `28/32`
+      (telemetry stamp `2026-12-21 02:31 UTC`; F17 was already credited).
+  - **Residual / out-of-lane blockers:** the pull-to-refresh indicator uses
+    Material3 `PullToRefreshDefaults.Indicator` (paper container / orange
+    arc) rather than a pixel port of the platform `RefreshControl` spinner;
+    failed refresh resets the feed and then re-primes from the surviving
+    stale edition under the existing Kotlin eager-prime convention (TS
+    waits for `onEndReached`). All earlier residuals remain: integration
+    providers for TrackMenu persistence/radio, `lookupArtistPhoto`,
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()`/queue-sheet
+    settings/`visualizerFeatures`; Player share capture host/
+    `PulseImageLoader.RenderSettled`; `applyMetaOverride`/`armFlight` wiring;
+    `PseudoVisualizer` D28 real-FFT wave; F7/F10/F29 `:app` wiring/F30/F32
+    `:app`/integration-level.
+  - **Next bounded task:** integration pass wires the documented provider
+    seams and app Suspense to `PulseScreenSkeleton`; no further identified
+    in-lane behavioral drift in `HomeScreen` after this slice. No push
+    performed (runner owns publication).

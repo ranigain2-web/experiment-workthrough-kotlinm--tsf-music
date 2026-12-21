@@ -465,9 +465,13 @@ class FakeHomeSource(
     var data: PulseHomeData = PulseHomeData(),
     var loadHomeError: Exception? = null,
     var loadHomeGate: CompletableDeferred<Unit>? = null,
-    var feedHook: (Int) -> FeedPage = { FeedPage(emptyList(), hasMore = false) },
+    var feedHook: suspend (Int) -> FeedPage = { FeedPage(emptyList(), hasMore = false) },
+    var refreshData: PulseHomeData? = null,
+    var refreshHomeError: Exception? = null,
+    var refreshHomeGate: CompletableDeferred<Unit>? = null,
 ) : PulseHomeSource {
     var loadHomeCalls = 0
+    var refreshHomeCalls = 0
     val feedPages = mutableListOf<Int>()
 
     override suspend fun loadHome(): PulseHomeData {
@@ -475,6 +479,13 @@ class FakeHomeSource(
         loadHomeGate?.await()
         loadHomeError?.let { throw it }
         return data
+    }
+
+    override suspend fun refreshHome(): PulseHomeData {
+        refreshHomeCalls += 1
+        refreshHomeGate?.await()
+        refreshHomeError?.let { throw it }
+        return refreshData ?: data
     }
 
     override suspend fun loadFeedPage(page: Int): FeedPage {
