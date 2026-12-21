@@ -509,6 +509,7 @@ class FakeSearchSource(
     val suggestionQueries = mutableListOf<String>()
     val calls = mutableListOf<SearchCall>()
     var chartsCalls = 0
+    var searchGate: CompletableDeferred<Unit>? = null
 
     override suspend fun suggestions(prefix: String): List<SearchSuggestion> {
         suggestionQueries += prefix
@@ -523,6 +524,7 @@ class FakeSearchSource(
     ): SearchOutcome {
         val call = SearchCall(query, mode, source, page)
         calls += call
+        searchGate?.await()
         return searchHook(call)
     }
 

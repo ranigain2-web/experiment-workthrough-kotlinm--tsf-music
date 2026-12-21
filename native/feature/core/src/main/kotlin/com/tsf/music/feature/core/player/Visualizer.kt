@@ -182,6 +182,26 @@ fun barTransform(value: Double, amplitude: Double): BarTransform {
     )
 }
 
+/**
+ * The transform actually rendered by the shipped TS component
+ * (`src/player/PseudoVisualizer.tsx:118-125`), which uses
+ * `Animated.Value.interpolate` to map 0→1 linearly onto scaleY
+ * `[MIN_BAR_SCALE, 1]` (with the matching bottom-anchored translateY).
+ *
+ * Kept separate from [barTransform], which mirrors the pure helper export in
+ * `src/player/visualizer.ts:97-103` (locked by the wave-3 lock test); the two
+ * agree at value 0 and 1 but diverge on intermediate values, where the shipped
+ * component is linear rather than clamped at the floor.
+ */
+fun barAnimatedTransform(value: Double, amplitude: Double): BarTransform {
+    val t = max(0.0, min(1.0, value))
+    val scale = lerp(VisualizerSpec.MIN_BAR_SCALE, 1.0, t)
+    return BarTransform(
+        scaleY = scale,
+        translateY = ((1.0 - scale) * amplitude) / 2.0,
+    )
+}
+
 /** The per-bar loop durations (ms) — up/down strokes of one beat. */
 fun barDurations(state: VisualizerState): BarDurations {
     val base = VisualizerSpec.LOOP_BASE_MS / max(VisualizerSpec.SPEED_FLOOR, state.speed)

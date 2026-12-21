@@ -342,7 +342,21 @@ enum class SearchSourceFilter(val wire: String, val label: String) {
     YOUTUBE("youtube", "YOUTUBE"),
 }
 
-data class SearchSuggestion(val text: String, val topQuery: Boolean = false)
+data class SearchSuggestion(
+    val text: String,
+    val topQuery: Boolean = false,
+    val subtitle: String = "",
+    val image: String = "",
+    val isArtist: Boolean = false,
+)
+
+enum class SearchNoteSource { TAG, STORY }
+
+data class SearchNoteHit(
+    val snippet: String,
+    val recordingKey: String = "",
+    val source: SearchNoteSource = SearchNoteSource.TAG,
+)
 
 data class SearchOutcome(
     val tracks: List<Track> = emptyList(),
@@ -353,6 +367,11 @@ data class SearchOutcome(
     val degraded: Boolean = false,
     val hasMore: Boolean = false,
     val notes: List<String> = emptyList(),
+    val noteHits: List<SearchNoteHit> = emptyList(),
+    val vibeChips: List<String> = emptyList(),
+    val partialTitle: String? = null,
+    val corrected: String? = null,
+    val relaxedQuery: String? = null,
 )
 
 interface PulseSearchSource {

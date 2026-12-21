@@ -1716,3 +1716,157 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     seams and app Suspense to `PulseScreenSkeleton`; no further identified
     in-lane behavioral drift in `HomeScreen` after this slice. No push
     performed (runner owns publication).
+
+- 2026-12-21T02:59Z — **Twenty-seventh slice — F18 Search editorial UI parity
+  against `src/screens/SearchScreen.tsx` (Red→Green proven; local
+  checkpoint).**
+  - **Contract extensions (all defaulted / source compatible):**
+    `SearchSuggestion` gained `subtitle`, `image`, `isArtist`;
+    `SearchOutcome` gained `vibeChips`, `partialTitle`, `corrected`,
+    `relaxedQuery`, `noteHits`; added `SearchNoteSource { TAG, STORY }` and
+    `SearchNoteHit(snippet, recordingKey, source)`. Added defaulted
+    `SearchScreen(onGoAI = {}, onNoteClick = {})`. Existing `notes:
+    List<String>` still maps to TAG rows. `SearchSourceFilter` enum literals
+    (`ALL/SAAVN/ITUNES/YOUTUBE`) remain pinned by `ComponentsPureTest`.
+  - **UI parity implemented in `SearchScreen.kt`:** `THE INDEX` masthead as
+    34sp OutlineText (`-0.2` tracking / 36 lineHeight) + 7dp orange edition
+    dot + `TYPO-TOLERANT · LYRIC-VERIFIED · SIX-STAGE ENGINE`; mode row
+    above the 48dp hard-shadow field (orange shadow on focus, monoBold 11.5,
+    4dp ink offset, exact placeholder `TYPE A SONG, ARTIST, OR A LINE YOU
+    REMEMBER`); source filter row hidden while browsing; recent-search
+    FlowRow + clear; 18 numbered paper genre cards (1.45 aspect, 1.5dp ink
+    border, display 13 label, 7.5/11 hint) with search-on-tap; Counting House
+    chart chips; acid `MINDBEAT WIRE` banner (`TYPE A VIBE · GET 25 SONGS`,
+    invokes `onGoAI`) and centered colophon; suggestion rail rows now use
+    shared `search-suggest-row` tags with 34dp bordered art/icon, uppercase
+    title/subtitle, acid `BEST GUESS` badge (`search-suggest-topquery`) and
+    arrow for non-top rows, plus TS's always-present `YOUR RECENT SEARCHES`
+    header when recents exist with filtered rows (≤3); centered orange
+    loading spinner + monoBold 10 `SEARCHING THE STACKS…`; dashed 2dp `ink40`
+    zero card (`NOT IN THE STACKS` display 17, honest copy 10.5/16/0.3,
+    `DID YOU MEAN` label/chips only for ≥3-char queries, `TRY YOUTUBE`
+    honest source switch and `FILE THE VIBE` invoking `onGoAI`); orange
+    `📝 YOUR NOTES` section with TAG/STORY badge, snippet, key (`| → ·`) and
+    note-click callback; partial-artist note (border 1.5, lineHeight 15,
+    artist chips execute `${partialTitle ?: query} ${artist}`); rescue /
+    degraded / relaxed notes + corrected `DID YOU MEAN “…”` tap-to-search
+    chip (debounced search); `N VERIFIED` ink/acid tag + `FOR “QUERY”`;
+    top-result `Brutal` card (92dp Artwork, uppercase display 17 title,
+    source chip `SONG/PREVIEW/YT SONG/YT VIDEO`, uppercase artist, lyric or
+    reason chip, 44dp ink play FAB), `SONGS` rule label, remaining rows via
+    `SongRow` index-preserving with playback env EQ state; bottom probe 480px
+    wired through `snapshotFlow(scrollState)` while retaining the legacy
+    manual `LOAD MORE` contract chip and honest `END OF RESULTS`.
+  - **Tests (8 new in `SearchScreenTest.kt`, existing assertions updated to
+    TS literals/testIDs):** chrome/browse/wire/colophon, loading + suggestion
+    rail/recent rows, top-result hero artwork 92 + FAB 44 + type chip,
+    rescue/partial flow, VIBE chips + corrected note + notes, zero-state
+    dashed copy/actions/AI, rich STORY/TAG note key/click + recent-rail
+    header, bottom-probe 480 law. Red proof: first targeted run after adding
+    parity tests failed on missing `onGoAI`/style/field contract and old
+    literals; after implementation targeted Search suite green (15 tests).
+    Rich-notes Red proof: compile failed on unresolved
+    `SearchNoteHit`/`SearchNoteSource`/`noteHits`/`onNoteClick`; targeted
+    green after implementation → 16 tests passed. Full lane suite green.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **246 tests**, 0 failed, 0 errors,
+      0 skipped; final targeted Search suite 16/16).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**958 passed / 958
+      total**, 0 failed, 0 errors, 0 skipped, 135 XML reports; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,438,030 bytes).
+  - **Residual / out-of-lane blockers:** TS renders two source choices
+    (`CATALOG`/`YOUTUBE`) while the Kotlin contract keeps four pinned filter
+    values and testIDs (`ALL/SAAVN/ITUNES/YOUTUBE`); TS plan-driven
+    did-you-mean corrections remain suggestion-derived here; TS deep engine
+    behaviors (uncontrolled stable-field throttle, AbortController
+    generation/seatbelt final paint/page-2 composition/LRCLIB float/prefetch
+    LRU, async storage recents/notes FTS, data-saver colophon) stay behind
+    the `PulseSearchSource` seam and existing contract tests; `SearchScreen`
+    still has no `:app` call site. All earlier residuals remain: integration
+    providers for TrackMenu persistence/radio, `lookupArtistPhoto`,
+    `PulsePlaybackEnv` shuffle/repeat/`intelligenceEnabled()`/queue-sheet
+    settings/`visualizerFeatures`; Player share capture host/
+    `PulseImageLoader.RenderSettled`; `applyMetaOverride`/`armFlight` wiring;
+    `PseudoVisualizer` D28 real-FFT wave; F7/F10/F29 `:app` wiring/F30/F32
+    `:app`/integration-level.
+  - **Next bounded task:** continue the screen parity audit with the next
+    smallest coherent slice — LibraryScreen against
+    `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
+    or Playlist/Collection if Library has no remaining visual drift. No push
+    performed (runner owns publication).
+
+- 2026-12-21T03:32Z — **Twenty-eighth slice — close open P2 issues #68/#69
+  (Toast exit snapshot + shipped icon vocabulary) and #67 (PseudoVisualizer
+  shipped curve) (Red→Green proven; local checkpoints).**
+  - **#68 Toast exit animation (`9033c8d`):** `ToastController.hide()` still
+    immediately sets `current = null`; `ToastController` now also keeps an
+    internal `lastMessage` snapshot that is mounted while the row exits and
+    cleared only after `ToastSpec.HIDE_MS` when no replacement is active.
+    `ToastHost` drives `AnimatedVisibility` from `message != null`, renders
+    `message ?: controller.lastMessage` inside the transition, and exits with
+    `slideOutVertically(tween(HIDE_MS)) + fadeOut(tween(HIDE_MS))`. The
+    `LaunchedEffect(message?.id)` timer clears only if the same toast is still
+    current, so a replacement toast during exit cancels the pending clear
+    (matching TS `ToastProvider`'s 220ms `setToast(null)` completion callback).
+  - **#69 Toast icon vocabulary (`9033c8d`):** `iconGlyph` (now `internal`)
+    maps all 29 shipped toast icon names explicitly and distinctly —
+    `heart-outline` ♡, `heart` ♥, `checkmark-circle` ✓,
+    `checkmark-circle-outline` ☑, `alert-outline` !,
+    `alert-circle-outline` ⚠, `information-circle-outline` i,
+    `refresh-outline` ↻, `create-outline` ✎, `trash-outline` 🗑, `play` ▶,
+    `pause` ⏸, `add` +, `add-circle` ⊕, `arrow-down-circle-outline` ⤓,
+    `remove-outline` ⊖, `remove-circle-outline` ⊘, `bookmarks-outline` ⚑,
+    `time-outline` ◷, `timer-outline` ⏱, `sparkles` ✦,
+    `sparkles-outline` ✧, `radio` ◉, `radio-outline` ◎,
+    `desktop-outline` ▭, `pulse` ∿, `folder-open-outline` 📂,
+    `trending-up` ↗, `volume-mute` 🔇 — with substring fallbacks for any
+    future variants. No shipped caller falls through to `•` anymore.
+  - **#67 PseudoVisualizer curve (`ea0f423`):** kept the locked pure helper
+    `barTransform` untouched (it matches TS `src/player/visualizer.ts:97-103`
+    and `tests/wave3_visualizer_locks.test.ts:66-71`), added
+    `barAnimatedTransform(value, amplitude)` in `Visualizer.kt` that clamps
+    the animated input to `[0,1]` and linearly interpolates scaleY from
+    `MIN_BAR_SCALE` (0.35) to 1 with matching bottom-anchored translateY, and
+    wired `PseudoVisualizer.kt` to it, matching
+    `src/player/PseudoVisualizer.tsx:118-125`.
+  - **Tests added/updated:** `F25_toastHost_keepsSnapshotDuringExitAndReplacementCancelsExit`
+    samples explicit hide mid-exit (row + text still present at 100ms, absent
+    after 220ms+), replacement during exit, and auto-dismiss mid-exit;
+    `F25_toastHost_iconGlyphCoversShippedVocabularyDistinctly` asserts all 29
+    names map to distinct expected glyphs;
+    `F25_toastHost_iconGlyphMapping`/`F25_toastHost_omitsIconWhenMessageHasNone`
+    wait past `HIDE_MS` for teardown;
+    `F11_pseudoVisualizer_linearInterpolateCurveMatchesShippedComponent`
+    asserts scaleY/translateY at 0, 0.35, 0.5, 1 and input clamping (amp 40:
+    13.0/8.45/6.5/0.0 translateY). Red proofs: Toast tests first failed on
+    `checkmark-circle-outline` returning ✓, the mid-exit row missing at
+    line 419, and an initial visibility effect regression (7 tests, 6 failed)
+    which was fixed by storing the snapshot on the controller instead of a
+    post-composition effect; PseudoVisualizer test first failed to compile
+    with unresolved `barAnimatedTransform`.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **249 tests**, 0 failed, 0 errors,
+      0 skipped; +3 tests over prior 246 baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**137 XML / 981 passed /
+      981 total**, 0 failed, 0 errors, 0 skipped; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,487,182 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `209 / 220`, `F:28/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+  - **Residual / out-of-lane blockers:** Toast glyphs remain semantic text
+    glyphs rather than real `Ionicons` vector assets (same approach as the
+    prior slice; no icon library dependency added); `ToastController` carries
+    the internal exit snapshot state; PseudoVisualizer still has the D28
+    real-FFT wave seam; all earlier residuals remain (integration providers
+    for TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, F7/F10/F29 `:app` wiring, LibraryScreen
+    has no `:app` call site yet).
+  - **Next bounded task:** continue the screen parity audit with the next
+    smallest coherent slice — LibraryScreen against
+    `src/screens/LibraryScreen.tsx` (chip/sort/grid chrome and crate rows),
+    or Playlist/Collection if Library has no remaining visual drift. No push
+    performed (runner owns publication).
