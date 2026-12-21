@@ -196,6 +196,100 @@ class AudioServiceTest {
     }
 
     @Test
+    fun D24_headless_service_picks_up_smart_volume_toggle_on_tick() = runBlocking {
+        val rows = mapOf(
+            recordingKeyOf("Song banger", "Artist-banger") to BakedFeatures(e = 1.0, v = 0.5, d = 0.5),
+        )
+        setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
+        try {
+            val store = testStore()
+            store.setSmartVolume(true)
+            val writes = ArrayList<Double>()
+            VolumeBus.writer = { writes.add(it) }
+            val track = audioTrack("banger", artist = "Artist-banger")
+            val engine = FakeAudioEngine().apply {
+                q.add(track)
+                idx = 0
+                dur = 200_000L
+            }
+            val svc = PlaybackServiceCore(engine, deps(store = store, appState = "background"))
+            svc.initHeadless()
+            svc.onTick(1_000L, 200_000L)
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(0.82, writes.last(), 1e-12)
+
+            // Production store-only toggle is observed on the next tick.
+            store.setSmartVolume(false)
+            svc.onTick(2_000L, 200_000L)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(1.0, writes.last(), 1e-12)
+
+            // Direct service seam applies immediately (ON curve, OFF 1.0).
+            svc.setSmartVolume(true)
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(0.82, writes.last(), 1e-12)
+            svc.setSmartVolume(false)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+            assertEquals(1.0, writes.last(), 1e-12)
+            assertFalse(store.getSmartVolume())
+        } finally {
+            resetFeatureTableForTests()
+        }
+    }
+
+    @Test
+    fun D24_foreground_service_tick_preserves_provider_smart_volume_curve() = runBlocking {
+        val rows = mapOf(
+            recordingKeyOf("Song banger", "Artist-banger") to BakedFeatures(e = 1.0, v = 0.5, d = 0.5),
+        )
+        setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
+        try {
+            val store = testStore()
+            store.setSmartVolume(true)
+            val track = audioTrack("banger", artist = "Artist-banger")
+            val engine = FakeAudioEngine().apply {
+                q.add(track)
+                idx = 0
+                dur = 200_000L
+            }
+            val controller = PlayerControllerCore(
+                engine,
+                ControllerDeps(
+                    store = store,
+                    bridge = FakeBridge(),
+                    now = { 1_000L },
+                    sdkInt = 33,
+                    requestNotificationPermission = {},
+                    waitMs = {},
+                    getDownloadIndex = { emptyList() },
+                    getSongById = { null },
+                    ytStreamUrlForTrack = { null },
+                    resolveStreamUrl = { it.streamUrl },
+                    loadPersistedQueue = { null },
+                    onQueueChanged = { _, _ -> },
+                    recommendations = { _, _ -> emptyList() },
+                    toast = { _, _ -> },
+                    setTimer = { _, _ -> Any() },
+                    clearTimer = {},
+                ),
+            )
+            assertTrue(controller.handleActiveTrackChange(track, "active"))
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+
+            val service = PlaybackServiceCore(engine, deps(store = store, appState = "foreground"))
+            service.onTick(1_000L, 200_000L)
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+
+            store.setSmartVolume(false)
+            service.onTick(2_000L, 200_000L)
+            controller.updateProgress(2_000L, 200_000L, true)
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
+        } finally {
+            resetFeatureTableForTests()
+        }
+    }
+
+    @Test
     fun D19_autoplay_seed_station_ended_and_legacy_fallback() = runBlocking {
         val offEngine = FakeAudioEngine().apply { q.add(audioTrack("t")) }
         val off = PlaybackServiceCore(offEngine, deps(autoplay = { false }))

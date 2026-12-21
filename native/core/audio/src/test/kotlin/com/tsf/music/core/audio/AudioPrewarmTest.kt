@@ -10,7 +10,9 @@ import com.tsf.music.core.network.setImagePrefetcherForTests
 import com.tsf.music.core.network.setNetworkKindForTests
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -245,5 +247,51 @@ class AudioPrewarmTest {
             SaavnRescueCore.resolveSaavnRow(row) { null }
         }
         assertEquals(SaavnRescueCore.FAILED_CAP, SaavnRescueCore.failedCount())
+    }
+
+    @Test
+    fun D43_saavn_rescue_parallel_resolvers_are_thread_safe_and_capped() = runBlocking {
+        val workers = 8
+        val perWorker = 80
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val jobs = (0 until workers).map { w ->
+            async(Dispatchers.Default) {
+                try {
+                    for (i in 0 until perWorker) {
+                        val row = audioTrack("saavn-w$w-$i", source = TrackSource.SAAVN, saavnId = null)
+                        val resolved = SaavnRescueCore.resolveSaavnRow(row) {
+                            yield()
+                            null
+                        }
+                        assertNull(resolved)
+                    }
+                } catch (t: Throwable) {
+                    failures.add(t)
+                }
+            }
+        }
+        jobs.forEach { it.await() }
+        assertTrue(failures.isEmpty(), "parallel rescue failures: ${failures.take(3)}")
+        assertEquals(SaavnRescueCore.FAILED_CAP, SaavnRescueCore.failedCount())
+
+        // Single-threaded FIFO eviction remains exact: only the newest cap
+        // entries are negative-cached, the oldest five fall out.
+        SaavnRescueCore.resetForTests()
+        val overCap = SaavnRescueCore.FAILED_CAP + 5
+        for (i in 0 until overCap) {
+            val row = audioTrack("saavn-x$i", source = TrackSource.SAAVN, saavnId = null)
+            assertNull(SaavnRescueCore.resolveSaavnRow(row) { null })
+        }
+        assertEquals(SaavnRescueCore.FAILED_CAP, SaavnRescueCore.failedCount())
+
+        var evictedCalls = 0
+        val evicted = audioTrack("saavn-x0", source = TrackSource.SAAVN, saavnId = null)
+        assertNull(SaavnRescueCore.resolveSaavnRow(evicted) { evictedCalls += 1; null })
+        assertEquals(1, evictedCalls)
+
+        var cachedCalls = 0
+        val newest = audioTrack("saavn-x${overCap - 1}", source = TrackSource.SAAVN, saavnId = null)
+        assertNull(SaavnRescueCore.resolveSaavnRow(newest) { cachedCalls += 1; null })
+        assertEquals(0, cachedCalls)
     }
 }

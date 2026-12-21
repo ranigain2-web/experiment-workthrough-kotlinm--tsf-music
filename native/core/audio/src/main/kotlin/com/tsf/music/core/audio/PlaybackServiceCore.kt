@@ -47,6 +47,9 @@ class PlaybackServiceCore(
     var headlessInitialized: Boolean = false
         private set
 
+    @Volatile
+    private var lastSmartVolumeSetting: Boolean? = null
+
     var lastTrackId: String = ""
         private set
     var refreshing: Boolean = false
@@ -223,6 +226,7 @@ class PlaybackServiceCore(
             val queue = engine.getQueue()
             val idx = engine.getActiveIndex()
             val active = if (idx != null && idx in queue.indices) queue[idx] else null
+            syncSmartVolumeSetting(active)
             if (active != null && active.id.isNotEmpty()) {
                 if (active.id != lastTrackId) {
                     lastTrackId = active.id
@@ -271,6 +275,58 @@ class PlaybackServiceCore(
             throw t
         } catch (t: Throwable) {
             AudioLog.warn("service.tick", t)
+        }
+    }
+
+    /**
+     * D24 — live Smart Volume toggle seam. Applies the persisted setting to
+     * the shared VolumeBus immediately for the active track (OFF ⇒ exactly
+     * 1.0, ON ⇒ current energy curve) and persists it. Never touches device
+     * volume.
+     */
+    suspend fun setSmartVolume(on: Boolean) {
+        lastSmartVolumeSetting = on
+        try {
+            smartVolume.setActive(on)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("service.smartVolume.setActive", t)
+        }
+        try {
+            val queue = engine.getQueue()
+            val idx = engine.getActiveIndex()
+            val active = if (idx != null && idx in queue.indices) queue[idx] else null
+            if (active != null) smartVolume.applyForTrack(BakedAudioLookup.energy(active))
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("service.smartVolume.apply", t)
+        }
+    }
+
+    /**
+     * D24 — the UI toggle writes only the persisted store; pick up an
+     * external change on the 1s tick and re-apply the current energy curve
+     * (or exactly 1.0 when OFF) without waiting for a track transition.
+     */
+    private fun syncSmartVolumeSetting(active: Track?) {
+        val persisted = try {
+            deps.store.getSmartVolume()
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("service.smartVolume.read", t)
+            return
+        }
+        if (lastSmartVolumeSetting == persisted) return
+        lastSmartVolumeSetting = persisted
+        try {
+            smartVolume.syncActive(persisted, active?.let { BakedAudioLookup.energy(it) })
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("service.smartVolume.sync", t)
         }
     }
 
