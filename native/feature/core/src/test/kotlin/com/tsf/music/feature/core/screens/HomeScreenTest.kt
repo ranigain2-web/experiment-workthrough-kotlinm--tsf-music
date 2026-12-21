@@ -676,4 +676,39 @@ class HomeScreenTest : PulseComposeBase() {
         compose.onNodeWithText("STALE FEED").assertDoesNotExist()
         compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(1)
     }
+
+    @Test
+    fun F17_home_mastheadAvatarDispatchesStatsShortcut() {
+        val source = FakeHomeSource(
+            data = PulseHomeData(userName = "Ravi", quickTracks = listOf(fixtureTrack("q1", title = "Quick One"))),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        var statsOpened = 0
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+                onOpenStats = { statsOpened += 1 },
+            )
+        }
+        settle()
+        settle()
+        val avatar = compose.onNodeWithTag("home-avatar").getUnclippedBoundsInRoot()
+        assertEquals("TS avatar width", 40f, (avatar.right - avatar.left).value, 0.01f)
+        assertEquals("TS avatar height", 40f, (avatar.bottom - avatar.top).value, 0.01f)
+        val letterLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("R").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(letterLayouts)
+        }
+        val letterStyle = letterLayouts.single().layoutInput.style
+        assertEquals(15f, letterStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.acid, letterStyle.color)
+        assertEquals(PulseFonts.display, letterStyle.fontFamily)
+        compose.onNodeWithTag("home-avatar").performClick()
+        settle()
+        assertEquals(1, statsOpened)
+    }
 }

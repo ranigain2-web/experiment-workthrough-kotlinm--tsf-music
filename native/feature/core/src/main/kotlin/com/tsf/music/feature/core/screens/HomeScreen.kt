@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -34,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -657,21 +655,30 @@ private fun HomeMasthead(data: PulseHomeData, onOpenStats: () -> Unit = {}) {
                     maxLines = 1,
                 )
             }
-            Box(
+            // TS `Brutal haptic shadow={3} onInk onPress={...} style={styles.avatar}
+            // testID="home-avatar"`: 40dp ink block, acid display initial, 3dp
+            // orange hard shadow on the shared pressable control.
+            Brutal(
+                onClick = onOpenStats,
+                shadow = 3.dp,
+                onInk = true,
                 modifier = Modifier
-                    .size(44.dp)
-                    .testTag("home-avatar")
-                    .clickable(onClick = onOpenStats)
-                    .clip(CircleShape)
-                    .background(PulseColors.orange),
-                contentAlignment = Alignment.Center,
+                    .size(40.dp)
+                    .testTag("home-avatar"),
             ) {
-                Text(
-                    text = name.substring(0, 1).uppercase(),
-                    color = PulseColors.ink,
-                    fontFamily = PulseFonts.display,
-                    fontSize = 18.sp,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PulseColors.ink),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = name.substring(0, 1).uppercase(),
+                        color = PulseColors.acid,
+                        fontFamily = PulseFonts.display,
+                        fontSize = 15.sp,
+                    )
+                }
             }
         }
     }
