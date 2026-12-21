@@ -13,6 +13,8 @@ import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.SearchSourceFilter
 import com.tsf.music.feature.core.contracts.SEARCH_GENRES
 import com.tsf.music.feature.core.screens.dayPartForHour
+import com.tsf.music.feature.core.screens.homeMastheadDayWord
+import com.tsf.music.feature.core.screens.homeMastheadGreeting
 import com.tsf.music.feature.core.screens.homeQuickTileWidth
 import com.tsf.music.feature.core.ui.PulseTab
 import com.tsf.music.feature.core.ui.PulseTabSpec
@@ -227,6 +229,15 @@ class ComponentsPureTest {
         assertEquals(157, homeQuickTileWidth(360))
         assertEquals(137, homeQuickTileWidth(320))
         assertEquals(0, homeQuickTileWidth(45))
+
+        // TS masthead dayWord/greeting split at 12 and 17 only (23-4 is still
+        // Morning here, unlike daypart()'s Late Night Frequencies).
+        assertEquals("Morning" to "Good morning,", homeMastheadDayWord(0) to homeMastheadGreeting(0))
+        assertEquals("Morning" to "Good morning,", homeMastheadDayWord(11) to homeMastheadGreeting(11))
+        assertEquals("Afternoon" to "Good afternoon,", homeMastheadDayWord(12) to homeMastheadGreeting(12))
+        assertEquals("Afternoon" to "Good afternoon,", homeMastheadDayWord(16) to homeMastheadGreeting(16))
+        assertEquals("Evening" to "Good evening,", homeMastheadDayWord(17) to homeMastheadGreeting(17))
+        assertEquals("Evening" to "Good evening,", homeMastheadDayWord(23) to homeMastheadGreeting(23))
     }
 
     @DisplayName("F18: SearchSpec literals, prefetch threshold, browse columns, 18 categories")

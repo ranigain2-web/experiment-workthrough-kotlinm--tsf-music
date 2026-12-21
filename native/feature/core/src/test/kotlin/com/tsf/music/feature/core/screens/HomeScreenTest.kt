@@ -9,12 +9,14 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.Collection
@@ -46,6 +48,32 @@ class HomeScreenTest : PulseComposeBase() {
     private fun scrollHomeTo(tag: String) {
         compose.onNodeWithTag("home-screen").performScrollToNode(hasTestTag(tag))
     }
+
+    private fun layoutOf(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    private fun styleOf(text: String) = layoutOf(text).layoutInput.style
+
+    private fun currentHour(): Int =
+        java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+
+    private fun expectedDayWord(): String {
+        val hour = currentHour()
+        return if (hour < 12) "Morning" else if (hour < 17) "Afternoon" else "Evening"
+    }
+
+    private fun expectedGreeting(): String {
+        val hour = currentHour()
+        val greeting = if (hour < 12) "Good morning," else if (hour < 17) "Good afternoon," else "Good evening,"
+        return greeting.uppercase(java.util.Locale.ROOT)
+    }
+
+    private fun expectedEdition(): String =
+        "${expectedDayWord().uppercase(java.util.Locale.ROOT)} EDITION"
 
     @Test
     fun F17_home_loadsEditorialMastheadHeroTickerAndCallbacks() {
@@ -90,7 +118,8 @@ class HomeScreenTest : PulseComposeBase() {
         assertEquals(1, source.loadHomeCalls)
         compose.onNodeWithTag("home-screen").assertExists()
         compose.onNodeWithTag("home-avatar").assertExists()
-        compose.onNodeWithText("GOOD DAY, RAVI").assertExists()
+        compose.onNodeWithText(expectedGreeting()).assertExists()
+        compose.onNodeWithText("RAVI").assertExists()
         compose.onNodeWithText("VOL. 34").assertExists()
         compose.onNodeWithText("Morning Tape").assertExists()
         compose.onNodeWithText("FRESH MIX").assertExists()
@@ -149,7 +178,8 @@ class HomeScreenTest : PulseComposeBase() {
         settle()
         settle()
         compose.onNodeWithTag("home-avatar").assertExists()
-        compose.onNodeWithText("GOOD DAY, LISTENER").assertExists()
+        compose.onNodeWithText(expectedGreeting()).assertExists()
+        compose.onNodeWithText("READER").assertExists()
         compose.onAllNodesWithTag("shelf-card").assertCountEquals(1)
         compose.onAllNodesWithTag("quick-tile").assertCountEquals(2)
 
@@ -675,6 +705,109 @@ class HomeScreenTest : PulseComposeBase() {
         compose.onNodeWithText("FRESH FEED").assertExists()
         compose.onNodeWithText("STALE FEED").assertDoesNotExist()
         compose.onAllNodesWithTag("endless-feed-song").assertCountEquals(1)
+    }
+
+
+    @Test
+    fun F17_home_mastheadMatchesShippedEditionGreetingAndAvatarLayout() {
+        val source = FakeHomeSource(
+            data = PulseHomeData(userName = "Ravi", quickTracks = listOf(fixtureTrack("q1", title = "Quick One"))),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+
+        // TS editionRow: orange 7dp dot, bold 9.5sp ink60 day word, regular
+        // 9.5sp ink40 VOL. 34, letterSpacing 1.8, gaps 10, marginBottom 8.
+        val editionLabel = expectedEdition()
+        compose.onNodeWithText(editionLabel).assertExists()
+        val editionStyle = styleOf(editionLabel)
+        assertEquals(9.5f, editionStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.Bold, editionStyle.fontWeight)
+        assertEquals(PulseColors.ink60, editionStyle.color)
+        assertEquals(1.8f, editionStyle.letterSpacing.value, 0.01f)
+        val volStyle = styleOf("VOL. 34")
+        assertEquals(9.5f, volStyle.fontSize.value, 0.01f)
+        assertEquals(FontWeight.W400, volStyle.fontWeight)
+        assertEquals(PulseColors.ink40, volStyle.color)
+        assertEquals(1.8f, volStyle.letterSpacing.value, 0.01f)
+
+        // TS huge: solid 34sp display greeting, lineHeight 33, letterSpacing -0.2.
+        val greetingText = expectedGreeting()
+        compose.onNodeWithText(greetingText).assertExists()
+        val greetingStyle = styleOf(greetingText)
+        assertEquals(34f, greetingStyle.fontSize.value, 0.01f)
+        assertEquals(33f, greetingStyle.lineHeight.value, 0.01f)
+        assertEquals(-0.2f, greetingStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseFonts.display, greetingStyle.fontFamily)
+        assertEquals(PulseColors.ink, greetingStyle.color)
+
+        // TS hugeOutline: outlined 34sp display name, lineHeight 36, outline 1.6.
+        compose.onNodeWithText("RAVI").assertExists()
+        val nameStyle = styleOf("RAVI")
+        assertEquals(34f, nameStyle.fontSize.value, 0.01f)
+        assertEquals(36f, nameStyle.lineHeight.value, 0.01f)
+        assertEquals(-0.2f, nameStyle.letterSpacing.value, 0.01f)
+        assertEquals(PulseFonts.display, nameStyle.fontFamily)
+        assertEquals(PulseColors.ink, nameStyle.color)
+
+        // TS masthead: paddingHorizontal 18, paddingTop 14; mastRow aligns
+        // items flex-end with gap 12.
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val greetingBounds = compose.onNodeWithText(greetingText).getUnclippedBoundsInRoot()
+        val nameBounds = compose.onNodeWithText("RAVI").getUnclippedBoundsInRoot()
+        val editionBounds = compose.onNodeWithText(editionLabel).getUnclippedBoundsInRoot()
+        val volBounds = compose.onNodeWithText("VOL. 34").getUnclippedBoundsInRoot()
+        val dot = compose.onNodeWithTag("home-edition-dot").getUnclippedBoundsInRoot()
+        val avatar = compose.onNodeWithTag("home-avatar").getUnclippedBoundsInRoot()
+        assertEquals(18f, (greetingBounds.left - root.left).value, 0.5f)
+        assertEquals(7f, (dot.right - dot.left).value, 0.5f)
+        assertEquals(7f, (dot.bottom - dot.top).value, 0.5f)
+        assertEquals(10f, (editionBounds.left - dot.right).value, 0.5f)
+        assertEquals(10f, (volBounds.left - editionBounds.right).value, 0.5f)
+        assertEquals(8f, (greetingBounds.top - editionBounds.bottom).value, 0.5f)
+        assertEquals(18f, (root.right - avatar.right).value, 0.5f)
+        assertEquals(avatar.bottom.value, nameBounds.bottom.value, 0.5f)
+    }
+
+    @Test
+    fun F17_home_mastheadFallsBackToReaderAndTWhenUserNameEmpty() {
+        val source = FakeHomeSource(
+            data = PulseHomeData(userName = "", quickTracks = listOf(fixtureTrack("q1", title = "Quick One"))),
+            feedHook = { FeedPage(emptyList(), hasMore = false) },
+        )
+        setPulseContent {
+            HomeScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                onOpenArtist = {},
+                onGoAI = {},
+            )
+        }
+        settle()
+        settle()
+
+        compose.onNodeWithText(expectedGreeting()).assertExists()
+        compose.onNodeWithText("READER").assertExists()
+        compose.onNodeWithText("LISTENER").assertDoesNotExist()
+        val letterLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("T").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(letterLayouts)
+        }
+        val letterStyle = letterLayouts.single().layoutInput.style
+        assertEquals(15f, letterStyle.fontSize.value, 0.01f)
+        assertEquals(PulseColors.acid, letterStyle.color)
+        assertEquals(PulseFonts.display, letterStyle.fontFamily)
     }
 
     @Test
