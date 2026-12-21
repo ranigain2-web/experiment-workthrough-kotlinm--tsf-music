@@ -1523,3 +1523,43 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     testID-bounds audit against `src/components`/`src/screens` if any
     component-level drift remains. No push performed (runner owns
     publication).
+
+- 2026-12-21T01:45Z — **Twenty-fourth slice — Toast icon omission parity
+  (F25 Red→Green proven; local checkpoint).**
+  - **Recon/audit finding (`components/Toast.kt`):** TS `src/components/Toast.tsx:88-90`
+    renders the Ionicons glyph only when `toast.icon` is truthy; a caller that
+    omits the icon gets a text-only ink pill. Kotlin always emitted
+    `iconGlyph(null)` (`•`) on every icon-less toast. Fixed by guarding on
+    `!shown.icon.isNullOrEmpty()` and narrowing `iconGlyph(icon: String)` with no
+    null/bullet path; added `toast-icon` testID on the rendered glyph. No new
+    catches, timers, or loops.
+  - **Test:** added `ComponentComposeTest.F25_toastHost_omitsIconWhenMessageHasNone`
+    — icon-less toast renders `pulse-toast` + message text with zero `toast-icon`
+    nodes and zero `•`; icon-bearing toast renders `toast-icon` with `♥`. Red
+    proof: first run failed `Failed to assert count of nodes ... found '1' node
+    that satisfies: (TestTag = 'toast-icon') Text = '[•]'`; green after the
+    conditional.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (21 XML / **228 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**935 passed / 935
+      total**, 0 failed, 0 errors, 0 skipped, 134 XML reports).
+    - Gate: `python3 .github/scripts/verify_invariants.py` → exit 0 /
+      `PASS (0 stubs, 0 forbidden RNG)`, verified `208/220`, F `27/32`
+      (telemetry stamp `2026-12-21 01:43 UTC`).
+  - **Residual / out-of-lane blockers:** unchanged — integration providers own
+    TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`
+    shuffle/repeat/`intelligenceEnabled()`/queue-sheet settings/`visualizerFeatures`;
+    Player share capture host/`PulseImageLoader.RenderSettled`; TS
+    `applyMetaOverride`/`armFlight` wiring (pure `PulseMetaOverride.apply`
+    exists but SongRow/screens do not yet receive an override source);
+    `PseudoVisualizer` D28 real-FFT wave belongs to audio/integration; F7/F10/
+    F29/F30/F32 remain `:app`/integration-level. Observation noted without
+    change: TS `Toast.tsx:89` colors the icon `colors.accentDeep` (maps to ink)
+    on the ink pill, while Kotlin uses `orangeDeep`; left visible rather than
+    matching an apparent TS invisibility defect, pending integration/product call.
+  - **Next bounded task:** no further identified in-lane behavioral drift; next
+    pass should be integration wiring of the documented provider seams (or a new
+    scoped issue). No push performed (runner owns publication).

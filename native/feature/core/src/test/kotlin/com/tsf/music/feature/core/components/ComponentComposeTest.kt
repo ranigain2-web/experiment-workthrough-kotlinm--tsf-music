@@ -402,6 +402,28 @@ class ComponentComposeTest : PulseComposeBase() {
     }
 
     @Test
+    fun F25_toastHost_omitsIconWhenMessageHasNone() {
+        val controller = ToastController()
+        setPulseContent { ToastHost(controller) }
+        compose.runOnIdle { controller.show("NOTHING TO SHARE YET") }
+        settle()
+        compose.onNodeWithTag("pulse-toast", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("NOTHING TO SHARE YET", useUnmergedTree = true).assertExists()
+        // TS Toast renders the Ionicons only when `toast.icon` is truthy —
+        // no bullet or placeholder glyph when the caller omits an icon.
+        compose.onAllNodesWithTag("toast-icon", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("\u2022", useUnmergedTree = true).assertCountEquals(0)
+
+        compose.runOnIdle { controller.show("SAVED TO CRATE", "heart", 500L) }
+        settle()
+        compose.onNodeWithTag("toast-icon", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
+        controller.hide()
+        settle()
+        compose.onAllNodesWithTag("pulse-toast", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
     fun F16_auraVisualizer_threeLayersAcrossAllModes() {
         val palette = PaletteMath.paletteFrom("#5B4BC4", "#8B7CF6", "k")
         setPulseContent {

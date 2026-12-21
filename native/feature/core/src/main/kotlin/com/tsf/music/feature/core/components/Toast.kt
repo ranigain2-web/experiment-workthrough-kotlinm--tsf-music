@@ -71,8 +71,7 @@ class ToastController {
     }
 }
 
-private fun iconGlyph(icon: String?): String = when {
-    icon == null -> "\u2022"
+private fun iconGlyph(icon: String): String = when {
     icon.contains("heart-outline") -> "\u2661"
     icon.contains("heart") -> "\u2665"
     icon.contains("checkmark") -> "\u2713"
@@ -118,13 +117,17 @@ fun ToastHost(controller: ToastController, modifier: Modifier = Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(ToastSpec.GAP_DP.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = iconGlyph(shown.icon),
-                        color = PulseColors.orangeDeep,
-                        fontSize = 17.sp,
-                        fontFamily = PulseFonts.archivo,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    // TS renders the icon only when `toast.icon` is truthy.
+                    if (!shown.icon.isNullOrEmpty()) {
+                        Text(
+                            text = iconGlyph(shown.icon),
+                            modifier = Modifier.testTag("toast-icon"),
+                            color = PulseColors.orangeDeep,
+                            fontSize = 17.sp,
+                            fontFamily = PulseFonts.archivo,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     MonoText(
                         text = shown.message,
                         size = ToastSpec.TEXT_SIZE_SP.sp,
