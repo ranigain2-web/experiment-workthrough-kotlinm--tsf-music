@@ -683,6 +683,47 @@ class PlayerControllerCore(
         }
     }
 
+    /**
+     * D24 — live Smart Volume toggle. Applies the current track's multiplier
+     * to the bus synchronously (OFF == exactly 1.0 immediately, ON == the
+     * current energy curve), then persists; a persistence failure never
+     * blocks the apply.
+     */
+    suspend fun setSmartVolume(on: Boolean) {
+        try {
+            VolumeBus.setSmartVolumeMultiplier(
+                SmartVolumeCore.effectiveSmartMultiplier(currentTrackEnergy(), on),
+            )
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.apply", t)
+        }
+        try {
+            deps.store.setSmartVolume(on)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.persist", t)
+        }
+    }
+
+    private suspend fun currentTrackEnergy(): Double? {
+        val active = _ui.value.active ?: _ui.value.optimistic
+        if (active != null) return BakedAudioLookup.energy(active)
+        return try {
+            val queue = engine.getQueue()
+            val idx = engine.getActiveIndex()
+            val current = idx?.let { queue.getOrNull(it) }
+            current?.let { BakedAudioLookup.energy(it) }
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("controller.smartVolume.currentTrack", t)
+            null
+        }
+    }
+
     suspend fun setAutoplay(on: Boolean) {
         _ui.update { it.copy(autoplay = on) }
         try {

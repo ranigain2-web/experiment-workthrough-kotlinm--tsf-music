@@ -202,9 +202,11 @@ class AppPlaybackEnv(
     override suspend fun setAutoplay(on: Boolean) = core.setAutoplay(on)
 
     override suspend fun setSmartVolume(on: Boolean) {
-        // The service core reads this setting when it initializes smart
-        // volume; the store is the persisted single source of truth.
-        store.setSmartVolume(on)
+        // Keep the headless engine's cached flag coherent for background
+        // transitions, then re-apply the controller's current track curve
+        // synchronously (D24: OFF => exactly 1.0 immediately).
+        audio.serviceCore.setSmartVolume(on)
+        core.setSmartVolume(on)
     }
 
     override suspend fun setReducedHaptics(on: Boolean) {

@@ -93,6 +93,17 @@ class PlaybackServiceCore(
         headlessInitialized = true
     }
 
+    /** D24 — live Smart Volume toggle for the headless service path. */
+    fun setSmartVolume(on: Boolean) {
+        try {
+            smartVolume.setActive(on)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            AudioLog.warn("service.smartVolume", t)
+        }
+    }
+
     // ── D16 — remote handlers ─────────────────────────────────────────
 
     suspend fun remotePlay() {

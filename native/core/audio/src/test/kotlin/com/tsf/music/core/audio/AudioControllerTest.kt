@@ -625,4 +625,45 @@ class AudioControllerTest {
         c.prev()
         assertEquals(listOf("play-request", "skip-request", "skip-request"), marks)
     }
+
+    @Test
+    fun D24_smart_volume_toggle_reapplies_current_track_immediately() = runBlocking {
+        resetFeatureTableForTests()
+        try {
+            val banger = audioTrack("banger").copy(title = "Club Banger", artist = "High Energy Artist")
+            setFeatureTableForTests(
+                MapFeatureTable(
+                    "test",
+                    "2026-12-20",
+                    mapOf(
+                        recordingKeyOf("Club Banger", "High Energy Artist") to
+                            BakedFeatures(e = 1.0, v = 0.5, d = 0.5),
+                    ),
+                ),
+            )
+            val store = testStore().apply { setSmartVolume(true) }
+            val writes = ArrayList<Double>()
+            VolumeBus.writer = { writes.add(it) }
+            val c = PlayerControllerCore(FakeAudioEngine(), deps(store = store))
+            c.handleActiveTrackChange(banger, "active")
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
+            assertEquals(0.82, writes.last(), 1e-9)
+
+            // OFF must re-apply exactly 1.0 while preserving an active fade.
+            VolumeBus.setFadeFactor("sleep", 0.5)
+            c.setSmartVolume(false)
+            assertFalse(store.getSmartVolume())
+            assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
+            assertEquals(0.5, writes.last(), 1e-9)
+            VolumeBus.clearFadeFactor("sleep")
+
+            // ON must lift the same track back to its curve immediately.
+            c.setSmartVolume(true)
+            assertTrue(store.getSmartVolume())
+            assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
+            assertEquals(0.82, writes.last(), 1e-9)
+        } finally {
+            resetFeatureTableForTests()
+        }
+    }
 }
