@@ -661,7 +661,7 @@ private fun ControlRow(
                     color = titleColor,
                     modifier = Modifier.weight(1f),
                 )
-                if (on != null) AiSwitch(on)
+                if (on != null) AiSwitch(on, Modifier.testTag("$tag-switch"))
             }
             Spacer(Modifier.height(3.dp))
             MonoText(sub, color = PulseColors.ink60, size = 10.5.sp, letterSpacing = 0.3.sp)

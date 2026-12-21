@@ -177,6 +177,9 @@ class StatsFidelityPresentationTest {
         compose.onNodeWithText("A2").assertExists()
         compose.onNodeWithText("A3").assertExists()
         compose.onNodeWithTag("stats-artist-artwork-2").assertExists()
+        // TS maps the whole topArtists list; only the photo lookup is capped at 8.
+        compose.onNodeWithTag("stats-artist-8").assertExists()
+        compose.onNodeWithTag("stats-artist-name-8").assertTextEquals("ARTIST 9")
     }
 
     @Test

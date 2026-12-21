@@ -401,7 +401,7 @@ fun StatsScreen(
                 modifier = Modifier.testTag("stats-empty-artists"),
             )
         } else {
-            topArtists.take(8).forEachIndexed { index, artist ->
+            topArtists.forEachIndexed { index, artist ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
