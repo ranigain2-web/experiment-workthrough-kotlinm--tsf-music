@@ -135,6 +135,8 @@ fun HomeScreen(
     onGoAI: () -> Unit,
     modifier: Modifier = Modifier,
     env: PulsePlaybackEnv? = null,
+    /** F11 avatar shortcut into Stats (TS `home-avatar` opens the audit). */
+    onOpenStats: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val rowPlayback = rememberSongRowPlaybackState(env)
@@ -277,7 +279,7 @@ fun HomeScreen(
                 item { PulseShelfSkeleton() }
             }
             if (shown != null) {
-                item { HomeMasthead(shown) }
+                item { HomeMasthead(shown, onOpenStats = onOpenStats) }
                 item {
                     Row(
                         modifier = Modifier
@@ -590,7 +592,7 @@ private fun Modifier.horizontalScrollable(): Modifier =
     this.then(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()))
 
 @Composable
-private fun HomeMasthead(data: PulseHomeData) {
+private fun HomeMasthead(data: PulseHomeData, onOpenStats: () -> Unit = {}) {
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     val (dayTitle, _) = dayPartForHour(hour)
     val name = data.userName.trim().ifEmpty { "LISTENER" }
@@ -627,7 +629,8 @@ private fun HomeMasthead(data: PulseHomeData) {
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(PulseColors.orange)
-                    .testTag("home-avatar"),
+                    .testTag("home-avatar")
+                    .clickable(onClick = onOpenStats),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
