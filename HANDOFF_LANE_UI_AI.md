@@ -635,3 +635,37 @@ Behavior source of truth: `src/screens/MindbeatWireScreen.tsx` (`run()` clears r
 **Residual known in-lane gaps (not claimed closed):** Stats still renders legacy `stats-resume` (empty sessions) and `stats-decade` (null Time Machine) controls with `onResumeSession`/`decadeYear`, whereas TS hides Session Memory without sessions and keeps the decade button inside non-null Time Machine only; existing `StatsPresentationTest`/`Wave6bShellScreenTest` pin those legacy hooks, so changing them needs an intentional caller-contract decision. Taste still uses text glyphs for Ionicons and default Material `OutlinedTextField` styling. App wiring (`:app`) remains runner-owned.
 
 **Next bounded task:** no open `lane:ui-ai` issues; await a fresh lane issue. If continuing parity, reconcile the Stats legacy empty-session/empty-Time-Machine hooks with TS and update the shell tests/callers accordingly; keep all changes inside `native/feature/ai/`.
+
+## 18. F21 Stats empty-session/Time-Machine gate + honest loading state (2026-12-21 01:21 UTC)
+
+**Code commit:** `92baed7cefaa680a695d51a52f7193a9c360578b` (`fix(ui-ai): hide empty Stats session card and gate decade radio on Time Machine`). Closes the §17 residual Stats parity gap with the intentional in-lane caller-contract decision (only in-lane test callers existed). No lane issue was open, no WIP branch existed, and no push was performed.
+
+Behavior source of truth: `src/screens/StatsScreen.tsx` (loading branch `CRUNCHING YOUR LISTENING DATA…`; Session Memory card rendered only when `sessions.length > 0` with `testID="session-memory-card"`; Time Machine card renders decade radio `testID="decade-radio-btn"` only inside non-null `timeMachine` with year from `dayStartTs`) and F11 (`decade-radio-btn`, `resume-session-*`).
+
+**Spec Lock / acceptance checklist:**
+- [x] Empty `sessions` hides the whole Session Memory surface: no `session-memory-card`, no `stats-resume`, no `RESUME A SESSION`, no `SESSION MEMORY` heading.
+- [x] Non-empty sessions render the card with TS testID `session-memory-card`; per-row `resume-session-*`, busy label and all-rows disabled lock preserved.
+- [x] Null `timeMachine` renders only the honest empty card with no decade control; the decade button exists only with non-null Time Machine data.
+- [x] Decade button uses F11/TS testID `decade-radio-btn` (no legacy `stats-decade`) and label derives from `timeMachine.dayStartTs` only; busy label/disable preserved.
+- [x] Null `audit` renders TS's honest `CRUNCHING YOUR LISTENING DATA…` loading state with no fabricated zero audit box/radar.
+- [x] In-lane callers/tests updated; removed non-TS `onResumeSession` and `decadeYear` parameters and the invented nullable-year `PLAY THE SOUND OF A DECADE` fallback.
+
+**Changes:**
+- [x] `StatsScreen.kt`: removed legacy empty-session `stats-resume` branch and non-TS `onResumeSession` param; Session Memory renders only when `sessions.isNotEmpty()` with `session-memory-card`; removed `decadeYear` and null-Time-Machine decade branch, moved `decade-radio-btn` to non-null Time Machine only (year from `dayStartTs`); restructured top bar outside the scroll body and added the `currentAudit == null` loading box with no zeroed stats.
+- [x] `StatsLogic.kt`: added verbatim `STATS_LOADING = "CRUNCHING YOUR LISTENING DATA…"`; narrowed `statsDecadeButtonLabel(busy, year: Int)` to TS's two real labels.
+- [x] Tests: `StatsPresentationTest` +3 (`emptySessionMemoryIsHiddenEntirely`, `loadingAuditShowsHonestCrunchingCopyAndNoZeroAuditBox`, `timeMachineEmptyHasNoDecadeButton`), session tag updated to `session-memory-card`, decade tests now use a non-null Time Machine fixture and `decade-radio-btn`; `StatsFidelityPresentationTest` updated to `decade-radio-btn` and asserts no decade control on empty Time Machine; `StatsFidelityTest` drops the non-TS neutral fallback assertion; `Wave6bShellScreenTest` uses a real session snapshot + Time Machine day and clicks `resume-session-s-shell` / `decade-radio-btn`.
+- [x] **Red/Green TDD (honest log):** focused Red (`StatsPresentationTest`, `StatsFidelityPresentationTest`, `Wave6bShellScreenTest`): **34 tests completed, 10 failed** — `stats-resume` present when empty, `session-memory-card` missing, `stats-decade` present on null Time Machine, `decade-radio-btn` missing, `CRUNCHING YOUR LISTENING DATA…` missing. After implementation focused Green exit 0; no expectations were weakened (tests updated only for the deliberate TS testID/API corrections).
+
+**Verification (real output, 2026-12-21 01:21 UTC):**
+- Focused Red: `cd native && ./gradlew :feature:ai:testDebugUnitTest --tests "com.tsf.music.feature.ai.StatsPresentationTest" --tests "com.tsf.music.feature.ai.StatsFidelityPresentationTest" --tests "com.tsf.music.feature.ai.Wave6bShellScreenTest" --quiet --console=plain` → exit 1, `34 tests completed, 10 failed`.
+- Lane suite: `cd native && ./gradlew :feature:ai:testDebugUnitTest --quiet --console=plain` → exit **0**; **172 / 172 tests, 0 failed, 0 errors, 0 skipped** across 22 XML reports (was 169).
+- Lint: `cd native && ./gradlew :feature:ai:lintDebug --quiet --console=plain` → exit **0**.
+- Full gate (run once at end): `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → **GRADLE_EXIT=0**; `native/app/build/outputs/apk/debug/app-debug.apk` assembled.
+- Invariants: `python3 .github/scripts/verify_invariants.py` → exit **0**, **208 / 220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:27/32 · G:1/8`), **930 passed / 930 total** (`0 failed`, `0 skipped` across 133 XML reports), `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden RNG)`.
+- Self-audit: diff touches only `native/feature/ai/` production/tests + this handoff; no new catches, stubs, `TODO`/`FIXME`, `NotImplementedError`, RNG, shared contracts, build files, workflows, or other lanes; `git diff --check` clean.
+
+**Blockers:** none in-lane. App wiring (`:app`) remains runner/integration; it should pass a real `sessions` list (empty until snapshots exist), `onResumeSessionById`, `timeMachine`, `onDecadeRadio` and a null `audit` while the ledger loads.
+
+**Known remaining minor gaps:** Stats/Taste text glyphs approximate Ionicons and some card shadows/borders are close but not pixel-identical; no behavioral gaps identified in this slice. App navigation/wiring remains runner-owned.
+
+**Next bounded task:** no open `lane:ui-ai` issues and no known behavioral in-lane gaps; await a fresh lane issue.
