@@ -2023,3 +2023,101 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     against `src/screens/PlaylistScreen.tsx` (or CollectionScreen if Playlist
     has no remaining drift), and re-check the issue queue after #95/#94 are
     integrated. No push performed (runner owns publication).
+
+- 2026-12-21T21:52Z — **Thirty-first slice — PlaylistScreen visual/behavior
+  parity against `src/screens/PlaylistScreen.tsx` (`3ade236`).**
+  - **Behavior (`screens/PlaylistScreen.kt`):** top-bar title (`YOUR CRATE` /
+    `MINDBEAT DISPATCH`) now centered 9.5sp bold ink60 letterSpacing 2sp with
+    no horizontal padding (was left-aligned `MonoText` with 10dp padding);
+    header meta line centered 10sp ink60 letterSpacing 1sp maxLines 2 and uses
+    `!promptText.isNullOrEmpty()` (JS truthiness) instead of `isNullOrBlank()`;
+    AI art sparkle glyph 40sp (was 42sp, TS Ionicons `sparkles` size 40);
+    empty state matches TS (`padding 32`, `gap 10`, `▤` 38sp ink40, title
+    16sp display centered, body 10sp spaceMono ink60 centered lineHeight 16);
+    removed the extra 10dp top padding before the track list so rows start
+    right after headerCard's 8dp bottom padding. Existing loading/not-found,
+    pin/remove honesty, and deterministic reverse-order shuffle tests kept.
+  - **Tests (`PlaylistScreenTest.kt`):** added
+    `F20_playlist_topBarHeaderMetaAndListSpacingMatchShippedLayout` and
+    `F20_playlist_emptyStateMatchesShippedMetrics`, and extended
+    `F20_playlist_aiArtBlockIs180` with the 40sp sparkle check. Red proof:
+    `expected:<Center> but was:<Unspecified>`, missing `▤` node,
+    `expected:<40.0> but was:<42.0>` (262 tests, 3 failed); green after
+    (`:feature:core:testDebugUnitTest` exit 0, 262 tests).
+
+- 2026-12-21T21:55Z — **Thirty-second slice — CollectionScreen visual parity
+  against `src/screens/CollectionScreen.tsx` (`0cd287c`).**
+  - **Behavior (`screens/CollectionScreen.kt`):** top-bar subtitle now
+    centered 9.5sp bold ink60 letterSpacing 2sp (removed horizontal padding);
+    loading state is a centered `Column` (paddingVertical 32, gap 12) with a
+    36dp orange `CircularProgressIndicator` stroke 4 (`collection-loading-
+    spinner`) plus the 9.5sp bold ink60 letterSpacing 2sp `PULLING THE
+    RECORDS…` label under `collection-loading` (replaced the lone 20dp-padded
+    text); failed state is a centered `Column` (paddingVertical 32, gap 12)
+    with `☁` 34sp ink40 and centered 10sp ink60 letterSpacing 1sp message
+    (existing `collection-retry` affordance preserved); artist Top Albums and
+    Timeline sections are full-width with inner 18dp horizontal padding,
+    marginTop 10, gap 8 between header/rail, timeline rail gap 8, undated
+    caption horizontal padding 18; track list no longer adds an extra 6dp top
+    padding.
+  - **Tests (`CollectionScreenTest.kt`, `TestFakes.kt`):** added
+    `FakeCrateSource.collectionGate` for the loading state and four tests:
+    `F20_collection_topBarHeaderMetaAndListSpacingMatchShippedLayout`,
+    `F20_collection_loadingStateMatchesShippedChrome`,
+    `F20_collection_failedStateMatchesShippedChrome`, and
+    `F20_collection_topAlbumsAndTimelineSectionSpacingMatchShippedLayout`.
+    Red proof: 266 tests, 4 failed (missing `collection-loading`, top-bar
+    `Unspecified` alignment, missing cloud glyph, section spacing); green
+    after (`:feature:core:testDebugUnitTest` exit 0, 266 tests).
+
+- 2026-12-21T22:00Z — **Thirty-third slice — Home masthead parity against
+  `src/screens/HomeScreen.tsx:1049-1080,1337-1363` (`d8a65a5`).**
+  - **Behavior (`screens/HomeScreen.kt`):** replaced the drifted
+    `GOOD DAY, NAME` masthead with the shipped edition/greeting layout:
+    masthead padding 18dp horizontal / 14dp top (no bottom); `mastRow` row
+    aligned flex-end with 12dp gap; edition row has a 7dp orange dot
+    (`home-edition-dot`), bold 9.5sp ink60 `MORNING/AFTERNOON/EVENING
+    EDITION` letterSpacing 1.8sp, regular 9.5sp ink40 `VOL. 34` letterSpacing
+    1.8sp, 10dp gaps and 8dp bottom margin; solid 34sp display greeting
+    (`GOOD MORNING,` / `GOOD AFTERNOON,` / `GOOD EVENING,`, lineHeight 33sp,
+    letterSpacing -0.2sp, ink); outlined 34sp display name (lineHeight 36sp,
+    letterSpacing -0.2sp, outline 1.6dp) with `READER` fallback; avatar
+    initial falls back to `T` and keeps 40dp ink block, acid 15sp display
+    letter, and `onOpenStats` click wiring. Added pure helpers
+    `homeMastheadDayWord(hour)` / `homeMastheadGreeting(hour)` (three-way
+    split at 12/17, distinct from `dayPartForHour`'s Late Night branch).
+  - **Tests (`HomeScreenTest.kt`, `ComponentsPureTest.kt`):** added
+    `F17_home_mastheadMatchesShippedEditionGreetingAndAvatarLayout` (styles,
+    dot/row/list geometry, avatar flex-end alignment) and
+    `F17_home_mastheadFallsBackToReaderAndTWhenUserNameEmpty`; updated two
+    existing masthead assertions to hour-derived greeting + `RAVI`/`READER`;
+    added `homeMastheadDayWord`/`homeMastheadGreeting` boundary assertions to
+    `ComponentsPureTest`. Red proof: 4 HomeScreenTest failures (`EVENING
+    EDITION` / `GOOD EVENING,` missing); green after (17/17 HomeScreenTest).
+  - **Verification (real output, this run, covers all three slices):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **268 tests**, 0 failed, 0 errors,
+      0 skipped; +8 over the 260-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0; invariant script reports
+      **1139 passed / 1139 total** across 194 XML reports, 0 failed, 0 skipped;
+      debug APK `native/app/build/outputs/apk/debug/app-debug.apk`
+      (24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification; #90 is blocked on #95 (`TsfApp.kt` `onOpenStats` wiring,
+    `lane:integration`). Home chips row still uses shared `PulseChip`
+    (TS `chipRow` paddingTop 14/gap 8, 11.5sp label, 1.5dp border, 14×7
+    padding) and the TS `OFFLINE — PULL TO RETRY` chip is not rendered
+    because `PulseHomeData` has no offline field — future slice/contract
+    follow-up. All earlier residuals remain (integration providers for
+    TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level, remaining screen parity follow-ups).
+  - **Next bounded task:** audit `LibraryScreen.kt` against
+    `src/screens/LibraryScreen.tsx` for remaining visual parity (or
+    `PlayerScreen.kt` if Library has no drift), and re-check the issue queue
+    after #95/#94 are integrated. No push performed (runner owns publication).
