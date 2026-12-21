@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.tsf.music.core.designsystem.CssColor
 import com.tsf.music.core.designsystem.MonoText
 import com.tsf.music.core.designsystem.PulseColors
@@ -55,7 +57,9 @@ import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.components.Artwork
 import com.tsf.music.feature.core.components.EqualizerBars
+import com.tsf.music.feature.core.contracts.PulseMetaOverride
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
+import com.tsf.music.feature.core.contracts.applyMetaOverride
 import java.util.Locale
 
 enum class PulseTab(val label: String, val testId: String) {
@@ -271,6 +275,20 @@ fun rememberSongRowPlaybackState(env: PulsePlaybackEnv?): SongRowPlaybackState {
     )
 }
 
+private val EmptyMetaOverridesFlow: StateFlow<Map<String, PulseMetaOverride>> =
+    MutableStateFlow(emptyMap())
+
+/**
+ * Subscribe to the live metadata display lens. Production env publishes
+ * updates from the real `MetaOverrides` cache so rows/player recompose
+ * immediately after save/remove.
+ */
+@Composable
+fun rememberMetaOverrides(env: PulsePlaybackEnv?): Map<String, PulseMetaOverride> {
+    val overrides by (env?.metaOverrides ?: EmptyMetaOverridesFlow).collectAsState()
+    return overrides
+}
+
 /** PULSE track-row literals — verbatim from `src/components/TrackRow.tsx`. */
 object SongRowSpec {
     const val PADDING_HORIZONTAL_DP = 18
@@ -357,6 +375,8 @@ fun SongRow(
     onPress: () -> Unit = {},
     onLongPress: (() -> Unit)? = null,
     track: Track? = null,
+    /** E4/E10 — metadata override display lens keyed by provider recording key. */
+    metaOverrides: Map<String, PulseMetaOverride> = emptyMap(),
     subtitle: String? = null,
     reasonLabel: String? = null,
     showArtwork: Boolean = true,
@@ -368,13 +388,16 @@ fun SongRow(
     onToggleLike: (Track) -> Unit = {},
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val displayTitle = track?.title ?: title
-    val displayArtist = track?.artist ?: artist
+    val shownTrack = remember(track, metaOverrides) {
+        track?.let { applyMetaOverride(it, metaOverrides) }
+    }
+    val displayTitle = shownTrack?.title ?: title
+    val displayArtist = shownTrack?.artist ?: artist
     val seed = track?.id ?: displayTitle
     val sub = (
         subtitle ?: listOfNotNull(
             displayArtist.takeIf { it.isNotEmpty() },
-            track?.album?.takeIf { it.isNotEmpty() },
+            shownTrack?.album?.takeIf { it.isNotEmpty() },
         ).joinToString(" \u00B7 ")
         ).uppercase(Locale.ROOT)
     val customReason = reasonLabel?.takeIf { it.isNotEmpty() }
@@ -456,7 +479,7 @@ fun SongRow(
                         }
                     } else {
                         Artwork(
-                            uri = track?.artwork.orEmpty(),
+                            uri = shownTrack?.artwork.orEmpty(),
                             seed = seed,
                             modifier = Modifier.testTag("track-artwork"),
                             size = SongRowSpec.ART_SIZE_DP.dp,

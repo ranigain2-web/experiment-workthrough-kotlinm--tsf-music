@@ -127,6 +127,8 @@ class FakePlaybackEnv(
     override val shuffle: StateFlow<Boolean> = shuffleFlow
     private val repeatFlow = MutableStateFlow(PulseRepeatMode.OFF)
     override val repeatMode: StateFlow<PulseRepeatMode> = repeatFlow
+    val metaOverridesFlow = MutableStateFlow<Map<String, PulseMetaOverride>>(emptyMap())
+    override val metaOverrides: StateFlow<Map<String, PulseMetaOverride>> = metaOverridesFlow
     var lyricsFetches = 0
     override val lyrics: PulseLyricsSource = PulseLyricsSource {
         lyricsFetches += 1

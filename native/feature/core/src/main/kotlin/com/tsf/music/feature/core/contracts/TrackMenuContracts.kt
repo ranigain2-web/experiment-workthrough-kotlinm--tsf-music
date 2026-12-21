@@ -1,6 +1,7 @@
 package com.tsf.music.feature.core.contracts
 
 import com.tsf.music.core.model.Track
+import com.tsf.music.core.network.recordingKey
 
 /**
  * Local metadata correction (port of `MetaOverride` in
@@ -39,6 +40,17 @@ data class PulseMetaOverride(
             artwork = clean.artwork ?: track.artwork,
         )
     }
+}
+
+/**
+ * Render-boundary display lens (TS `applyMetaOverride(track, getMetaOverridesSync())`):
+ * resolves by provider recording identity and returns the SAME track when no
+ * override exists, so playback/ledger identity stays provider-native.
+ */
+fun applyMetaOverride(track: Track, overrides: Map<String, PulseMetaOverride>): Track {
+    if (overrides.isEmpty()) return track
+    val override = overrides[recordingKey(track)] ?: return track
+    return override.apply(track)
 }
 
 /** TS `addTrackToPlaylist` returns false for an existing row, true when added. */

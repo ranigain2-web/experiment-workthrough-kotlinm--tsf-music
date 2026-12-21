@@ -81,6 +81,7 @@ import com.tsf.music.feature.core.contracts.SearchSourceFilter
 import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.ui.PulseChip
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberMetaOverrides
 import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -164,6 +165,7 @@ fun SearchScreen(
 ) {
     val scope = rememberCoroutineScope()
     val rowPlayback = rememberSongRowPlaybackState(env)
+    val metaOverrides = rememberMetaOverrides(env)
     val scrollState = rememberScrollState()
     var fieldText by remember { mutableStateOf(initialQuery) }
     var query by remember { mutableStateOf(initialQuery) }
@@ -1173,6 +1175,7 @@ fun SearchScreen(
                             title = track.title,
                             artist = track.artist,
                             track = track,
+                            metaOverrides = metaOverrides,
                             isActive = rowPlayback.activeTrackId == track.id,
                             isPlaying = rowPlayback.isPlaying,
                             reasonLabel = track.reason,

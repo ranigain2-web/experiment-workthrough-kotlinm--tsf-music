@@ -102,6 +102,7 @@ import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.contracts.PulseTrackMenuExtraAction
+import com.tsf.music.feature.core.contracts.applyMetaOverride
 import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.skipNext
 import com.tsf.music.feature.core.contracts.skipPrevious
@@ -347,6 +348,12 @@ fun PlayerScreen(
     val shuffleOn by env.shuffle.collectAsState()
     val repeatMode by env.repeatMode.collectAsState()
     val active = state.currentTrack
+    // F5 — the playing card/header/artwork/share show the corrected metadata
+    // (display lens only; playback/ledger identity stays provider-native).
+    val metaOverrides by env.metaOverrides.collectAsState()
+    val shown = remember(active, metaOverrides) {
+        active?.let { applyMetaOverride(it, metaOverrides) }
+    }
 
     // F11 — the track's baked/proxy features feed the pseudo-visualizer
     // behind the art. TS effect guard: empty title/artist → null (calm wash).
@@ -574,8 +581,8 @@ fun PlayerScreen(
         val idx = activeLrcIndex(syncedLines, state.positionMs)
         if (idx in syncedLines.indices) syncedLines[idx].text else null
     } else null
-    // Track change → the settle state belongs to the new image, not the old one.
-    LaunchedEffect(active?.artwork) {
+    // Track change → the settle state belongs to the newest displayed image, not the old one.
+    LaunchedEffect(shown?.artwork) {
         artSettled = false
     }
     val excerpt: String? = remember(lyricPayload?.plain, syncedLines) {
@@ -765,7 +772,7 @@ fun PlayerScreen(
     // (wait ≤2s); any capture-layer failure falls back to the exact text
     // share. A busy lock prevents stacked share sheets.
     fun startShare() {
-        val track = active ?: return
+        val track = shown ?: return
         if (shareBusy) return
         shareBusy = true
         val host = effectiveShareHost
@@ -846,14 +853,14 @@ fun PlayerScreen(
         // WAVE 6a — the share card lives off-screen; SHARE captures it into
         // a real 1080px image. Never visible, never focusable, never hittable.
         ShareCard(
-            active = active,
+            active = shown,
             lyricLine = activeLyricLine,
             modifier = Modifier.offset(x = (-9999).dp),
             onArtworkSettled = { ok -> artSettled = ok },
         )
         // F24 backdrop — 14% artwork wash, full-height paper/wash gradient,
         // and ONE screen-level Aura layer behind all content.
-        PlayerArtWash(active?.artwork.orEmpty())
+        PlayerArtWash(shown?.artwork.orEmpty())
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -908,7 +915,7 @@ fun PlayerScreen(
                         .testTag("focus-artwork"),
                 ) {
                     Artwork(
-                        uri = active?.artwork.orEmpty(),
+                        uri = shown?.artwork.orEmpty(),
                         seed = active?.id ?: "none",
                         size = artSize * 0.72f,
                         bordered = false,
@@ -916,7 +923,7 @@ fun PlayerScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 MonoText(
-                    active?.let { "${it.title.uppercase(Locale.ROOT)} \u00B7 ${it.artist.uppercase(Locale.ROOT)}" } ?: "\u2014",
+                    shown?.let { "${it.title.uppercase(Locale.ROOT)} \u00B7 ${it.artist.uppercase(Locale.ROOT)}" } ?: "\u2014",
                     size = 10.sp,
                     color = PulseColors.ink60,
                     letterSpacing = 1.2.sp,
@@ -1064,9 +1071,9 @@ fun PlayerScreen(
                                 height = artSize,
                                 reduceMotion = reduceMotion,
                             )
-                            if (active != null) {
+                            if (active != null && shown != null) {
                                 Artwork(
-                                    uri = active.artwork,
+                                    uri = shown.artwork,
                                     seed = active.id,
                                     size = artSize,
                                     bordered = false,
@@ -1158,7 +1165,7 @@ fun PlayerScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = (active?.title ?: "NOTHING PLAYING").uppercase(Locale.ROOT),
+                            text = (shown?.title ?: "NOTHING PLAYING").uppercase(Locale.ROOT),
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.display,
                             fontSize = PlayerArtworkSpec.TITLE_SIZE_SP.sp,
@@ -1168,7 +1175,7 @@ fun PlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         MonoText(
-                            text = active?.let { "${it.artist.uppercase(Locale.ROOT)} \u00B7 ${it.album.orEmpty().uppercase(Locale.ROOT)}" } ?: "\u2014",
+                            text = shown?.let { "${it.artist.uppercase(Locale.ROOT)} \u00B7 ${it.album.orEmpty().uppercase(Locale.ROOT)}" } ?: "\u2014",
                             modifier = Modifier.padding(top = 8.dp),
                             size = 11.sp,
                             color = PulseColors.ink60,

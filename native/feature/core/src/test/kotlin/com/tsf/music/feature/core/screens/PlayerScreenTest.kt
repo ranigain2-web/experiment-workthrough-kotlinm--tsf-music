@@ -33,6 +33,7 @@ import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.designsystem.Windowing
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.PlaybackSnapshot
+import com.tsf.music.core.network.recordingKey
 import com.tsf.music.feature.core.FakeBookmarkStore
 import com.tsf.music.feature.core.FakeMemoryStore
 import com.tsf.music.feature.core.FakePlaybackEnv
@@ -43,6 +44,7 @@ import com.tsf.music.feature.core.components.ToastController
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.contracts.LyricsPayload
 import com.tsf.music.feature.core.contracts.PulseHapticGenre
+import com.tsf.music.feature.core.contracts.PulseMetaOverride
 import com.tsf.music.feature.core.contracts.PulsePlayerSettings
 import com.tsf.music.feature.core.contracts.PulseRadioOutcome
 import com.tsf.music.feature.core.contracts.PulseRepeatMode
@@ -163,6 +165,110 @@ class PlayerScreenTest : PulseComposeBase() {
                 }
             }
         }
+    }
+
+    @Test
+    fun F5_player_metaOverrideAppliesToHeaderArtworkShareAndLeavesQueueRaw() {
+        val active = fixtureTrack(
+            id = "mo1",
+            title = "Raw Title",
+            artist = "Raw Artist",
+            album = "Raw Album",
+            artwork = "https://art/raw.jpg",
+        )
+        val env = playerEnv(track = active, queue = listOf(active))
+        val host = TestShareHost()
+        val rendered = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                rendered += uri
+                Box(modifier.fillMaxSize())
+            }
+
+            @androidx.compose.runtime.Composable
+            override fun RenderSettled(
+                uri: String,
+                contentDescription: String?,
+                modifier: Modifier,
+                onSettled: (Boolean) -> Unit,
+            ) {
+                rendered += uri
+                Box(modifier.fillMaxSize())
+                LaunchedEffect(uri) { onSettled(true) }
+            }
+        }
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {}, shareHost = host)
+            }
+        }
+        settle()
+        compose.onNodeWithText("RAW TITLE").assertExists()
+        compose.onNodeWithText("RAW ARTIST \u00B7 RAW ALBUM").assertExists()
+
+        rendered.clear()
+        env.metaOverridesFlow.value = mapOf(
+            recordingKey(active) to PulseMetaOverride(
+                title = "Fixed Title",
+                artist = "Fixed Artist",
+                album = "Fixed Album",
+                artwork = "https://art/fixed.jpg",
+            ),
+        )
+        settle()
+        compose.onNodeWithText("FIXED TITLE").assertExists()
+        compose.onAllNodesWithText("RAW TITLE").assertCountEquals(0)
+        compose.onNodeWithText("FIXED ARTIST \u00B7 FIXED ALBUM").assertExists()
+        assertTrue(
+            "displayed artwork must use the override uri: $rendered",
+            rendered.contains("https://art/fixed.jpg") && !rendered.contains("https://art/raw.jpg"),
+        )
+
+        compose.onNodeWithTag("player-like-btn").performScrollTo().performClick()
+        settle()
+        assertEquals(1, env.toggledFavorites.size)
+        assertTrue("actions must keep provider-native identity", env.toggledFavorites.single() === active)
+
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        settle()
+        assertEquals(1, host.captureCalls)
+        val card = host.cards.single()
+        assertEquals("Fixed Title", card.title)
+        assertEquals("Fixed Artist", card.artist)
+        assertEquals("https://art/fixed.jpg", card.artwork)
+
+        // Queue sheet stays provider-native per TS (only Player header/art/share use the lens).
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("queue-now-row").assertExists()
+        compose.onNodeWithText("RAW TITLE").assertExists()
+        compose.onNodeWithText("RAW ARTIST").assertExists()
+    }
+
+    @Test
+    fun F5_player_shareTextModeUsesMetaOverrideTitleAndArtist() {
+        val active = fixtureTrack("mo2", title = "Raw Text Song", artist = "Raw Text Artist")
+        val env = playerEnv(track = active)
+        env.metaOverridesFlow.value = mapOf(
+            recordingKey(active) to PulseMetaOverride(
+                title = "Fixed Text Song",
+                artist = "Fixed Text Artist",
+            ),
+        )
+        val host = TestShareHost(platform = PulseSharePlatform.WEB)
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {}, shareHost = host)
+        }
+        settle()
+        compose.onNodeWithTag("player-share-btn").performClick()
+        settle()
+        assertEquals(0, host.captureCalls)
+        assertEquals(
+            listOf("Fixed Text Song \u2014 Fixed Text Artist\nPlaying on TSF Music"),
+            host.texts,
+        )
     }
 
     @Test

@@ -25,11 +25,13 @@ import com.tsf.music.core.model.RescueRung
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.TrackSource
 import com.tsf.music.core.model.YtKind
+import com.tsf.music.core.network.recordingKey
 import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.FakeSearchSource
 import com.tsf.music.feature.core.PulseComposeBase
 import com.tsf.music.feature.core.RecordingController
 import com.tsf.music.feature.core.SearchCall
+import com.tsf.music.feature.core.contracts.PulseMetaOverride
 import com.tsf.music.feature.core.contracts.SearchMode
 import com.tsf.music.feature.core.contracts.SearchNoteHit
 import com.tsf.music.feature.core.contracts.SearchNoteSource
@@ -462,6 +464,49 @@ class SearchScreenTest : PulseComposeBase() {
         compose.onAllNodesWithTag("track-row")[0].performClick()
         settle()
         assertEquals(listOf(listOf(top, second) to 1), plays)
+    }
+
+    @Test
+    fun F5_searchScreen_metaOverrideLensRecomposesRowsLive() {
+        val top = fixtureTrack(id = "t0", title = "Top Match", artist = "Top Artist")
+        val second = fixtureTrack(
+            id = "t2",
+            title = "Raw Result",
+            artist = "Raw Artist",
+            album = "Raw Album",
+            artwork = "https://art/raw.jpg",
+        )
+        val source = FakeSearchSource(
+            searchHook = { SearchOutcome(tracks = listOf(top, second), verifiedCount = 2, hasMore = false) },
+        )
+        val env = FakePlaybackEnv()
+        setPulseContent {
+            SearchScreen(
+                source = source,
+                onPlay = { _, _ -> },
+                onOpenCollection = {},
+                initialQuery = "q",
+                env = env,
+            )
+        }
+        advance(750)
+        settle()
+        compose.onNodeWithText("TOP MATCH").assertExists()
+        compose.onNodeWithText("RAW RESULT").assertExists()
+
+        env.metaOverridesFlow.value = mapOf(
+            recordingKey(second) to PulseMetaOverride(
+                title = "Fixed Result",
+                artist = "Fixed Artist",
+                album = "Fixed Album",
+                artwork = "https://art/fixed.jpg",
+            ),
+        )
+        settle()
+        compose.onNodeWithText("FIXED RESULT").assertExists()
+        compose.onAllNodesWithText("RAW RESULT").assertCountEquals(0)
+        compose.onNodeWithText("FIXED ARTIST \u00B7 FIXED ALBUM").assertExists()
+        compose.onNodeWithText("TOP MATCH").assertExists()
     }
 
     @Test

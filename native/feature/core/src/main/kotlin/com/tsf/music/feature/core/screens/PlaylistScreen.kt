@@ -50,6 +50,7 @@ import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.player.BookmarkService
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberMetaOverrides
 import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -74,6 +75,7 @@ fun PlaylistScreen(
     val toastController = toast ?: remember { ToastController() }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val rowPlayback = rememberSongRowPlaybackState(env)
+    val metaOverrides = rememberMetaOverrides(env)
     var playlist by remember(playlistId) { mutableStateOf<Playlist?>(null) }
     var loaded by remember(playlistId) { mutableStateOf(false) }
     var reloadKey by remember(playlistId) { mutableIntStateOf(0) }
@@ -349,6 +351,7 @@ fun PlaylistScreen(
                                 title = track.title,
                                 artist = track.artist,
                                 track = track,
+                                metaOverrides = metaOverrides,
                                 isActive = rowPlayback.activeTrackId == track.id,
                                 isPlaying = rowPlayback.isPlaying,
                                 onPress = { onPlay(p.tracks, i) },

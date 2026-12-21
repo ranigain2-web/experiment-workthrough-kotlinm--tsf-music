@@ -37,9 +37,11 @@ import com.tsf.music.core.designsystem.PulseFonts
 import com.tsf.music.core.model.AudioCommand
 import com.tsf.music.core.model.PlaybackSnapshot
 import com.tsf.music.core.model.Track
+import com.tsf.music.core.network.recordingKey
 import com.tsf.music.feature.core.FakePlaybackEnv
 import com.tsf.music.feature.core.PulseComposeBase
 import com.tsf.music.feature.core.RecordingController
+import com.tsf.music.feature.core.contracts.PulseMetaOverride
 import com.tsf.music.feature.core.fixtureTrack
 import com.tsf.music.feature.core.player.LrcLine
 import com.tsf.music.feature.core.player.SingAlong
@@ -626,6 +628,59 @@ class ComponentComposeTest : PulseComposeBase() {
 
     private fun boundsOf(tag: String) =
         compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    @Test
+    fun F5_songRow_appliesMetaOverrideAtRenderBoundaryAndKeepsRawActions() {
+        val track = fixtureTrack(
+            id = "mo1",
+            title = "provider song",
+            artist = "Provider Artist",
+            album = "Provider Album",
+            artwork = "https://art/provider.jpg",
+        )
+        val rendered = mutableListOf<String>()
+        val loader = object : PulseImageLoader {
+            @androidx.compose.runtime.Composable
+            override fun Render(uri: String, contentDescription: String?, modifier: Modifier) {
+                rendered += uri
+                Box(modifier)
+            }
+        }
+        val override = PulseMetaOverride(
+            title = "corrected title",
+            artist = "Corrected Artist",
+            album = "Corrected Album",
+            artwork = "https://art/corrected.jpg",
+        )
+        val likes = mutableListOf<Track>()
+        setPulseContent {
+            ProvidePulseImageLoader(loader) {
+                SongRow(
+                    index = 0,
+                    title = track.title,
+                    artist = track.artist,
+                    track = track,
+                    metaOverrides = mapOf(recordingKey(track) to override),
+                    showHeart = true,
+                    onToggleLike = { likes += it },
+                )
+            }
+        }
+        settle()
+        assertEquals(
+            "CORRECTED TITLE",
+            textLayoutForTag("track-title").layoutInput.text.text,
+        )
+        assertEquals(
+            "CORRECTED ARTIST \u00B7 CORRECTED ALBUM",
+            textLayoutForTag("track-subtitle").layoutInput.text.text,
+        )
+        assertEquals(listOf("https://art/corrected.jpg"), rendered)
+        compose.onNodeWithTag("track-like", useUnmergedTree = true).performClick()
+        settle()
+        assertEquals(1, likes.size)
+        assertTrue("actions must receive provider-native raw identity", likes.single() === track)
+    }
 
     @Test
     fun F11_songRow_defaultShowsArtworkUppercaseTitleAndSubtitle() {

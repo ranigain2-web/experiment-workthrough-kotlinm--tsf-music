@@ -64,6 +64,7 @@ import com.tsf.music.feature.core.player.pickUnfavorited
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
+import com.tsf.music.feature.core.ui.rememberMetaOverrides
 import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -97,6 +98,7 @@ fun CollectionScreen(
     val toastController = toast ?: remember { ToastController() }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val rowPlayback = rememberSongRowPlaybackState(env)
+    val metaOverrides = rememberMetaOverrides(env)
     val seedCollection = remember(initialCollection, kind, id, title) {
         initialCollection ?: Collection(
             id = id,
@@ -635,6 +637,7 @@ fun CollectionScreen(
                         title = track.title,
                         artist = track.artist,
                         track = track,
+                        metaOverrides = metaOverrides,
                         downloaded = downloadedStates[track.id]
                             ?: (track.localUri?.isNotEmpty() == true),
                         isActive = rowPlayback.activeTrackId == track.id,
