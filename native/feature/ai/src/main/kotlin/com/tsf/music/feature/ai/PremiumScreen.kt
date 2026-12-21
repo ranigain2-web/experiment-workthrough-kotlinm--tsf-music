@@ -181,7 +181,7 @@ fun PremiumScreen(
                                 .border(1.5.dp, PulseColors.ink),
                             contentAlignment = Alignment.Center,
                         ) {
-                            MonoText("✓", color = PulseColors.ink, bold = true, size = 12.sp)
+                            MonoText("✓", color = PulseColors.ink, bold = true, size = 14.sp)
                         }
                         Spacer(Modifier.size(12.dp))
                         androidx.compose.material3.Text(
@@ -193,33 +193,38 @@ fun PremiumScreen(
                     }
                 }
 
-                Brutal(
-                    onClick = onGetPremium,
-                    onInk = true,
-                    modifier = Modifier.fillMaxWidth().testTag("premium-cta"),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(PulseColors.ink)
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
+                Box(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                    Brutal(
+                        onClick = onGetPremium,
+                        onInk = true,
+                        modifier = Modifier.fillMaxWidth().testTag("premium-cta"),
                     ) {
-                        MonoText(
-                            PREMIUM_GET_COPY,
-                            color = PulseColors.acid,
-                            bold = true,
-                            size = 11.5.sp,
-                            letterSpacing = 2.sp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PulseColors.ink)
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MonoText(
+                                PREMIUM_GET_COPY,
+                                color = PulseColors.acid,
+                                bold = true,
+                                size = 11.5.sp,
+                                letterSpacing = 2.sp,
+                            )
+                        }
                     }
                 }
 
-                androidx.compose.material3.Text(
-                    "TERMS APPLY. TSF MUSIC STREAMS VIA PUBLIC CATALOGS AND PERSONALIZES ENTIRELY ON YOUR DEVICE.",
-                    style = PremiumFineStyle,
-                    color = PulseColors.ink40,
-                )
+                Box(modifier = Modifier.padding(top = 2.dp)) {
+                    androidx.compose.material3.Text(
+                        "TERMS APPLY. TSF MUSIC STREAMS VIA PUBLIC CATALOGS AND PERSONALIZES ENTIRELY ON YOUR DEVICE.",
+                        modifier = Modifier.testTag("premium-fine"),
+                        style = PremiumFineStyle,
+                        color = PulseColors.ink40,
+                    )
+                }
 
                 Brutal(
                     onClick = onSeeYourSound,
