@@ -1,13 +1,21 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-21 18:11 UTC`)
+### Live CI Telemetry (`2026-12-21 23:11 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1129 passed` / `1129 total` (`0 failed`, `0 skipped` across 194 XML reports)
+- **JUnit Suite:** `1150 passed` / `1150 total` (`0 failed`, `0 skipped` across 196 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — Stats navigation wiring + lane/ui-core verification (`2026-12-21 23:15 UTC`, 1150 green tests, `380a25d`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 36s** (494 actionable tasks, `:app:testDebugUnitTest` executed and `:app:testReleaseUnitTest` green), and `python3 .github/scripts/verify_invariants.py --update-dashboard` → exit 0, **220 / 220** invariants (`A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`), **1150 passed / 1150 total** (`0 failed`, `0 skipped` across 196 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#95 + #90 — real-graph Stats entry points:** `TsfApp.kt` now passes `onOpenStats = { navigate(TsfRoutes.STATS) }` to both the production `HomeScreen` and `LibraryScreen` call sites (previously both fell back to the default `{}` no-op even though the screen seams and `home-avatar` OnClick were wired). Full-graph regression `AppStatsNavigationWiringTest.homeAvatarOpensStatsFromTheRealAppGraph` clicks `home-avatar` and requires `stats-taste`/`stats-back`; `.libraryYourSoundRowOpensStatsFromTheRealAppGraph` opens the Library tab with one seeded crate, scrolls to the `YOUR SOUND` row (clear of the bottom tab bar), taps it and requires Stats. Red before the wiring: both failed with `ComposeTimeoutException` at `waitForTag("stats-taste")`; green after (`:app:testDebugUnitTest --tests "com.tsf.music.AppStatsNavigationWiringTest"` → BUILD SUCCESSFUL in 48s, covering both debug + release variants).
+- **#94 — empty-crate CTA no longer overlays rows (verified on integration HEAD):** lane/ui-core merge `6e94e41` contains `e8b69ac`; on `native-kotlin-compose`, `LibraryScreenTest.F19_library_emptyCrateCtaStaysInFlowAndNeverStealsRowTaps` (`@Config(w360dp-h640dp)`) passes: `library-empty` starts below both `liked` and `stats` rows, neither row center is covered by `library-empty`/`library-empty-create`, and input-level `performClick()` on Liked Songs invokes `onOpenLiked` without opening `create-crate-modal`. Lane dispatch lock `HomeScreenTest.F17_home_mastheadAvatarDispatchesStatsShortcut` also passes (40dp ink/acid display initial avatar, `performClick` invokes `onOpenStats`).
+- **Lane status:** `origin/lane/audio`, `origin/lane/ui-ai`, `origin/lane/ui-core` are all 0 commits ahead; no open `lane:contract-request` issues. All 220 invariants remain verified from JUnit XML; no invariant or `REVERTED_IDS` changed.
 
 ### Post-Wave-7 Integration Drain — trust reset, surprise probes, cancellation safety, smart crates (`2026-12-21 18:08 UTC`, 1129 green tests, `1c6cb6a`)
 
