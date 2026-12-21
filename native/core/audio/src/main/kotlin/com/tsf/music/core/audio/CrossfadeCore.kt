@@ -53,7 +53,7 @@ object CrossfadeCore {
     }
 
     class Engine(
-        private val storeValue: (() -> Int)? = null,
+        private val storeValue: (() -> Int?)? = null,
         private val persist: (Int) -> Unit = {},
     ) {
         private var seconds: Int = Crossfade.DEFAULT_SECONDS
@@ -62,7 +62,7 @@ object CrossfadeCore {
 
         fun currentSeconds(): Int = seconds
 
-        /** One-shot boot read; reads persisted value once if injected. */
+        /** One-shot boot read; null = never persisted, feature default stays. */
         fun init() {
             val v = storeValue?.invoke() ?: return
             seconds = clampCrossfadeSeconds(v)

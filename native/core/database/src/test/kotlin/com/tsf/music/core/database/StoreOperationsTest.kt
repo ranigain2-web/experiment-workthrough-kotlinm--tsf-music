@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -158,10 +160,11 @@ class StoreOperationsTest {
         setUp()
         val collection = com.tsf.music.core.model.Collection("c", "Chart", "art")
         store.setChartsCache(listOf(ChartShelf(collection, listOf(track("c1")))))
-        assertEquals(1, store.getChartsCache()!!.shelves.size)
+        // #59: TS returns the shelves list directly, not the {at, shelves} wrapper.
+        assertEquals(1, store.getChartsCache()!!.size)
         clock += StoreKeys.CACHE_TTL_MS + 1
         assertNull(store.getChartsCache())
-        assertEquals(1, store.getChartsCache(allowStale = true)!!.shelves.size)
+        assertEquals(1, store.getChartsCache(allowStale = true)!!.size)
 
         store.setHomeFeedCache(HomeFeed(listOf(collection), emptyList()))
         assertEquals(1, store.getHomeFeedCache()!!.featured.size + store.getHomeFeedCache()!!.newAlbums.size)
@@ -181,6 +184,62 @@ class StoreOperationsTest {
         assertEquals("2026-W40", store.getWeeklyCrateCache()!!.weekKey)
     }
 
+    private fun utc(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(year, month - 1, day, hour, minute, 0)
+        }.timeInMillis
+
+    @Test
+    @DisplayName("E4: daily-mix day key is local JS Date.toDateString() and rolls at local midnight (#59)")
+    fun e4DailyMixLocalDateKey() {
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata")) // UTC+5:30
+            val kv = MemoryKv()
+            val instant = utc(2026, 12, 20, 20, 0) // Dec 21 01:30 IST (Dec 20 in UTC)
+            clock = instant
+            store = TsfStore(kv, now = { clock })
+            val mix = com.tsf.music.core.model.DailyMix("m", "Daily", "sub", "art", listOf(track("m1")))
+            store.setDailyMixCache(listOf(mix))
+
+            val raw = kv.raw(StoreKeys.DAILY_MIXES)!!
+            assertTrue(
+                raw.contains("\"date\":\"Mon Dec 21 2026\""),
+                "persisted date must match TS toDateString(): $raw",
+            )
+            assertEquals(1, store.getDailyMixCache()!!.size)
+
+            // 4h later UTC date has flipped to Dec 21, but IST is still Dec 21.
+            clock = utc(2026, 12, 21, 0, 0)
+            assertEquals(1, store.getDailyMixCache()!!.size, "UTC midnight must not expire local day")
+
+            // 18:30Z Dec 21 is 00:00 IST Dec 22 — local midnight invalidates.
+            clock = utc(2026, 12, 21, 18, 30)
+            assertNull(store.getDailyMixCache(), "local midnight must expire the day cache")
+
+            // JS toDateString zero-pads the day-of-month ("Sun Dec 06 2026").
+            clock = utc(2026, 12, 6, 12, 0) // 17:30 IST
+            store.setDailyMixCache(listOf(mix))
+            val singleDigit = kv.raw(StoreKeys.DAILY_MIXES)!!
+            assertTrue(
+                singleDigit.contains("\"date\":\"Sun Dec 06 2026\""),
+                "single-digit day must match JS toDateString(): $singleDigit",
+            )
+        } finally {
+            TimeZone.setDefault(original)
+        }
+    }
+
+    @Test
+    @DisplayName("E4: weekly-crate cache returns null for an empty-track crate (#59)")
+    fun e4WeeklyCrateEmptyGuard() {
+        setUp()
+        val emptyCrate = com.tsf.music.core.model.WeeklyCrate("w", "Crate", "sub", "art", emptyList(), "2026-W40")
+        store.setWeeklyCrateCache(WeeklyCrateCache("2026-W40", emptyCrate, emptyList()))
+        assertNull(store.getWeeklyCrateCache())
+    }
+
     @Test
     @DisplayName("E4: settings defaults + haptic uniform/off round-trip (no 'on')")
     fun e4Settings() {
@@ -191,9 +250,10 @@ class StoreOperationsTest {
         assertFalse(store.getSmartShuffle())
         assertFalse(store.getDataSaver())
         assertFalse(store.getReducedHaptics())
-        assertTrue(store.getSmartVolume())
-        assertEquals(0, store.getCrossfadeSeconds())
-        assertEquals(1.0, store.getPlaybackRate())
+        // #59: raw playback settings are nullable — null = never set.
+        assertNull(store.getSmartVolumeSetting())
+        assertNull(store.getCrossfadeSeconds())
+        assertNull(store.getPlaybackRateSetting())
 
         assertEquals("auto", store.getHapticGenreMode())
         store.setHapticGenreMode("uniform")
@@ -202,12 +262,20 @@ class StoreOperationsTest {
         assertEquals("off", store.getHapticGenreMode())
         store.setHapticGenreMode("on") // corrupt value degrades, never disables haptics
         assertEquals("auto", store.getHapticGenreMode())
-        store.setSmartVolume(false)
-        assertFalse(store.getSmartVolume())
+        store.setSmartVolumeSetting(false)
+        assertEquals(false, store.getSmartVolumeSetting())
         store.setCrossfadeSeconds(6)
         assertEquals(6, store.getCrossfadeSeconds())
-        store.setPlaybackRate(1.5)
-        assertEquals(1.5, store.getPlaybackRate())
+        store.setPlaybackRateSetting(1.5)
+        assertEquals(1.5, store.getPlaybackRateSetting())
+
+        // TS `Number.isFinite` guard: a non-finite persisted value reads as null.
+        kv.set(StoreKeys.PLAYBACK_RATE, "1e999")
+        assertNull(store.getPlaybackRateSetting())
+        kv.set(StoreKeys.CROSSFADE, "1e999")
+        assertNull(store.getCrossfadeSeconds())
+        kv.set(StoreKeys.SMART_VOLUME, "\"yes\"")
+        assertNull(store.getSmartVolumeSetting())
     }
 
     @Test

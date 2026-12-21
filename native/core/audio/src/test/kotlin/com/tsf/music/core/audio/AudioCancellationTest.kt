@@ -286,9 +286,9 @@ class AudioCancellationTest {
     @Test
     fun cancel_service_initHeadless_stays_retryable() {
         val store = testStore()
-        store.setPlaybackRate(1.5)
+        store.setPlaybackRateSetting(1.5)
         store.setCrossfadeSeconds(6)
-        store.setSmartVolume(true)
+        store.setSmartVolumeSetting(true)
         val engine = FakeAudioEngine().apply {
             setRateFailure = CancellationException("rate cancelled")
         }

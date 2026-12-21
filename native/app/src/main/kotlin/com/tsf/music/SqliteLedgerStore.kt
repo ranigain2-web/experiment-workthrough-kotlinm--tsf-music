@@ -33,6 +33,9 @@ import com.tsf.music.core.mindbeat.SessionWipingLedgerStore
 import com.tsf.music.core.mindbeat.SkipProfileEntry
 import com.tsf.music.core.mindbeat.TasteProfile
 import com.tsf.music.core.mindbeat.TempoDist
+import com.tsf.music.core.mindbeat.encodeArtistList
+import com.tsf.music.core.mindbeat.encodeMinutes
+import com.tsf.music.core.mindbeat.encodeTrackList
 import com.tsf.music.core.model.EventType
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.ReasonCode
@@ -865,15 +868,25 @@ class SqliteLedgerStore(
     // ── Historical summary ──────────────────────────────────────────────
 
     override suspend fun upsertHistoricalDay(day: HistoricalDay) = lock.withLock {
+        // TS storeSqlite parity: rounded minutes + compact tuple arrays.
         db.connection.exec(
             "INSERT OR REPLACE INTO historical_summary (dayKey, dayStartTs, minutes, streams, topTracks, topArtists) VALUES (?,?,?,?,?,?)",
             day.dayKey,
             day.dayStartTs,
-            day.minutes,
+            encodeMinutes(day.minutes),
             day.streams.toLong(),
-            json.encodeToString(JsonElement.serializer(), tracksToJson(day.topTracks)),
-            json.encodeToString(JsonElement.serializer(), artistsToJson(day.topArtists)),
+            encodeHistoricalTuples(encodeTrackList(day.topTracks)),
+            encodeHistoricalTuples(encodeArtistList(day.topArtists)),
         )
+    }
+
+    private fun encodeHistoricalTuples(rows: List<List<Any>>): String {
+        val element = buildJsonArray {
+            for (row in rows) {
+                add(buildJsonArray { for (cell in row) add(eventPayloadToJson(cell)) })
+            }
+        }
+        return json.encodeToString(JsonElement.serializer(), element)
     }
 
     override suspend fun getHistoricalDays(sinceTs: Long?): List<HistoricalDay> = lock.withLock {
@@ -911,54 +924,35 @@ class SqliteLedgerStore(
         lock.withLock { db.connection.close() }
     }
 
-    private fun tracksToJson(tracks: List<HistoricalTrack>): JsonElement = buildJsonArray {
-        for (t in tracks) add(buildJsonObject {
-            put("id", JsonPrimitive(t.id))
-            put("title", JsonPrimitive(t.title))
-            put("artist", JsonPrimitive(t.artist))
-            put("plays", JsonPrimitive(t.plays))
-        })
-    }
-
-    private fun artistsToJson(artists: List<HistoricalArtist>): JsonElement = buildJsonArray {
-        for (a in artists) add(buildJsonObject {
-            put("name", JsonPrimitive(a.name))
-            put("plays", JsonPrimitive(a.plays))
-        })
-    }
-
-    private fun tracksFromJson(raw: String?): List<HistoricalTrack> {
-        if (raw.isNullOrEmpty()) return emptyList()
+    private fun historicalArray(raw: String?, stage: String): JsonArray? {
+        if (raw.isNullOrEmpty()) return null
         val element = try {
             json.parseToJsonElement(raw)
         } catch (t: Throwable) {
-            degrade("historical.tracks.parse", t)
+            degrade(stage, t)
             JsonNull
         }
-        val array = element as? JsonArray ?: return emptyList()
-        return array.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
-            val title = (obj["title"] as? JsonPrimitive)?.content ?: ""
-            val artist = (obj["artist"] as? JsonPrimitive)?.content ?: ""
-            val plays = (obj["plays"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        return element as? JsonArray
+    }
+
+    private fun tracksFromJson(raw: String?): List<HistoricalTrack> {
+        val array = historicalArray(raw, "historical.tracks.parse") ?: return emptyList()
+        return array.mapNotNull { entry ->
+            val tuple = entry as? JsonArray ?: return@mapNotNull null
+            val id = (tuple.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val title = (tuple.getOrNull(1) as? JsonPrimitive)?.contentOrNull ?: ""
+            val artist = (tuple.getOrNull(2) as? JsonPrimitive)?.contentOrNull ?: ""
+            val plays = (tuple.getOrNull(3) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
             HistoricalTrack(id, title, artist, plays)
         }
     }
 
     private fun artistsFromJson(raw: String?): List<HistoricalArtist> {
-        if (raw.isNullOrEmpty()) return emptyList()
-        val element = try {
-            json.parseToJsonElement(raw)
-        } catch (t: Throwable) {
-            degrade("historical.artists.parse", t)
-            JsonNull
-        }
-        val array = element as? JsonArray ?: return emptyList()
-        return array.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val name = (obj["name"] as? JsonPrimitive)?.content ?: return@mapNotNull null
-            val plays = (obj["plays"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        val array = historicalArray(raw, "historical.artists.parse") ?: return emptyList()
+        return array.mapNotNull { entry ->
+            val tuple = entry as? JsonArray ?: return@mapNotNull null
+            val name = (tuple.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val plays = (tuple.getOrNull(1) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
             HistoricalArtist(name, plays)
         }
     }

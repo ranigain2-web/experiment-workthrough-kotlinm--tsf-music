@@ -55,9 +55,9 @@ class AudioServiceTest {
     fun D16_remote_handlers_duck_and_lazy_idempotent_headless_init() = runBlocking {
         val kv = MemoryKv()
         val store = testStore(kv)
-        store.setPlaybackRate(1.5)
+        store.setPlaybackRateSetting(1.5)
         store.setCrossfadeSeconds(6)
-        store.setSmartVolume(true)
+        store.setSmartVolumeSetting(true)
         val engine = FakeAudioEngine()
         val bridge = FakeBridge()
         val svc = PlaybackServiceCore(engine, deps(store = store, bridge = bridge))
@@ -203,7 +203,7 @@ class AudioServiceTest {
         setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
         try {
             val store = testStore()
-            store.setSmartVolume(true)
+            store.setSmartVolumeSetting(true)
             val writes = ArrayList<Double>()
             VolumeBus.writer = { writes.add(it) }
             val track = audioTrack("banger", artist = "Artist-banger")
@@ -219,7 +219,7 @@ class AudioServiceTest {
             assertEquals(0.82, writes.last(), 1e-12)
 
             // Production store-only toggle is observed on the next tick.
-            store.setSmartVolume(false)
+            store.setSmartVolumeSetting(false)
             svc.onTick(2_000L, 200_000L)
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
             assertEquals(1.0, writes.last(), 1e-12)
@@ -231,7 +231,7 @@ class AudioServiceTest {
             svc.setSmartVolume(false)
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
             assertEquals(1.0, writes.last(), 1e-12)
-            assertFalse(store.getSmartVolume())
+            assertEquals(false, store.getSmartVolumeSetting())
         } finally {
             resetFeatureTableForTests()
         }
@@ -245,7 +245,7 @@ class AudioServiceTest {
         setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
         try {
             val store = testStore()
-            store.setSmartVolume(true)
+            store.setSmartVolumeSetting(true)
             val track = audioTrack("banger", artist = "Artist-banger")
             val engine = FakeAudioEngine().apply {
                 q.add(track)
@@ -280,7 +280,7 @@ class AudioServiceTest {
             service.onTick(1_000L, 200_000L)
             assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
 
-            store.setSmartVolume(false)
+            store.setSmartVolumeSetting(false)
             service.onTick(2_000L, 200_000L)
             controller.updateProgress(2_000L, 200_000L, true)
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)

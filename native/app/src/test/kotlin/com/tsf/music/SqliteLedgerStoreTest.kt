@@ -4,6 +4,8 @@ import android.content.Context
 import com.tsf.music.core.database.AndroidSqliteDriver
 import com.tsf.music.core.database.DatabaseRuntime
 import com.tsf.music.core.database.MindbeatDb
+import com.tsf.music.core.database.exec
+import com.tsf.music.core.database.queryOne
 import com.tsf.music.core.mindbeat.AffinityEntry
 import com.tsf.music.core.mindbeat.AffinitySource
 import com.tsf.music.core.mindbeat.ArtistCluster
@@ -351,5 +353,49 @@ class SqliteLedgerStoreTest {
         assertEquals("2023-11-14", day.dayKey)
         assertEquals(1, day.topTracks.single().plays)
         assertEquals("Arijit Singh", day.topArtists.single().name)
+    }
+
+    @Test
+    fun historicalDaysUseCompactTupleEncodingAndReadTsRows() = runBlocking {
+        val started = 1_700_000_000_000L
+        store.upsertHistoricalDay(
+            HistoricalDay(
+                dayKey = "2026-12-19",
+                dayStartTs = started,
+                minutes = 12.3456,
+                streams = 2,
+                topTracks = listOf(HistoricalTrack("t1", "Song", "Artist", 3)),
+                topArtists = listOf(HistoricalArtist("Artist", 3)),
+            ),
+        )
+        val raw = db.connection.queryOne(
+            "SELECT minutes, topTracks, topArtists FROM historical_summary WHERE dayKey = ?",
+            "2026-12-19",
+        ) { row ->
+            Triple(
+                (row.column("minutes") as Number).toDouble(),
+                row.column("topTracks") as String,
+                row.column("topArtists") as String,
+            )
+        }!!
+        assertEquals(12.35, raw.first, 0.0)
+        assertEquals("[[\"t1\",\"Song\",\"Artist\",3]]", raw.second)
+        assertEquals("[[\"Artist\",3]]", raw.third)
+
+        // A row written by the TS storeSqlite adapter (compact tuple arrays) must read back intact.
+        db.connection.exec(
+            "INSERT OR REPLACE INTO historical_summary (dayKey, dayStartTs, minutes, streams, topTracks, topArtists) VALUES (?,?,?,?,?,?)",
+            "2026-12-20",
+            started + 86_400_000L,
+            4.5,
+            2L,
+            "[[\"t2\",\"Song Two\",\"Artist Two\",5]]",
+            "[[\"Artist Two\",5]]",
+        )
+        val byKey = store.getHistoricalDays().associateBy { it.dayKey }
+        val tsRow = byKey.getValue("2026-12-20")
+        assertEquals(listOf(HistoricalTrack("t2", "Song Two", "Artist Two", 5)), tsRow.topTracks)
+        assertEquals(listOf(HistoricalArtist("Artist Two", 5)), tsRow.topArtists)
+        assertEquals(listOf(HistoricalTrack("t1", "Song", "Artist", 3)), byKey.getValue("2026-12-19").topTracks)
     }
 }

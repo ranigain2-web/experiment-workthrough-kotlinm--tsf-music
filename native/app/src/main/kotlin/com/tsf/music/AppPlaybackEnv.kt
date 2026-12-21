@@ -24,6 +24,7 @@ import com.tsf.music.core.mindbeat.pickSurprise
 import com.tsf.music.core.mindbeat.saveProfileSnapshot
 import com.tsf.music.core.mindbeat.vibeShift
 import com.tsf.music.core.audio.RepeatMode
+import com.tsf.music.core.audio.SmartVolume
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.fetchPlainLyrics
@@ -168,7 +169,7 @@ class AppPlaybackEnv(
     override suspend fun cycleRepeat() = core.cycleRepeat()
 
     override suspend fun setPlaybackRate(rate: Double) {
-        store.setPlaybackRate(rate)
+        store.setPlaybackRateSetting(rate)
         try {
             audio.engine.setRate(rate)
         } catch (t: Throwable) {
@@ -232,7 +233,7 @@ class AppPlaybackEnv(
     override suspend fun loadPlayerSettings(): PulsePlayerSettings = PulsePlayerSettings(
         smartShuffle = store.getSmartShuffle(),
         autoplay = store.getAutoplay(),
-        smartVolume = store.getSmartVolume(),
+        smartVolume = store.getSmartVolumeSetting() ?: SmartVolume.DEFAULT_ON,
         reducedHaptics = store.getReducedHaptics(),
         hapticGenre = when (store.getHapticGenreMode()) {
             PulseHapticGenre.UNIFORM.wire -> PulseHapticGenre.UNIFORM

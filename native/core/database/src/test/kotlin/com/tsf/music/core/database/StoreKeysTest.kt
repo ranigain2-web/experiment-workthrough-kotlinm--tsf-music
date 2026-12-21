@@ -59,7 +59,7 @@ class StoreKeysTest {
     }
 
     @Test
-    @DisplayName("E4: default semantics — autoplay ON, null playback knobs, corrupt haptic mode -> auto")
+    @DisplayName("E4: default semantics — autoplay ON, corrupt haptic mode -> auto")
     fun e4Defaults() {
         assertTrue(StoreDefaults.autoplay(null))
         assertFalse(StoreDefaults.autoplay(false))
@@ -73,9 +73,6 @@ class StoreKeysTest {
         assertEquals("auto", StoreDefaults.hapticGenreMode("on"))
         assertEquals("uniform", StoreDefaults.hapticGenreMode("uniform"))
         assertEquals("off", StoreDefaults.hapticGenreMode("off"))
-        assertTrue(StoreDefaults.smartVolume(null))
-        assertEquals(0, StoreDefaults.crossfade(null))
-        assertEquals(1.0, StoreDefaults.playbackRate(null))
     }
 
     @Test

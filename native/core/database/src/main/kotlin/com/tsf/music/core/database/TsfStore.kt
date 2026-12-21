@@ -12,6 +12,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Portable key/value seam. The shipped Android app backs this with
@@ -245,10 +249,10 @@ class TsfStore(
     // ── Home/chart caches (6h TTL), daily mixes, weekly crate ─────────
 
     @Synchronized
-    fun getChartsCache(allowStale: Boolean = false): ChartsCache? {
+    fun getChartsCache(allowStale: Boolean = false): List<ChartShelf>? {
         val cache = read<ChartsCache?>(StoreKeys.CHARTS_CACHE, null) ?: return null
         if (!allowStale && now() - cache.at > StoreKeys.CACHE_TTL_MS) return null
-        return cache
+        return cache.shelves
     }
 
     @Synchronized
@@ -277,21 +281,25 @@ class TsfStore(
         write(StoreKeys.DAILY_MIXES, DailyMixCache(todayKey(), mixes))
 
     @Synchronized
-    fun getWeeklyCrateCache(): WeeklyCrateCache? =
-        read(StoreKeys.WEEKLY_CRATE, null)
+    fun getWeeklyCrateCache(): WeeklyCrateCache? {
+        val cache = read<WeeklyCrateCache?>(StoreKeys.WEEKLY_CRATE, null) ?: return null
+        if (cache.crate.tracks.isEmpty()) return null
+        return cache
+    }
 
     @Synchronized
     fun setWeeklyCrateCache(cache: WeeklyCrateCache) = write(StoreKeys.WEEKLY_CRATE, cache)
 
-    /** Date key in UTC — `java.time` would need desugaring on API 24/25. */
-    private fun todayKey(): String {
-        val cal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC"))
-        cal.timeInMillis = now()
-        fun two(n: Int) = n.toString().padStart(2, '0')
-        return "${cal.get(java.util.Calendar.YEAR)}-${two(cal.get(java.util.Calendar.MONTH) + 1)}-${
-            two(cal.get(java.util.Calendar.DAY_OF_MONTH))
-        }"
-    }
+    /**
+     * Local JS `Date.prototype.toDateString()` equivalent (e.g. "Mon Dec 21 2026",
+     * zero-padded day like "Sun Dec 06 2026"): daily mixes roll over at local
+     * midnight, and cross-port cache rows are interchangeable with the TS store.
+     * `java.time` would need desugaring on API 24/25.
+     */
+    private fun todayKey(): String =
+        SimpleDateFormat("EEE MMM dd yyyy", Locale.US)
+            .apply { timeZone = TimeZone.getDefault() }
+            .format(Date(now()))
 
     // ── Settings (raw nullable accessors; defaults owned by feature modules) ──
 
@@ -321,20 +329,24 @@ class TsfStore(
     @Synchronized
     fun setHapticGenreMode(mode: String) = write(StoreKeys.HAPTIC_GENRE_MODE, mode)
 
+    /** Raw nullable Smart Volume setting (`null` = never set); feature owns default. */
     @Synchronized
-    fun getSmartVolume(): Boolean = StoreDefaults.smartVolume(read<Boolean?>(StoreKeys.SMART_VOLUME, null))
+    fun getSmartVolumeSetting(): Boolean? = read<Boolean?>(StoreKeys.SMART_VOLUME, null)
     @Synchronized
-    fun setSmartVolume(on: Boolean) = write(StoreKeys.SMART_VOLUME, on)
+    fun setSmartVolumeSetting(on: Boolean) = write(StoreKeys.SMART_VOLUME, on)
 
+    /** Raw nullable crossfade seconds (`null` = never set); feature owns default. */
     @Synchronized
-    fun getCrossfadeSeconds(): Int = StoreDefaults.crossfade(read<Int?>(StoreKeys.CROSSFADE, null))
+    fun getCrossfadeSeconds(): Int? = read<Int?>(StoreKeys.CROSSFADE, null)
     @Synchronized
     fun setCrossfadeSeconds(seconds: Int) = write(StoreKeys.CROSSFADE, seconds)
 
+    /** Raw nullable playback speed (`null` = never set / non-finite); feature owns default. */
     @Synchronized
-    fun getPlaybackRate(): Double = StoreDefaults.playbackRate(read<Double?>(StoreKeys.PLAYBACK_RATE, null))
+    fun getPlaybackRateSetting(): Double? =
+        read<Double?>(StoreKeys.PLAYBACK_RATE, null)?.takeIf { it.isFinite() }
     @Synchronized
-    fun setPlaybackRate(rate: Double) = write(StoreKeys.PLAYBACK_RATE, rate)
+    fun setPlaybackRateSetting(rate: Double) = write(StoreKeys.PLAYBACK_RATE, rate)
 
     // ── What's New (E12 / F10) ────────────────────────────────────────
 

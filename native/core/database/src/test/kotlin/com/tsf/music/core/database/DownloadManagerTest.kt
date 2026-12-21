@@ -201,6 +201,61 @@ class DownloadManagerTest {
     }
 
     @Test
+    @DisplayName("E9: real OkHttp 200 restart resets progress to zero and stays monotonic (#66)")
+    fun e9RealHttp200RestartProgressStartsNearZero() {
+        val body = ByteArray(65_536) { (it % 251).toByte() }
+        val server = HttpServer.create(java.net.InetSocketAddress(0), 0)
+        server.createContext("/song") { exchange ->
+            // Ignore Range: respond 200 with the full body (restart).
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/song"
+        try {
+            val target = File(dir.toString(), Downloads.DIR_NAME).also { it.mkdirs() }
+                .resolve("restart${Downloads.EXT}")
+            target.writeBytes(ByteArray(32_768) { 7 }) // stale partial file
+            val progress = ArrayList<Float>()
+            val http = OkHttpDownloadHttp()
+            assertEquals(200, http.downloadTo(url, target.path, progress::add))
+            assertTrue(target.readBytes().contentEquals(body), "downloaded body must replace stale partial")
+            assertTrue(progress.isNotEmpty(), "progress must be reported: $progress")
+            assertTrue(progress.first() <= 0.30f, "first progress must count from zero, got ${progress.first()}")
+            assertTrue(progress.all { it in 0f..1f }, "progress must stay within [0,1]: $progress")
+            assertTrue(progress.zipWithNext().all { (a, b) -> b >= a }, "progress must be monotonic: $progress")
+            assertEquals(1.0f, progress.last(), 0.0001f)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    @DisplayName("E9: unknown-length restart never reports a ratio against the stale partial (#66)")
+    fun e9RealHttpUnknownLengthSkipsProgressRatio() {
+        val body = ByteArray(40_000) { (it % 113).toByte() }
+        val server = HttpServer.create(java.net.InetSocketAddress(0), 0)
+        server.createContext("/chunked") { exchange ->
+            exchange.sendResponseHeaders(200, 0) // chunked, Content-Length unknown
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val url = "http://127.0.0.1:${server.address.port}/chunked"
+        try {
+            val target = File(dir.toString(), Downloads.DIR_NAME).also { it.mkdirs() }
+                .resolve("chunked${Downloads.EXT}")
+            target.writeBytes(ByteArray(32_768) { 5 })
+            val progress = ArrayList<Float>()
+            val http = OkHttpDownloadHttp()
+            assertEquals(200, http.downloadTo(url, target.path, progress::add))
+            assertTrue(target.readBytes().contentEquals(body), "downloaded body must replace stale partial")
+            assertTrue(progress.isEmpty(), "unknown total must never claim a stale ratio: $progress")
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     @DisplayName("E9: real OkHttp downloader resumes with Range (206 append) and restarts on 200")
     fun e9RealHttpResume() {
         // JDK's real HTTP server: no mock library, genuine range/status behaviour.

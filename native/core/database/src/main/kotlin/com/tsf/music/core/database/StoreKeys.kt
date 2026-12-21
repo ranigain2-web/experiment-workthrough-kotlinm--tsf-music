@@ -53,10 +53,4 @@ object StoreDefaults {
      * the legacy `on` literal is invalid and must degrade to `auto`.
      */
     fun hapticGenreMode(v: String?): String = if (v == "uniform" || v == "off") v else "auto"
-    /** `null ⇒ true` for smart volume. */
-    fun smartVolume(v: Boolean?): Boolean = v != false
-    /** `null ⇒ 0` crossfade seconds. */
-    fun crossfade(v: Int?): Int = v ?: 0
-    /** `null ⇒ 1.0` playback rate. */
-    fun playbackRate(v: Double?): Double = v ?: 1.0
 }

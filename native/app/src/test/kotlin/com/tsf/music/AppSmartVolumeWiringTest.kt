@@ -104,7 +104,7 @@ class AppSmartVolumeWiringTest {
             // OFF: store flips and the live multiplier + player writer become
             // exactly 1.0 in the same call, with no track transition.
             runtime.playback.setSmartVolume(false)
-            assertEquals(false, runtime.store.getSmartVolume())
+            assertEquals(false, runtime.store.getSmartVolumeSetting())
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
             assertEquals(1.0, VolumeBus.currentWrittenVolume(), 1e-9)
             assertEquals(1.0, writes.last(), 1e-9)
@@ -112,7 +112,7 @@ class AppSmartVolumeWiringTest {
 
             // ON: the current track's high-energy curve is restored immediately.
             runtime.playback.setSmartVolume(true)
-            assertEquals(true, runtime.store.getSmartVolume())
+            assertEquals(true, runtime.store.getSmartVolumeSetting())
             assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
             assertEquals(0.82, VolumeBus.currentWrittenVolume(), 1e-9)
             assertEquals(0.82, writes.last(), 1e-9)

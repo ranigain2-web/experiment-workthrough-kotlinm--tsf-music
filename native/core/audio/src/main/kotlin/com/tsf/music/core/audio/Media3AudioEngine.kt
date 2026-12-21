@@ -48,7 +48,7 @@ import kotlin.coroutines.resumeWithException
 @UnstableApi
 class Media3AudioEngine(
     context: Context,
-    private val crossfadeSecondsProvider: () -> Int = { Crossfade.DEFAULT_SECONDS },
+    private val crossfadeSecondsProvider: () -> Int? = { Crossfade.DEFAULT_SECONDS },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : AudioEngine {
     private val appContext: Context = context.applicationContext
@@ -528,7 +528,9 @@ class Media3AudioEngine(
 
     internal fun updateCrossfade() {
         val idx = activeIndex ?: return
-        val fade = CrossfadeCore.clampCrossfadeSeconds(crossfadeSecondsProvider()).toDouble()
+        val fade = CrossfadeCore.clampCrossfadeSeconds(
+            crossfadeSecondsProvider() ?: Crossfade.DEFAULT_SECONDS,
+        ).toDouble()
         val durationMs = durationMain()
         if (fade <= 0.0 || durationMs <= 0L) {
             if (crossfadeActive) cancelCrossfade()

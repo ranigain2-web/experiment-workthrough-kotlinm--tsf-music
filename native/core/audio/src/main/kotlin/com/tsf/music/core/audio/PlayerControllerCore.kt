@@ -299,7 +299,7 @@ class PlayerControllerCore(
 
     private fun syncSmartVolumeSetting() {
         val persisted = try {
-            deps.store.getSmartVolume()
+            deps.store.getSmartVolumeSetting() ?: SmartVolume.DEFAULT_ON
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -347,7 +347,7 @@ class PlayerControllerCore(
             AudioLog.warn("controller.smartVolume.apply", t)
         }
         try {
-            deps.store.setSmartVolume(on)
+            deps.store.setSmartVolumeSetting(on)
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
@@ -564,7 +564,7 @@ class PlayerControllerCore(
         // D37 — a queue reset drops the engine rate to 1.0; re-apply the
         // persisted choice after play (TS reapplyPlaybackRate parity).
         try {
-            val savedRate = PlaybackRateCore.nearestAllowedRate(deps.store.getPlaybackRate())
+            val savedRate = PlaybackRateCore.nearestAllowedRate(deps.store.getPlaybackRateSetting())
             engine.setRate(savedRate)
         } catch (t: CancellationException) {
             throw t
@@ -1176,7 +1176,7 @@ class PlayerControllerCore(
 
     private fun applyTrackAudio(active: Track) {
         try {
-            val smartOn = deps.store.getSmartVolume()
+            val smartOn = deps.store.getSmartVolumeSetting() ?: SmartVolume.DEFAULT_ON
             lastSmartVolumeSetting = smartOn
             applySmartVolumeMultiplier(active, smartOn)
             val queue = _ui.value.queue

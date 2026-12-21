@@ -271,7 +271,7 @@ class AudioControllerTest {
 
     @Test
     fun D37_playback_rate_reapplied_after_queue_reset() = runBlocking {
-        val store = testStore().apply { setPlaybackRate(1.37) } // snaps to 1.25
+        val store = testStore().apply { setPlaybackRateSetting(1.37) } // snaps to 1.25
         val engine = FakeAudioEngine()
         val c = PlayerControllerCore(engine, deps(store = store))
         assertEquals(1, c.playQueue(listOf(audioTrack("a")), 0))
@@ -616,7 +616,7 @@ class AudioControllerTest {
         setFeatureTableForTests(MapFeatureTable("test", "2026-12-21", rows))
         try {
             val store = testStore()
-            store.setSmartVolume(true)
+            store.setSmartVolumeSetting(true)
             val writes = ArrayList<Double>()
             VolumeBus.writer = { writes.add(it) }
             val track = audioTrack("banger", artist = "Artist-banger")
@@ -632,7 +632,7 @@ class AudioControllerTest {
 
             // Production UI path (store-only write) must be picked up by the
             // service/controller progress tick without waiting for a track change.
-            store.setSmartVolume(false)
+            store.setSmartVolumeSetting(false)
             c.updateProgress(1_000L, 200_000L, true)
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
             assertEquals(1.0, writes.last(), 1e-12)
@@ -643,11 +643,11 @@ class AudioControllerTest {
             c.setSmartVolume(true)
             assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
             assertEquals(0.82, writes.last(), 1e-12)
-            assertTrue(store.getSmartVolume())
+            assertEquals(true, store.getSmartVolumeSetting())
             c.setSmartVolume(false)
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-12)
             assertEquals(1.0, writes.last(), 1e-12)
-            assertFalse(store.getSmartVolume())
+            assertEquals(false, store.getSmartVolumeSetting())
         } finally {
             resetFeatureTableForTests()
         }
@@ -785,7 +785,7 @@ class AudioControllerTest {
                     ),
                 ),
             )
-            val store = testStore().apply { setSmartVolume(true) }
+            val store = testStore().apply { setSmartVolumeSetting(true) }
             val writes = ArrayList<Double>()
             VolumeBus.writer = { writes.add(it) }
             val c = PlayerControllerCore(FakeAudioEngine(), deps(store = store))
@@ -796,14 +796,14 @@ class AudioControllerTest {
             // OFF must re-apply exactly 1.0 while preserving an active fade.
             VolumeBus.setFadeFactor("sleep", 0.5)
             c.setSmartVolume(false)
-            assertFalse(store.getSmartVolume())
+            assertEquals(false, store.getSmartVolumeSetting())
             assertEquals(1.0, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
             assertEquals(0.5, writes.last(), 1e-9)
             VolumeBus.clearFadeFactor("sleep")
 
             // ON must lift the same track back to its curve immediately.
             c.setSmartVolume(true)
-            assertTrue(store.getSmartVolume())
+            assertEquals(true, store.getSmartVolumeSetting())
             assertEquals(0.82, VolumeBus.currentSmartVolumeMultiplier(), 1e-9)
             assertEquals(0.82, writes.last(), 1e-9)
         } finally {

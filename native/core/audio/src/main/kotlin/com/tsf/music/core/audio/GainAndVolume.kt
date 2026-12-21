@@ -70,7 +70,7 @@ object SmartVolumeCore {
         if (enabled) smartVolumeMultiplier(energy) else 1.0
 
     class Engine(
-        private val readSetting: (() -> Boolean)? = null,
+        private val readSetting: (() -> Boolean?)? = null,
         private val writeSetting: (Boolean) -> Unit = {},
     ) {
         private var active: Boolean = SmartVolume.DEFAULT_ON
@@ -78,6 +78,7 @@ object SmartVolumeCore {
         private val listeners = LinkedHashSet<(Boolean) -> Unit>()
 
         fun init() {
+            // null = never persisted; the feature-owned default stays active.
             val v = readSetting?.invoke() ?: return
             active = v
             listeners.forEach { it(active) }

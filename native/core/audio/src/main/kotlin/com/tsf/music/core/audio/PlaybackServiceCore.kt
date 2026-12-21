@@ -31,16 +31,16 @@ class PlaybackServiceCore(
     private val deps: ServiceDeps,
 ) {
     private val smartVolume = SmartVolumeCore.Engine(
-        readSetting = { deps.store.getSmartVolume() },
-        writeSetting = { deps.store.setSmartVolume(it) },
+        readSetting = { deps.store.getSmartVolumeSetting() },
+        writeSetting = { deps.store.setSmartVolumeSetting(it) },
     )
     private val crossfade = CrossfadeCore.Engine(
         storeValue = { deps.store.getCrossfadeSeconds() },
         persist = { deps.store.setCrossfadeSeconds(it) },
     )
     private val playbackRate = PlaybackRateCore(
-        readSetting = { deps.store.getPlaybackRate() },
-        writeSetting = { deps.store.setPlaybackRate(it) },
+        readSetting = { deps.store.getPlaybackRateSetting() },
+        writeSetting = { deps.store.setPlaybackRateSetting(it) },
         applyToPlayer = { /* applied to the engine in initHeadless (suspend) */ },
     )
 
@@ -312,7 +312,7 @@ class PlaybackServiceCore(
      */
     private fun syncSmartVolumeSetting(active: Track?) {
         val persisted = try {
-            deps.store.getSmartVolume()
+            deps.store.getSmartVolumeSetting() ?: SmartVolume.DEFAULT_ON
         } catch (t: CancellationException) {
             throw t
         } catch (t: Throwable) {
