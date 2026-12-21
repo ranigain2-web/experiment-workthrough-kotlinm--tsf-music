@@ -1,16 +1,20 @@
 package com.tsf.music.feature.core.screens
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpRect
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.model.Track
 import com.tsf.music.feature.core.FakeLibrarySource
@@ -28,6 +33,7 @@ import com.tsf.music.feature.core.contracts.SmartCrates
 import com.tsf.music.feature.core.fixturePlaylist
 import com.tsf.music.feature.core.fixtureTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -285,11 +291,11 @@ class LibraryScreenTest : PulseComposeBase() {
         assertEquals(1f, premiumBtn.letterSpacing.value, 0.01f)
         assertEquals(FontWeight.Bold, premiumBtn.fontWeight)
         assertEquals(PulseColors.acid, premiumBtn.color)
-        val version = styleOf("PULSE EDITION \u00B7 VERSION 4.0.0")
+        val version = styleOf("PULSE EDITION \u00B7 VERSION 6.0.0")
         assertEquals(9f, version.fontSize.value, 0.01f)
         assertEquals(1.4f, version.letterSpacing.value, 0.01f)
         assertEquals(PulseColors.ink40, version.color)
-        assertEquals(TextAlign.Center, layoutOf("PULSE EDITION \u00B7 VERSION 4.0.0").layoutInput.style.textAlign)
+        assertEquals(TextAlign.Center, layoutOf("PULSE EDITION \u00B7 VERSION 6.0.0").layoutInput.style.textAlign)
 
         // Create dialog: uppercase 17 display title, 44dp input, CANCEL then CREATE.
         clickTag("library-add-btn")
@@ -684,6 +690,63 @@ class LibraryScreenTest : PulseComposeBase() {
         compose.onNodeWithText("OPEN YOUR FIRST CRATE").assertDoesNotExist()
     }
 
+    /**
+     * #94 — the zero-crate CTA is a normal-flow block below the list (TS
+     * `emptyOverlay` is a sibling after the FlatList, `position` unset), never
+     * an absolute overlay: on a 360x640dp phone it must not sit on top of the
+     * Liked Songs / Your Sound rows nor intercept their taps.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun F19_library_emptyCrateCtaStaysInFlowAndNeverStealsRowTaps() {
+        val source = FakeLibrarySource().apply { data = LibraryData() }
+        var likedOpened = 0
+        var statsOpened = 0
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = { likedOpened += 1 },
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+                onOpenStats = { statsOpened += 1 },
+            )
+        }
+        waitLoaded()
+
+        val rows = compose.onAllNodesWithTag("library-item")
+        rows.assertCountEquals(2)
+        val liked = rows[0].getUnclippedBoundsInRoot()
+        val stats = rows[1].getUnclippedBoundsInRoot()
+        val empty = compose.onNodeWithTag("library-empty").getUnclippedBoundsInRoot()
+        val create = compose.onNodeWithTag("library-empty-create").getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "empty CTA (${empty.top}) must start below the Liked Songs row (${liked.bottom})",
+            empty.top >= liked.bottom,
+        )
+        assertTrue(
+            "empty CTA (${empty.top}) must start below the Your Sound row (${stats.bottom})",
+            empty.top >= stats.bottom,
+        )
+        fun DpRect.covers(x: Float, y: Float): Boolean =
+            x >= left.value && x <= right.value && y >= top.value && y <= bottom.value
+        listOf("Liked Songs" to liked, "Your Sound" to stats).forEach { (label, row) ->
+            val centerX = (row.left.value + row.right.value) / 2f
+            val centerY = (row.top.value + row.bottom.value) / 2f
+            assertFalse("$label center ($centerX,$centerY) is covered by library-empty", empty.covers(centerX, centerY))
+            assertFalse("$label center ($centerX,$centerY) is covered by library-empty-create", create.covers(centerX, centerY))
+        }
+
+        rows[0].performClick()
+        settle()
+        assertEquals("Liked Songs tap must reach the row", 1, likedOpened)
+        assertEquals(0, statsOpened)
+        compose.onNodeWithTag("create-crate-modal").assertDoesNotExist()
+    }
+
     @Test
     fun F19_library_loadErrorRetryAndEmptyStateCreate() {
         val source = FakeLibrarySource().apply {
@@ -723,6 +786,139 @@ class LibraryScreenTest : PulseComposeBase() {
         waitLoaded()
         assertEquals(listOf("First Crate"), source.created)
         assertEquals(3, source.loadCalls) // initial load + retry + reload after create
+    }
+
+    /**
+     * TS modals nest a Pressable dialog/sheet inside the backdrop Pressable
+     * and call `e.stopPropagation()`, so taps inside the panel never dismiss
+     * it while taps on the backdrop do. Compose must consume panel taps
+     * before the backdrop's clickable sees them.
+     */
+    @Test
+    fun F19_library_dialogAndSheetConsumeInsideTapsAndBackdropDismisses() {
+        val p1 = fixturePlaylist("p1", name = "Contained Crate")
+        val source = FakeLibrarySource().apply { data = LibraryData(playlists = listOf(p1)) }
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = {},
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+            )
+        }
+        waitLoaded()
+
+        clickTag("library-add-btn")
+        compose.onNodeWithTag("create-crate-modal").assertExists()
+        compose.onNodeWithTag("create-crate-modal").performTouchInput { click(Offset(12f, 12f)) }
+        settle()
+        compose.onNodeWithTag("create-crate-modal").assertExists()
+        compose.onNodeWithTag("create-crate-modal-overlay").performTouchInput { click(Offset(4f, 4f)) }
+        settle()
+        compose.onNodeWithTag("create-crate-modal").assertDoesNotExist()
+
+        longPressTag("library-playlist-p1")
+        compose.onNodeWithTag("playlist-menu-p1").assertExists()
+        compose.onNodeWithTag("playlist-menu-p1").performTouchInput { click(Offset(12f, 12f)) }
+        settle()
+        compose.onNodeWithTag("playlist-menu-p1").assertExists()
+        compose.onNodeWithTag("playlist-menu-p1-overlay").performTouchInput { click(Offset(4f, 4f)) }
+        settle()
+        compose.onNodeWithTag("playlist-menu-p1").assertDoesNotExist()
+    }
+
+    /**
+     * TS `onRename` always closes the dialog and clears `menuFor` (and
+     * reloads) even when the trimmed name is empty; only the write/toast is
+     * skipped.
+     */
+    @Test
+    fun F19_library_blankRenameClosesDialogAndSheetWithoutWriting() {
+        val p1 = fixturePlaylist("p1", name = "Keep Name")
+        val source = FakeLibrarySource().apply { data = LibraryData(playlists = listOf(p1)) }
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = {},
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+            )
+        }
+        waitLoaded()
+        assertEquals(1, source.loadCalls)
+
+        longPressTag("library-playlist-p1")
+        compose.onNodeWithTag("playlist-menu-rename").performClick()
+        settle()
+        compose.onNodeWithTag("rename-crate-input").performTextReplacement("   ")
+        compose.onNodeWithTag("rename-crate-save").performClick()
+        waitLoaded()
+        assertTrue(source.renamed.isEmpty())
+        compose.onNodeWithTag("rename-crate-modal").assertDoesNotExist()
+        compose.onNodeWithTag("playlist-menu-p1").assertDoesNotExist()
+        assertEquals(2, source.loadCalls)
+        compose.onNodeWithText("KEEP NAME").assertExists()
+    }
+
+    /** TS `TextInput` wires `onSubmitEditing` for both create and rename. */
+    @Test
+    fun F19_library_imeDoneSubmitsCreateAndRename() {
+        val p1 = fixturePlaylist("p1", name = "Before Ime")
+        val source = FakeLibrarySource().apply { data = LibraryData(playlists = listOf(p1)) }
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = {},
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+            )
+        }
+        waitLoaded()
+
+        clickTag("library-add-btn")
+        compose.onNodeWithTag("create-crate-input").performTextInput("Ime Crate")
+        compose.onNodeWithTag("create-crate-input").performImeAction()
+        waitLoaded()
+        assertEquals(listOf("Ime Crate"), source.created)
+        compose.onNodeWithTag("create-crate-modal").assertDoesNotExist()
+
+        longPressTag("library-playlist-p1")
+        compose.onNodeWithTag("playlist-menu-rename").performClick()
+        settle()
+        compose.onNodeWithTag("rename-crate-input").performTextReplacement("After Ime")
+        compose.onNodeWithTag("rename-crate-input").performImeAction()
+        waitLoaded()
+        assertEquals(listOf("p1" to "After Ime"), source.renamed)
+        compose.onNodeWithTag("rename-crate-modal").assertDoesNotExist()
+        compose.onNodeWithTag("playlist-menu-p1").assertDoesNotExist()
+    }
+
+    @Test
+    fun F19_library_colophonRendersInjectedAppVersion() {
+        val source = FakeLibrarySource().apply { data = LibraryData() }
+        setPulseContent {
+            LibraryScreen(
+                source = source,
+                onOpenPlaylist = {},
+                onOpenLiked = {},
+                onOpenArtist = {},
+                onOpenAlbum = { _, _ -> },
+                onOpenGenreMap = {},
+                onOpenPremium = {},
+                appVersion = "9.9.9",
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithText("PULSE EDITION \u00B7 VERSION 9.9.9").assertExists()
     }
 
     @Test

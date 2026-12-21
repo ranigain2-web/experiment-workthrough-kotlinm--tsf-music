@@ -3,6 +3,7 @@ package com.tsf.music.feature.core.screens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -13,7 +14,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.CollectionKind
 import com.tsf.music.core.model.Track
@@ -40,6 +44,15 @@ class CollectionScreenTest : PulseComposeBase() {
     private fun waitLoaded(times: Int = 2) {
         repeat(times) { settle() }
     }
+
+    private fun layoutOf(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    private fun styleOf(text: String) = layoutOf(text).layoutInput.style
 
     @Test
     fun F20_collection_loadsRendersPlaysShufflesAlbumsAndBack() {
@@ -799,6 +812,151 @@ class CollectionScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("track-eq-block", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithTag("track-eq-block", useUnmergedTree = true).assertCountEquals(1)
         compose.onAllNodesWithTag("track-artwork", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun F20_collection_topBarHeaderMetaAndListSpacingMatchShippedLayout() {
+        val t1 = fixtureTrack("t1", title = "Track One")
+        val t2 = fixtureTrack("t2", title = "Track Two")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, subtitle = "Album", kind = kind),
+                    tracks = listOf(t1, t2),
+                )
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "layout-crate",
+                title = "Layout Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+
+        // TS topBar MonoText: size 9.5, bold, letterSpacing 2, flex 1, textAlign center.
+        val topBar = styleOf("ALBUM")
+        assertEquals(TextAlign.Center, topBar.textAlign)
+        assertEquals(9.5f, topBar.fontSize.value, 0.01f)
+        assertEquals(2f, topBar.letterSpacing.value, 0.01f)
+
+        // TS header meta: size 10, letterSpacing 1.
+        val meta = styleOf("2 SONGS \u00B7 320 KBPS")
+        assertEquals(10f, meta.fontSize.value, 0.01f)
+        assertEquals(1f, meta.letterSpacing.value, 0.01f)
+
+        // TS FlatList puts rows straight after headerCard's 8dp bottom padding.
+        val fab = compose.onNodeWithTag("collection-play").getUnclippedBoundsInRoot()
+        val firstRow = compose.onAllNodesWithTag("track-row")[0].getUnclippedBoundsInRoot()
+        assertEquals(8f, (firstRow.top - fab.bottom).value, 0.5f)
+    }
+
+    @Test
+    fun F20_collection_loadingStateMatchesShippedChrome() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val source = FakeCrateSource().apply {
+            collectionGate = gate
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, kind = kind),
+                    tracks = listOf(fixtureTrack("t1", title = "Track One")),
+                )
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "loading-crate",
+                title = "Loading Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        // TS loadingWrap: centered spinner + mono label, gap 12, paddingVertical 32.
+        compose.onNodeWithTag("collection-loading").assertExists()
+        val spinner = compose.onNodeWithTag("collection-loading-spinner").getUnclippedBoundsInRoot()
+        assertEquals(36f, (spinner.right - spinner.left).value, 0.5f)
+        assertEquals(36f, (spinner.bottom - spinner.top).value, 0.5f)
+        val labelCopy = "PULLING THE RECORDS\u2026"
+        compose.onNodeWithText(labelCopy).assertExists()
+        val label = compose.onNodeWithText(labelCopy).getUnclippedBoundsInRoot()
+        assertEquals(12f, (label.top - spinner.bottom).value, 0.5f)
+        val labelStyle = styleOf(labelCopy)
+        assertEquals(9.5f, labelStyle.fontSize.value, 0.01f)
+        assertEquals(2f, labelStyle.letterSpacing.value, 0.01f)
+
+        gate.complete(Unit)
+        waitLoaded()
+        compose.onNodeWithTag("collection-loading").assertDoesNotExist()
+        compose.onNodeWithText("TRACK ONE").assertExists()
+    }
+
+    @Test
+    fun F20_collection_failedStateMatchesShippedChrome() {
+        val source = FakeCrateSource().apply {
+            collectionError = IllegalStateException("offline")
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "failed-crate",
+                title = "Failed Crate",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-failed").assertExists()
+        val copy = "COULDNT LOAD THIS \u2014 CHECK YOUR CONNECTION"
+        val cloud = compose.onNodeWithText("\u2601").getUnclippedBoundsInRoot()
+        val message = compose.onNodeWithText(copy).getUnclippedBoundsInRoot()
+        assertEquals(12f, (message.top - cloud.bottom).value, 0.5f)
+        assertEquals(34f, styleOf("\u2601").fontSize.value, 0.01f)
+        val messageStyle = styleOf(copy)
+        assertEquals(TextAlign.Center, messageStyle.textAlign)
+        assertEquals(10f, messageStyle.fontSize.value, 0.01f)
+        assertEquals(1f, messageStyle.letterSpacing.value, 0.01f)
+        // The in-lane retry affordance stays available after a failed load.
+        compose.onNodeWithTag("collection-retry").assertExists()
+    }
+
+    @Test
+    fun F20_collection_topAlbumsAndTimelineSectionSpacingMatchShippedLayout() {
+        val track = fixtureTrack("a1", title = "Song", year = 1999)
+        val album = fixtureCollection("alb-x", title = "Extra Album", subtitle = "Album")
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(
+                    collection = fixtureCollection(id, title = title, subtitle = "Artist", kind = kind),
+                    tracks = listOf(track),
+                    albums = listOf(album),
+                )
+            }
+        }
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ARTIST,
+                id = "artist-layout",
+                title = "Asha",
+                onBack = {},
+                onPlay = { _, _ -> },
+            )
+        }
+        waitLoaded()
+        // TS artistAlbumsWrap: marginTop 10, gap 8 between header and rail.
+        val albumsHeader = compose.onNodeWithText("TOP ALBUMS").getUnclippedBoundsInRoot()
+        val shelf = compose.onNodeWithTag("shelf-card").getUnclippedBoundsInRoot()
+        assertEquals(8f, (shelf.top - albumsHeader.bottom).value, 0.5f)
+        // TS timeline wrap starts 10dp below the albums wrap (no double gap).
+        val timelineHeader = compose.onNodeWithText("TIMELINE").getUnclippedBoundsInRoot()
+        assertEquals(10f, (timelineHeader.top - shelf.bottom).value, 0.5f)
     }
 
     @Test

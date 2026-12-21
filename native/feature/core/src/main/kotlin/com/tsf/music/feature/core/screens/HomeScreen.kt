@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -34,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,6 +71,7 @@ import com.tsf.music.feature.core.ui.rememberMetaOverrides
 import com.tsf.music.feature.core.ui.rememberSongRowPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.floor
 
 /** Daypart masthead copy — exact port of `daypart()` in HomeScreen.tsx. */
@@ -81,6 +80,20 @@ fun dayPartForHour(hour: Int): Pair<String, String> = when {
     hour < 12 -> "Morning Momentum" to "Front-loaded openers — devotional calm into easy anthems."
     hour < 17 -> "Afternoon Drift" to "Mid-tempo flow to carry the day. No skips filed."
     else -> "Evening Glow" to "Golden-hour energy, rebuilt from the mixes you outgrew."
+}
+
+/** TS masthead day word (`HomeScreen.tsx:836`) — three-way split, distinct from `daypart()`. */
+fun homeMastheadDayWord(hour: Int): String = when {
+    hour < 12 -> "Morning"
+    hour < 17 -> "Afternoon"
+    else -> "Evening"
+}
+
+/** TS masthead greeting (`HomeScreen.tsx:837`). */
+fun homeMastheadGreeting(hour: Int): String = when {
+    hour < 12 -> "Good morning,"
+    hour < 17 -> "Good afternoon,"
+    else -> "Good evening,"
 }
 
 /** F17 quick tile width: floor((w − 36 − 9) / 2). */
@@ -627,51 +640,85 @@ private fun Modifier.horizontalScrollable(): Modifier =
 @Composable
 private fun HomeMasthead(data: PulseHomeData, onOpenStats: () -> Unit = {}) {
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-    val (dayTitle, _) = dayPartForHour(hour)
-    val name = data.userName.trim().ifEmpty { "LISTENER" }
-    Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+    val dayWord = homeMastheadDayWord(hour)
+    val greeting = homeMastheadGreeting(hour)
+    val rawName = data.userName
+    val displayName = rawName.ifEmpty { "Reader" }
+    val avatarInitial = rawName.ifEmpty { "T" }.take(1).uppercase(Locale.ROOT)
+    // TS styles.masthead: paddingHorizontal 18, paddingTop 14 (no bottom pad).
+    Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
+        // TS styles.mastRow: row, alignItems flex-end, gap 12.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MonoText(
-                text = "${dayTitle.uppercase()} EDITION",
-                size = 9.sp,
-                color = PulseColors.ink60,
-                bold = true,
-                letterSpacing = 2.2.sp,
-            )
-            MonoText("VOL. 34", size = 9.sp, color = PulseColors.ink60, bold = true, letterSpacing = 2.2.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                MonoText("GOOD DAY, ${name.uppercase()}", size = 9.5.sp, color = PulseColors.ink60, bold = true)
-                OutlineText(
-                    text = name.uppercase(),
+                // TS styles.editionRow: row center, gap 10, marginBottom 8.
+                Row(
+                    modifier = Modifier.padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(PulseColors.orange)
+                            .testTag("home-edition-dot"),
+                    )
+                    MonoText(
+                        text = "${dayWord.uppercase(Locale.ROOT)} EDITION",
+                        size = 9.5.sp,
+                        color = PulseColors.ink60,
+                        bold = true,
+                        letterSpacing = 1.8.sp,
+                    )
+                    MonoText(
+                        text = "VOL. 34",
+                        size = 9.5.sp,
+                        color = PulseColors.ink40,
+                        letterSpacing = 1.8.sp,
+                    )
+                }
+                // TS styles.huge: solid 34sp display greeting, lineHeight 33.
+                Text(
+                    text = greeting.uppercase(Locale.ROOT),
+                    color = PulseColors.ink,
                     style = PulseTypeStyles.heroDisplay,
                     maxLines = 1,
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("home-avatar")
-                    .clickable(onClick = onOpenStats)
-                    .clip(CircleShape)
-                    .background(PulseColors.orange),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = name.substring(0, 1).uppercase(),
-                    color = PulseColors.ink,
-                    fontFamily = PulseFonts.display,
-                    fontSize = 18.sp,
+                // TS styles.hugeOutline: outlined 34sp display name, lineHeight 36, outline 1.6.
+                OutlineText(
+                    text = displayName.uppercase(Locale.ROOT),
+                    outline = 1.6.dp,
+                    style = PulseTypeStyles.heroDisplay.copy(lineHeight = 36.sp),
+                    maxLines = 1,
                 )
+            }
+            // TS `Brutal haptic shadow={3} onInk onPress={...} style={styles.avatar}
+            // testID="home-avatar"`: 40dp ink block, acid display initial, 3dp
+            // orange hard shadow on the shared pressable control.
+            Brutal(
+                onClick = onOpenStats,
+                shadow = 3.dp,
+                onInk = true,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("home-avatar"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PulseColors.ink),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = avatarInitial,
+                        color = PulseColors.acid,
+                        fontFamily = PulseFonts.display,
+                        fontSize = 15.sp,
+                    )
+                }
             }
         }
     }

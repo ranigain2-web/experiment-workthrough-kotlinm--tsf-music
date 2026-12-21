@@ -315,6 +315,14 @@ internal object PlayerVibeSpec {
         if (readout.listens > 0) PulseColors.acid else PulseColors.ink16
 }
 
+/** F24 live-clock cadence from `src/screens/PlayerScreen.tsx`: the focus
+ *  countdown ticks every second while armed (`forceFocusTick` 1000ms) and
+ *  the sleep label/subtitle every 5s (`forceSleepTick` 5000ms). */
+internal object PlayerLiveClockSpec {
+    const val FOCUS_REFRESH_MS = 1_000L
+    const val SLEEP_REFRESH_MS = 5_000L
+}
+
 /**
  * PULSE Now Playing: artwork + aura + double-tap like, striped progress
  * with long-press bookmark dots, 66dp ink play control, SingAlong lyrics
@@ -432,6 +440,7 @@ fun PlayerScreen(
         )
     }
     var sleepState by remember { mutableStateOf(SleepTimerState()) }
+    var sleepNow by remember { mutableLongStateOf(currentNow()) }
     val focusEngine = remember {
         FocusEngine(
             now = { currentNow() },
@@ -439,6 +448,8 @@ fun PlayerScreen(
         )
     }
     var focusState by remember { mutableStateOf(FocusState()) }
+    var focusNow by remember { mutableLongStateOf(currentNow()) }
+    var armingFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(active?.id, paletteSource) {
         val track = active
@@ -562,12 +573,33 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(sleepState.endAt) {
+        if (sleepState.endAt == null) return@LaunchedEffect
+        sleepNow = currentNow()
+        while (true) {
+            delay(PlayerLiveClockSpec.SLEEP_REFRESH_MS)
+            sleepNow = currentNow()
+        }
+    }
+
+    LaunchedEffect(focusState.phase, focusState.endAt) {
+        if (focusState.phase == null) return@LaunchedEffect
+        focusNow = currentNow()
+        while (true) {
+            delay(PlayerLiveClockSpec.FOCUS_REFRESH_MS)
+            focusNow = currentNow()
+        }
+    }
+
     LaunchedEffect(focusState.phase, focusState.endAt) {
         if (focusState.phase == null) return@LaunchedEffect
         while (focusState.phase != null) {
             delay(500)
+            val beforeEnd = focusState.endAt
             focusEngine.tick()
-            focusState = focusEngine.state
+            val next = focusEngine.state
+            if (next.endAt != beforeEnd) focusNow = currentNow()
+            focusState = next
         }
     }
 
@@ -694,24 +726,36 @@ fun PlayerScreen(
     }
 
     fun armFocus(mins: Int) {
+        if (armingFocus) return
+        armingFocus = true
+        showFocus = false // close optimistically — the sheet is not a progress bar
         scope.launch {
-            // FOCUS runs on the mindbeat focus-picks queue (low-energy,
-            // affinity-curated, seed-aware); an empty pool is honest — the
-            // session then times whatever is already playing.
-            val picks = try {
-                env.focusQueue(active)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                emptyList()
+            try {
+                // FOCUS runs on the mindbeat focus-picks queue (low-energy,
+                // affinity-curated, seed-aware); an empty pool is honest — the
+                // session then times whatever is already playing.
+                val picks = try {
+                    env.focusQueue(active)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                if (picks.isNotEmpty()) {
+                    try {
+                        env.replaceQueue(picks)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        // the timer still arms even if the playlist fails
+                    }
+                }
+                focusEngine.arm(mins)
+                focusNow = currentNow()
+                focusState = focusEngine.state
+                toastController.show("FOCUS \u00B7 $mins MIN \u2014 FIND YOUR RHYTHM", "timer-outline")
+            } finally {
+                armingFocus = false
             }
-            if (picks.isNotEmpty() && queue.isEmpty()) {
-                env.replaceQueue(picks)
-            }
-            focusEngine.arm(mins)
-            focusState = focusEngine.state
-            showFocus = false
-            toastController.show("FOCUS \u00B7 $mins MIN \u2014 FIND YOUR RHYTHM", "timer-outline")
         }
     }
 
@@ -832,15 +876,15 @@ fun PlayerScreen(
         }
     }
 
-    val sleepArmed = sleepState.endAt != null && sleepState.endAt!! > now()
+    val sleepArmed = sleepState.endAt != null && sleepState.endAt!! > sleepNow
     val focusArmed = focusState.phase != null && focusState.endAt != null
     val focusClock = run {
-        val remaining = if (focusArmed) ((focusState.endAt!! - now()) / 1000.0) else 0.0
+        val remaining = if (focusArmed) ((focusState.endAt!! - focusNow) / 1000.0) else 0.0
         val sec = maxOf(0L, ceil(remaining).toLong())
         "${(sec / 60).toString().padStart(2, '0')}:${(sec % 60).toString().padStart(2, '0')}"
     }
     val sleepLabel = if (sleepArmed) {
-        "SLEEP \u00B7 ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())}M"
+        "SLEEP \u00B7 ${maxOf(1L, ceil((sleepState.endAt!! - sleepNow) / 60000.0).toLong())}M"
     } else "SLEEP"
 
     BoxWithConstraints(
@@ -960,7 +1004,13 @@ fun PlayerScreen(
                         FocusActionButton(
                             label = "SKIP BREAK",
                             testId = "focus-skip-break",
-                            onClick = { scope.launch { focusEngine.skipPhase(); focusState = focusEngine.state } },
+                            onClick = {
+                                scope.launch {
+                                    focusEngine.skipPhase()
+                                    focusNow = currentNow()
+                                    focusState = focusEngine.state
+                                }
+                            },
                         )
                     }
                     FocusActionButton(
@@ -1961,10 +2011,11 @@ fun PlayerScreen(
                     Spacer(Modifier.height(12.dp))
                     if (!intelOff) {
                         QueueAction(
-                            label = "\u2728 SURPRISE ME",
+                            label = if (surpriseBusy) "PICKING\u2026" else "\u2728 SURPRISE ME",
                             testId = "surprise-me-btn",
                             icon = "\u2726",
                             accent = true,
+                            enabled = !surpriseBusy,
                         ) {
                             if (surpriseBusy) return@QueueAction
                             surpriseBusy = true
@@ -2090,7 +2141,7 @@ fun PlayerScreen(
                                     .padding(end = 10.dp, bottom = 10.dp),
                                 contentAlignment = Alignment.BottomEnd,
                             ) {
-                                EqualizerBars(size = 16)
+                                EqualizerBars(size = 16, playing = state.isPlaying)
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 MonoText(
@@ -2213,7 +2264,7 @@ fun PlayerScreen(
                 testId = "sleep-sheet",
                 title = "Sleep Timer",
                 subtitle = if (sleepArmed) {
-                    "MUSIC STOPS IN ${maxOf(1L, ceil((sleepState.endAt!! - now()) / 60000.0).toLong())} MIN \u00B7 FADES THE LAST 8S"
+                    "MUSIC STOPS IN ${maxOf(1L, ceil((sleepState.endAt!! - sleepNow) / 60000.0).toLong())} MIN \u00B7 FADES THE LAST 8S"
                 } else {
                     "THE QUEUE WAVES GOODNIGHT \u2014 NO SUDDEN SILENCE"
                 },
@@ -2226,6 +2277,7 @@ fun PlayerScreen(
                         active = sleepArmed && sleepState.minutes == m,
                         onClick = {
                             sleepEngine.arm(m)
+                            sleepNow = currentNow()
                             sleepState = sleepEngine.state
                         },
                     )
@@ -2237,6 +2289,7 @@ fun PlayerScreen(
                     color = PulseColors.ink40,
                     onClick = {
                         sleepEngine.cancel()
+                        sleepNow = currentNow()
                         sleepState = sleepEngine.state
                     },
                 )
@@ -2425,15 +2478,18 @@ private fun QueueAction(
     testId: String,
     icon: String,
     accent: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     // vibeSortBtn: 2dp ink (orange + paper for SURPRISE ME), 12x7 padding,
-    // 7dp icon gap, 9sp bold ls 1.6 label; hugs its content width.
+    // 7dp icon gap, 9sp bold ls 1.6 label; hugs its content width. Busy
+    // TS state lowers opacity to 0.4 and disables presses.
     Row(
         modifier = Modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .background(if (accent) PulseColors.paper else PulseColors.paper2)
             .border(2.dp, if (accent) PulseColors.orange else PulseColors.ink)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
             .testTag(testId),
         verticalAlignment = Alignment.CenterVertically,

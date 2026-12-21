@@ -1946,3 +1946,295 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     slice — PlaylistScreen against `src/screens/PlaylistScreen.tsx` (or
     Collection if Playlist has no remaining visual drift). No push performed
     (runner owns publication).
+
+- 2026-12-21T21:31Z — **Thirtieth slice — issue drain: fix P1 #94 (Library
+  empty-crate CTA overlay steals Liked Songs tap) and root-cause P2 #90
+  (home-avatar dispatch vs missing app wiring).**
+  - **#94 (`e8b69ac`, P1-bug, labelled `lane:ui-core`) — fixed in-lane:**
+    `LibraryScreen` rendered the zero-playlist CTA (`library-empty` /
+    `library-empty-create`) as an absolute `Alignment.BottomCenter` sibling of
+    the scroll `Column`, so at 360×640dp its `CREATE` button covered the Liked
+    Songs row center and its tap opened `create-crate-modal`. The block now
+    lives in the scroll flow after the list footer (premium banner + version
+    colophon), matching TS `emptyOverlay` (a normal-flow sibling after the
+    `FlatList`, `src/screens/LibraryScreen.tsx:656-668`, style `:908`), with
+    TS padding (start/end 32, top 52, bottom 32) and the TS 16dp sub→button
+    gap (column gap 8 + `marginTop` 8; replaced the 2dp spacer). Regression
+    `LibraryScreenTest.F19_library_emptyCrateCtaStaysInFlowAndNeverStealsRowTaps`
+    (`@Config(qualifiers = "w360dp-h640dp")`) asserts CTA top starts below
+    both Liked Songs and Your Sound row bottoms, neither CTA nor CREATE
+    covers either row center, and `performClick` on Liked Songs dispatches
+    `onOpenLiked` with no `create-crate-modal`. Red proof:
+    `empty CTA (299.0.dp) must start below the Liked Songs row (488.0.dp)`;
+    green after (11/11 `LibraryScreenTest`). Commented on #94 with the SHA
+    (`Fixed on lane/ui-core @ e8b69ac; ready for integration`); issue left
+    open for Orchestrator/QA on `native-kotlin-compose`.
+  - **#90 (`5ed9e83`, P2-gap, labelled `lane:ui-core`) — dispatch verified
+    working; out-of-lane root cause filed as #95 (`lane:integration`):**
+    Probe in a throwaway copy (`/tmp/opencode/probe-90`, deleted after use)
+    over the real `TsfApp(runtime)` graph (offline, onboarding + What's New
+    dismissed): at HEAD `home-avatar` exists with `OnClick` semantics and
+    input-level `performClick()` does dispatch and navigate to Stats when the
+    call site supplies `onOpenStats` — both directly and right after
+    `whatsnew-continue`; both the pre-`1dda20c` modifier order and the
+    current order dispatch. The actual shipped failure is that
+    `native/app/src/main/kotlin/com/tsf/music/TsfApp.kt:147-165` never passes
+    `onOpenStats = { navigate(TsfRoutes.STATS) }` to `HomeScreen`, so the tap
+    reaches the default `{}` (repro: without the patch `stats-back` stays
+    absent; with the one-line patch it appears). Opened #95 with the exact
+    patch + evidence; commented the diagnosis on #90 and left it open until
+    #95 lands. In-lane work: added
+    `HomeScreenTest.F17_home_mastheadAvatarDispatchesStatsShortcut` (input
+    `performClick` invokes `onOpenStats`, no semantics action shortcut) and
+    aligned the avatar to the shipped TS `Brutal haptic shadow={3} onInk`
+    control (`src/screens/HomeScreen.tsx:1069-1078`, styles `avatar`/
+    `avatarText` `:1356-1363`): 40dp ink block, acid 15sp display initial,
+    3dp orange hard shadow (replaces drifted 44dp orange circle/ink 18sp).
+    Red proof on the shipped metrics:
+    `TS avatar width expected:<40.0> but was:<44.0>`; green after with real
+    graph probe re-confirming dispatch (`onStats=true`).
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **260 tests**, 0 failed, 0 errors,
+      0 skipped; +2 over the 258-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0 (**1131 unique tests
+      passed / 1131 total** across 194 XML reports, 0 failed, 0 errors,
+      0 skipped; debug APK `native/app/build/outputs/apk/debug/app-debug.apk`,
+      24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification on `native-kotlin-compose`; #90 is blocked on #95 (one-line
+    `onOpenStats` wiring in `TsfApp.kt`, `lane:integration`). WIP branch
+    `origin/wip/lane-ui-core-50830034806` inspected: its tree is behind
+    `lane/ui-core` (lacks SmartFolders, integration fixes and all recent
+    slices; only divergent CI docs) so nothing was cherry-picked. Masthead
+    typography drift (Kotlin `GOOD DAY, NAME` mono + outlined name vs TS
+    `MORNING EDITION` dot row + solid 34sp greeting + outlined 34sp name
+    fallback `Reader`) remains for a dedicated F17 masthead parity slice;
+    all earlier residuals remain (integration providers for TrackMenu
+    persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`, Player share
+    capture host/`PulseImageLoader.RenderSettled`, `applyMetaOverride`/
+    `armFlight` wiring, D28 real FFT, F7/F10/F29 `:app` wiring, F30/F32
+    integration-level, LibraryScreen/Playlist/Collection parity follow-ups).
+  - **Next bounded task:** continue the screen parity audit with PlaylistScreen
+    against `src/screens/PlaylistScreen.tsx` (or CollectionScreen if Playlist
+    has no remaining drift), and re-check the issue queue after #95/#94 are
+    integrated. No push performed (runner owns publication).
+
+- 2026-12-21T21:52Z — **Thirty-first slice — PlaylistScreen visual/behavior
+  parity against `src/screens/PlaylistScreen.tsx` (`3ade236`).**
+  - **Behavior (`screens/PlaylistScreen.kt`):** top-bar title (`YOUR CRATE` /
+    `MINDBEAT DISPATCH`) now centered 9.5sp bold ink60 letterSpacing 2sp with
+    no horizontal padding (was left-aligned `MonoText` with 10dp padding);
+    header meta line centered 10sp ink60 letterSpacing 1sp maxLines 2 and uses
+    `!promptText.isNullOrEmpty()` (JS truthiness) instead of `isNullOrBlank()`;
+    AI art sparkle glyph 40sp (was 42sp, TS Ionicons `sparkles` size 40);
+    empty state matches TS (`padding 32`, `gap 10`, `▤` 38sp ink40, title
+    16sp display centered, body 10sp spaceMono ink60 centered lineHeight 16);
+    removed the extra 10dp top padding before the track list so rows start
+    right after headerCard's 8dp bottom padding. Existing loading/not-found,
+    pin/remove honesty, and deterministic reverse-order shuffle tests kept.
+  - **Tests (`PlaylistScreenTest.kt`):** added
+    `F20_playlist_topBarHeaderMetaAndListSpacingMatchShippedLayout` and
+    `F20_playlist_emptyStateMatchesShippedMetrics`, and extended
+    `F20_playlist_aiArtBlockIs180` with the 40sp sparkle check. Red proof:
+    `expected:<Center> but was:<Unspecified>`, missing `▤` node,
+    `expected:<40.0> but was:<42.0>` (262 tests, 3 failed); green after
+    (`:feature:core:testDebugUnitTest` exit 0, 262 tests).
+
+- 2026-12-21T21:55Z — **Thirty-second slice — CollectionScreen visual parity
+  against `src/screens/CollectionScreen.tsx` (`0cd287c`).**
+  - **Behavior (`screens/CollectionScreen.kt`):** top-bar subtitle now
+    centered 9.5sp bold ink60 letterSpacing 2sp (removed horizontal padding);
+    loading state is a centered `Column` (paddingVertical 32, gap 12) with a
+    36dp orange `CircularProgressIndicator` stroke 4 (`collection-loading-
+    spinner`) plus the 9.5sp bold ink60 letterSpacing 2sp `PULLING THE
+    RECORDS…` label under `collection-loading` (replaced the lone 20dp-padded
+    text); failed state is a centered `Column` (paddingVertical 32, gap 12)
+    with `☁` 34sp ink40 and centered 10sp ink60 letterSpacing 1sp message
+    (existing `collection-retry` affordance preserved); artist Top Albums and
+    Timeline sections are full-width with inner 18dp horizontal padding,
+    marginTop 10, gap 8 between header/rail, timeline rail gap 8, undated
+    caption horizontal padding 18; track list no longer adds an extra 6dp top
+    padding.
+  - **Tests (`CollectionScreenTest.kt`, `TestFakes.kt`):** added
+    `FakeCrateSource.collectionGate` for the loading state and four tests:
+    `F20_collection_topBarHeaderMetaAndListSpacingMatchShippedLayout`,
+    `F20_collection_loadingStateMatchesShippedChrome`,
+    `F20_collection_failedStateMatchesShippedChrome`, and
+    `F20_collection_topAlbumsAndTimelineSectionSpacingMatchShippedLayout`.
+    Red proof: 266 tests, 4 failed (missing `collection-loading`, top-bar
+    `Unspecified` alignment, missing cloud glyph, section spacing); green
+    after (`:feature:core:testDebugUnitTest` exit 0, 266 tests).
+
+- 2026-12-21T22:00Z — **Thirty-third slice — Home masthead parity against
+  `src/screens/HomeScreen.tsx:1049-1080,1337-1363` (`d8a65a5`).**
+  - **Behavior (`screens/HomeScreen.kt`):** replaced the drifted
+    `GOOD DAY, NAME` masthead with the shipped edition/greeting layout:
+    masthead padding 18dp horizontal / 14dp top (no bottom); `mastRow` row
+    aligned flex-end with 12dp gap; edition row has a 7dp orange dot
+    (`home-edition-dot`), bold 9.5sp ink60 `MORNING/AFTERNOON/EVENING
+    EDITION` letterSpacing 1.8sp, regular 9.5sp ink40 `VOL. 34` letterSpacing
+    1.8sp, 10dp gaps and 8dp bottom margin; solid 34sp display greeting
+    (`GOOD MORNING,` / `GOOD AFTERNOON,` / `GOOD EVENING,`, lineHeight 33sp,
+    letterSpacing -0.2sp, ink); outlined 34sp display name (lineHeight 36sp,
+    letterSpacing -0.2sp, outline 1.6dp) with `READER` fallback; avatar
+    initial falls back to `T` and keeps 40dp ink block, acid 15sp display
+    letter, and `onOpenStats` click wiring. Added pure helpers
+    `homeMastheadDayWord(hour)` / `homeMastheadGreeting(hour)` (three-way
+    split at 12/17, distinct from `dayPartForHour`'s Late Night branch).
+  - **Tests (`HomeScreenTest.kt`, `ComponentsPureTest.kt`):** added
+    `F17_home_mastheadMatchesShippedEditionGreetingAndAvatarLayout` (styles,
+    dot/row/list geometry, avatar flex-end alignment) and
+    `F17_home_mastheadFallsBackToReaderAndTWhenUserNameEmpty`; updated two
+    existing masthead assertions to hour-derived greeting + `RAVI`/`READER`;
+    added `homeMastheadDayWord`/`homeMastheadGreeting` boundary assertions to
+    `ComponentsPureTest`. Red proof: 4 HomeScreenTest failures (`EVENING
+    EDITION` / `GOOD EVENING,` missing); green after (17/17 HomeScreenTest).
+  - **Verification (real output, this run, covers all three slices):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **268 tests**, 0 failed, 0 errors,
+      0 skipped; +8 over the 260-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0; invariant script reports
+      **1139 passed / 1139 total** across 194 XML reports, 0 failed, 0 skipped;
+      debug APK `native/app/build/outputs/apk/debug/app-debug.apk`
+      (24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification; #90 is blocked on #95 (`TsfApp.kt` `onOpenStats` wiring,
+    `lane:integration`). Home chips row still uses shared `PulseChip`
+    (TS `chipRow` paddingTop 14/gap 8, 11.5sp label, 1.5dp border, 14×7
+    padding) and the TS `OFFLINE — PULL TO RETRY` chip is not rendered
+    because `PulseHomeData` has no offline field — future slice/contract
+    follow-up. All earlier residuals remain (integration providers for
+    TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level, remaining screen parity follow-ups).
+  - **Next bounded task:** audit `LibraryScreen.kt` against
+    `src/screens/LibraryScreen.tsx` for remaining visual parity (or
+    `PlayerScreen.kt` if Library has no drift), and re-check the issue queue
+    after #95/#94 are integrated. No push performed (runner owns publication).
+
+- 2026-12-21T22:21Z — **Thirty-fourth slice — LibraryScreen parity fixes
+  (rename submit, IME submit, colophon version, backdrop containment lock).**
+  - **Behavior (`screens/LibraryScreen.kt`):**
+    - `renameCrate` blank-name path now matches TS `onRename`
+      (`src/screens/LibraryScreen.tsx:176-186`): closes the rename dialog,
+      clears `menuFor`/`renameText`, and reloads even when the trimmed name is
+      empty (only the write + toast are skipped). Previously the dialog stayed
+      open (red: `assertDoesNotExist` found `rename-crate-modal`).
+    - `OverlayDialog` `BasicTextField` now wires `KeyboardOptions(imeAction =
+      ImeAction.Done)` + `KeyboardActions(onDone = { onConfirm() })`, matching
+      TS `TextInput onSubmitEditing={onCreate}` / `onRename`
+      (`src/screens/LibraryScreen.tsx:682,741`). Red:
+      `performImeAction()` failed because the node had `ImeAction = 'Default'`.
+    - Colophon version no longer hardcodes the stale TS fallback `4.0.0`
+      (`Constants.expoConfig?.version ?? '4.0.0'`): added injectable
+      `appVersion: String = "6.0.0"` (native `versionName` 6.0.0 in
+      `native/app/build.gradle.kts` and `docs/native-port/WAVE0-REPORT.md`,
+      matching the `v6.0.0` What's New dialog) and render
+      `PULSE EDITION · VERSION <appVersion>`. Red: missing
+      `PULSE EDITION · VERSION 6.0.0` node.
+  - **Tests (`screens/LibraryScreenTest.kt`, +4 → 272 lane tests):**
+    `F19_library_dialogAndSheetConsumeInsideTapsAndBackdropDismisses` locks
+    panel-tap containment + backdrop dismissal for both the create dialog and
+    playlist sheet; `F19_library_blankRenameClosesDialogAndSheetWithoutWriting`;
+    `F19_library_imeDoneSubmitsCreateAndRename`;
+    `F19_library_colophonRendersInjectedAppVersion`; updated chrome metrics test
+    to assert default `VERSION 6.0.0`.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **272 tests**, 0 failed, 0 errors,
+      0 skipped).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --quiet --console=plain` → exit 0 (**1143 passed / 1143 total** across
+      194 XML reports, 0 failed, 0 errors, 0 skipped; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk`, 24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification on `native-kotlin-compose`; #90 remains blocked on #95
+    (`TsfApp.kt` `onOpenStats` wiring, `lane:integration`). LibraryScreen still
+    has no `:app` call site (wrap-time integration), `combinedClickable` uses
+    platform long-press timing vs TS 300ms, sort/grid toggles omit TS
+    `hitSlop={8}`, grid parallax uses in-lane fixed motion flags, and
+    `appVersion` default is a literal until the `:app` call site passes the
+    real `versionName`. All earlier residuals remain. Shared wave status NOT
+    marked complete.
+  - **Next bounded task:** audit `PlayerScreen.kt` against
+    `src/screens/PlayerScreen.tsx` for remaining parity drift (or SearchScreen
+    if Player has no actionable drift), and re-check the issue queue after
+    #95/#94 are integrated. No push performed (runner owns publication).
+
+- 2026-12-21T22:52Z — **Thirty-fifth slice — PlayerScreen live clocks, focus
+  arm, surprise busy state, and queue NOW EQ parity.**
+  - **Behavior (`screens/PlayerScreen.kt`):**
+    - Queue NOW row `EqualizerBars` now passes `playing = state.isPlaying`
+      (TS `EqualizerBars playing={isPlaying} size={16}`). Paused renders the
+      static resting scales 0.3 / 0.65 / 0.45 with no animation loop; resuming
+      playback re-arms the staggered loops.
+    - SURPRISE ME now mirrors TS `surpriseBusy`: while awaiting
+      `surprisePick()` the label becomes `PICKING…`, the button is disabled
+      and lowered to 0.4 opacity, and re-entry is blocked. `QueueAction` gained
+      `enabled` support (disabled click + 0.4 alpha).
+    - Focus arm (`armFocus`, TS `armFocusSession`) now closes the sheet
+      optimistically before awaiting `focusQueue`, guards duplicate taps with
+      `armingFocus`, replaces the queue whenever picks are non-empty (not only
+      when the current queue is empty), and arms the timer + toast after picks
+      resolve even if `replaceQueue` fails.
+    - Focus countdown and sleep label/subtitle now tick off snapshot clocks
+      (`focusNow` / `sleepNow`) refreshed by `LaunchedEffect` at TS cadences
+      (`PlayerLiveClockSpec`: focus 1000ms, sleep 5000ms) instead of reading
+      `now()` directly during composition. Sleep arm/cancel and focus
+      arm/skip sync their clock snapshots immediately so sheet titles update on
+      the same frame.
+  - **Tests (`screens/PlayerScreenTest.kt`, `TestFakes.kt`):** +5 tests →
+    **277 lane tests**. Added `CompletableDeferred` `surpriseGate` /
+    `focusGate` to `FakePlaybackEnv` for deterministic busy-state assertions.
+    New tests:
+    `F24_player_queueNowEqBarsFreezeWhenPausedAndAnimateWhenPlaying`,
+    `F24_player_surpriseMeShowsPickingAndDisablesWhileBusy`,
+    `F24_player_focusClosesSheetOptimisticallyAndReplacesExistingQueue`,
+    `F24_player_focusClockRefreshesWhileArmed`,
+    `F24_player_sleepCountdownRefreshesPillAndSheetSubtitle`.
+    Red proof: all 5 tests failed pre-implementation (paused EQ bar animated
+    5→12; `PICKING…` absent; focus sheet stayed open; sleep sheet stayed at
+    30 MIN; focus clock stuck at 25:00). An initial sleep-refactor regression
+    in existing `F24_player_sleepAndFocusSheetChromeParity` was caught and
+    fixed by syncing `sleepNow` on arm/cancel/tick.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **277 tests**, 0 failed, 0 errors,
+      0 skipped; +5 over the 272-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug
+      --no-daemon --quiet --console=plain` → exit 0; invariant script reports
+      **1148 passed / 1148 total** across 194 XML reports, 0 failed, 0 skipped;
+      debug APK `native/app/build/outputs/apk/debug/app-debug.apk`
+      (24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `Anti-Cheat Gate: PASS (0 stubs, 0 forbidden
+      RNG)`.
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA
+    verification; #90 remains blocked on #95 (`TsfApp.kt` `onOpenStats`
+    wiring, `lane:integration`). PlayerScreen remaining audit drift: progress
+    hit surface does not apply TS `barHit` `marginVertical: -4` (effective
+    vertical gesture extent 8dp taller), and `QueueAction` still omits TS
+    pressed opacity 0.6. All earlier residuals remain (integration providers
+    for TrackMenu persistence/radio, `lookupArtistPhoto`, `PulsePlaybackEnv`,
+    Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level, remaining screen parity follow-ups).
+    Shared wave status NOT marked complete.
+  - **Next bounded task:** fix PlayerScreen progress gesture-surface geometry
+    to TS `barHit` (`paddingVertical: 8`, `marginVertical: -4`) with a focused
+    red→green layout test, finish any remaining PlayerScreen audited drift,
+    then re-check the issue queue after #95/#94 are integrated. No push
+    performed (runner owns publication).

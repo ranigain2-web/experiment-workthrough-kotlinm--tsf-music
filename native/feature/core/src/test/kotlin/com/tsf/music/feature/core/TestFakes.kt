@@ -145,8 +145,10 @@ class FakePlaybackEnv(
     val removed = mutableListOf<String>()
     var surprise: Track? = null
     var surpriseCalls = 0
+    var surpriseGate: CompletableDeferred<Unit>? = null
     var failSurprise = false
     var focusCalls = 0
+    var focusGate: CompletableDeferred<Unit>? = null
     var failFocus = false
     var focusQueuePicks: List<Track> = emptyList()
     var intelDisabled: Boolean = false
@@ -205,12 +207,14 @@ class FakePlaybackEnv(
 
     override suspend fun surprisePick(): Track? {
         surpriseCalls += 1
+        surpriseGate?.await()
         if (failSurprise) throw IllegalStateException("catalog offline")
         return surprise
     }
 
     override suspend fun focusQueue(seed: Track?): List<Track> {
         focusCalls += 1
+        focusGate?.await()
         if (failFocus) throw IllegalStateException("catalog offline")
         return focusQueuePicks
     }
@@ -611,6 +615,7 @@ class FakeCrateSource : PulseCrateSource {
             CrateCollection(collection = fixtureCollection(id, title, kind = kind), tracks = emptyList())
         }
     var collectionError: Exception? = null
+    var collectionGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     val collectionCalls = mutableListOf<Triple<CollectionKind, String, String>>()
     var lookupArtistPhotoResult: String = ""
     var lookupArtistPhotoError: Exception? = null
@@ -682,6 +687,7 @@ class FakeCrateSource : PulseCrateSource {
 
     override suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection {
         collectionCalls += Triple(kind, id, title)
+        collectionGate?.await()
         collectionError?.let { throw it }
         return collectionHook(kind, id, title)
     }

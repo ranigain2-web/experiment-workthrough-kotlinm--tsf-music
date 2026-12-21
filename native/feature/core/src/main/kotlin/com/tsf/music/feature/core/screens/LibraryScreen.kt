@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -178,6 +181,7 @@ fun LibraryScreen(
     onOpenPremium: () -> Unit,
     modifier: Modifier = Modifier,
     toast: ToastController? = null,
+    appVersion: String = "6.0.0",
     onOpenStats: () -> Unit = {},
     onOpenCollection: (String, List<Track>) -> Unit = onOpenAlbum,
     onOpenAlbumById: (String, String, List<Track>) -> Unit = { _, title, tracks -> onOpenAlbum(title, tracks) },
@@ -256,7 +260,15 @@ fun LibraryScreen(
 
     fun renameCrate(playlist: Playlist) {
         val name = renameText.trim()
-        if (name.isEmpty()) return
+        if (name.isEmpty()) {
+            // TS onRename closes the dialog and clears menuFor even on a blank
+            // name (only the write/toast is skipped), then reloads.
+            renameOpen = false
+            menuFor = null
+            renameText = ""
+            reloadKey += 1
+            return
+        }
         scope.launch {
             val ok = try {
                 source.renamePlaylist(playlist.id, name)
@@ -815,7 +827,7 @@ fun LibraryScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "PULSE EDITION \u00B7 VERSION 4.0.0",
+                    "PULSE EDITION \u00B7 VERSION ${appVersion.uppercase(Locale.ROOT)}",
                     color = PulseColors.ink40,
                     textAlign = TextAlign.Center,
                     style = TextStyle(
@@ -826,39 +838,43 @@ fun LibraryScreen(
                     ),
                 )
             }
-        }
-
-        if (chip == LibraryChip.PLAYLISTS && (current?.playlists?.size ?: 0) == 0) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 32.dp, end = 32.dp, bottom = 190.dp)
-                    .testTag("library-empty"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "OPEN YOUR FIRST CRATE",
-                    color = PulseColors.ink,
-                    fontFamily = PulseFonts.display,
-                    fontSize = 17.sp,
-                    textAlign = TextAlign.Center,
-                )
-                MonoText("IT'S EASY \u2014 WE'LL HELP YOU", size = 10.sp, color = PulseColors.ink60)
-                Spacer(Modifier.height(2.dp))
-                Brutal(
-                    onClick = { createOpen = true },
-                    shadow = 3.dp,
-                    modifier = Modifier.testTag("library-empty-create"),
+            // TS `emptyOverlay` is a sibling AFTER the FlatList with no
+            // absolute positioning (src/screens/LibraryScreen.tsx:656-668,
+            // style :908). Render it in the scroll flow below the list footer
+            // so it can never cover a row or steal its tap (#94).
+            if (chip == LibraryChip.PLAYLISTS && (current?.playlists?.size ?: 0) == 0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp, end = 32.dp, top = 52.dp, bottom = 32.dp)
+                        .testTag("library-empty"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
+                    Text(
+                        "OPEN YOUR FIRST CRATE",
+                        color = PulseColors.ink,
+                        fontFamily = PulseFonts.display,
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    MonoText("IT'S EASY \u2014 WE'LL HELP YOU", size = 10.sp, color = PulseColors.ink60)
+                    Brutal(
+                        onClick = { createOpen = true },
+                        shadow = 3.dp,
                         modifier = Modifier
-                            .background(PulseColors.acid)
-                            .border(1.5.dp, PulseColors.ink)
-                            .padding(horizontal = 24.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
+                            .padding(top = 8.dp)
+                            .testTag("library-empty-create"),
                     ) {
-                        MonoText("CREATE", size = 10.5.sp, color = PulseColors.ink, bold = true)
+                        Box(
+                            modifier = Modifier
+                                .background(PulseColors.acid)
+                                .border(1.5.dp, PulseColors.ink)
+                                .padding(horizontal = 24.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MonoText("CREATE", size = 10.5.sp, color = PulseColors.ink, bold = true)
+                        }
                     }
                 }
             }
@@ -1329,6 +1345,8 @@ private fun OverlayDialog(
                         onValueChange = onValueChange,
                         modifier = Modifier.fillMaxSize().testTag(inputTag),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onConfirm() }),
                         textStyle = TextStyle(
                             color = PulseColors.ink,
                             fontFamily = PulseFonts.spaceMono,
