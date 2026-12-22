@@ -190,6 +190,7 @@ fun StatsScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .testTag("stats-scroll")
                 .verticalScroll(rememberScrollState())
                 .padding(PulseTokens.SPACING_LG.dp),
         ) {

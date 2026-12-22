@@ -7,6 +7,7 @@ import com.tsf.music.core.mindbeat.SessionRecord
 import com.tsf.music.core.mindbeat.STREAM_COUNT_SECONDS
 import com.tsf.music.core.model.ListenGrade
 import com.tsf.music.core.model.Track
+import com.tsf.music.core.model.TrackSource
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -22,6 +23,39 @@ data class StatsTopTrack(
     val track: Track,
     val plays: Int,
 )
+
+/**
+ * Top songs from the ledger's counted listens, mirroring `mindbeat.stats().topTracks`:
+ * 30-second rule, grouped by trackId in insertion order (a track is created
+ * only for a non-empty title), stable plays-descending order, capped at 10.
+ */
+fun statsTopTracks(listens: List<ListenRecord>, limit: Int = 10): List<StatsTopTrack> {
+    val agg = LinkedHashMap<String, StatsTopTrack>()
+    for (l in listens) {
+        if (l.listenedMs < STREAM_COUNT_SECONDS * 1000.0) continue
+        val existing = agg[l.trackId]
+        if (existing != null) {
+            agg[l.trackId] = existing.copy(plays = existing.plays + 1)
+        } else {
+            val title = l.title
+            if (!title.isNullOrEmpty()) {
+                agg[l.trackId] = StatsTopTrack(
+                    track = Track(
+                        id = l.trackId,
+                        title = title,
+                        artist = l.artist,
+                        artwork = "",
+                        duration = Math.round(l.durationMs / 1000.0).toDouble(),
+                        source = TrackSource.SAAVN,
+                        previewOnly = false,
+                    ),
+                    plays = 1,
+                )
+            }
+        }
+    }
+    return agg.values.sortedByDescending { it.plays }.take(limit)
+}
 
 /** The 30-day audit box — exact 30-second stream rule, no new definition. */
 data class StatsAudit(

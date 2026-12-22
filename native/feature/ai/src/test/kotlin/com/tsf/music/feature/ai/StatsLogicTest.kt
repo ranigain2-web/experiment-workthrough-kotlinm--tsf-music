@@ -272,6 +272,51 @@ class StatsLogicTest {
     }
 
     @Test
+    @DisplayName("Stats · top songs apply the 30s rule, aggregate by id, preserve ties and cap at 10")
+    fun topTracksFromLedgerListens() {
+        val base = statsListen("a", 0).copy(
+            artist = "Arijit Singh",
+            title = "Tum Hi Ho",
+            durationMs = 200_400.0,
+        )
+        val listens = listOf(
+            base,
+            base.copy(startedTs = base.startedTs + 1_000),
+            base.copy(startedTs = base.startedTs + 2_000),
+            statsListen("b", 0).copy(title = "Kesariya", artist = "Arijit Singh"),
+            statsListen("b", 0).copy(title = "Kesariya", artist = "Arijit Singh", startedTs = base.startedTs + 3_000),
+            statsListen("short", 0, listenedMs = 29_999.0).copy(title = "Short"),
+            statsListen("untitled", 0).copy(title = ""),
+            statsListen("c", 0).copy(title = "Shape of You", artist = "Ed Sheeran"),
+            statsListen("d", 0).copy(title = "Believer", artist = "Imagine Dragons"),
+        )
+
+        val got = statsTopTracks(listens)
+        assertEquals(listOf("a", "b", "c", "d"), got.map { it.track.id })
+        assertEquals(listOf(3, 2, 1, 1), got.map { it.plays })
+        assertEquals("Tum Hi Ho", got[0].track.title)
+        assertEquals("Arijit Singh", got[0].track.artist)
+        assertEquals("", got[0].track.artwork)
+        assertEquals(200.0, got[0].track.duration, 0.0)
+        assertEquals(TrackSource.SAAVN, got[0].track.source)
+        assertFalse(got[0].track.previewOnly)
+        assertEquals(listOf("c", "d"), got.filter { it.plays == 1 }.map { it.track.id }, "ties keep insertion order")
+        assertTrue(got.none { it.track.id == "short" }, "sub-30s listens never enter Top Songs")
+        assertTrue(got.none { it.track.id == "untitled" }, "titleless listens have no playable Top Song row")
+
+        // Existing aggregates still bump even when a later row lacks a title.
+        val titledThenUntitled = listOf(
+            base,
+            base.copy(title = ""),
+        )
+        assertEquals(2, statsTopTracks(titledThenUntitled).single().plays)
+
+        val many = (0 until 12).map { statsListen("m$it", 0) }
+        assertEquals(10, statsTopTracks(many).size)
+        assertEquals(3, statsTopTracks(many, limit = 3).size)
+    }
+
+    @Test
     @DisplayName("F21 · honest Stats toasts: resolved counts, thin/undated, brain-off")
     fun statsToasts() {
         assertEquals("RESUMED · 7 SONGS · MOSTLY YOUR SESSION", statsResumeToast(7))

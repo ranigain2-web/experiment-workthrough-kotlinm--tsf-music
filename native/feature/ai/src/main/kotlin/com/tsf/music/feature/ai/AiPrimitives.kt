@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tsf.music.core.designsystem.BrutalSpec
@@ -71,6 +74,7 @@ fun AiMeta(text: String, modifier: Modifier = Modifier) {
 fun AiSwitch(on: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
+            .semantics { toggleableState = ToggleableState(on) }
             .size(40.dp, 22.dp)
             .background(if (on) PulseColors.acid else PulseColors.paper2)
             .border(1.5.dp, PulseColors.ink)

@@ -228,6 +228,7 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         toast = toast,
                                         onOpenTaste = { navigate(TsfRoutes.TASTE) },
                                         onPlay = ::play,
+                                        onBack = { navController.navigateUp() },
                                     )
                                 }
                                 composable(TsfRoutes.TASTE) {

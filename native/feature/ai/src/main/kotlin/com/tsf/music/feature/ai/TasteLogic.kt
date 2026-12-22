@@ -132,24 +132,64 @@ class TasteController(
         }
     }
 
-    fun createBlend(pastedCode: String): TasteEffect = try {
-        if (pastedCode.isBlank()) return TasteEffect.None
+    private sealed class BlendRequest {
+        data object Blank : BlendRequest()
+        data class Reject(val message: String) : BlendRequest()
+        data class Ready(val names: List<String>, val shared: Int) : BlendRequest()
+    }
+
+    private fun blendRequest(pastedCode: String): BlendRequest {
+        if (pastedCode.isBlank()) return BlendRequest.Blank
         if (dnaCode() == null) {
-            return TasteEffect.Toast("YOUR DNA IS TOO YOUNG TO BLEND — LISTEN A LITTLE FIRST")
+            return BlendRequest.Reject("YOUR DNA IS TOO YOUNG TO BLEND — LISTEN A LITTLE FIRST")
         }
         val theirs = decodeTasteDna(pastedCode)
-            ?: return TasteEffect.Toast("COULDN'T READ THAT CODE — ASK FOR A FRESH ONE")
+            ?: return BlendRequest.Reject("COULDN'T READ THAT CODE — ASK FOR A FRESH ONE")
         val blend = computeBlend(buildTasteDna(profile, now), theirs)
         val names = blend.shared.map { it.n } + blend.bridge.map { it.n }
-        if (names.isEmpty()) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
-        val outcome = resolver.resolveOutcome(names)
-            ?: return TasteEffect.Toast("COULD NOT SAVE THE BLEND — TRY AGAIN")
+        if (names.isEmpty()) {
+            return BlendRequest.Reject("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
+        }
+        return BlendRequest.Ready(names, blend.shared.size)
+    }
+
+    private fun blendToast(request: BlendRequest.Ready, outcome: BlendOutcome?): TasteEffect {
+        if (outcome == null) return TasteEffect.Toast("COULD NOT SAVE THE BLEND — TRY AGAIN")
         if (outcome.added <= 0) return TasteEffect.Toast("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY")
         val suffix = if (outcome.partial) " · PARTIAL (TIME)" else ""
-        TasteEffect.Toast(
-            "BLEND CREATED · ${outcome.added} SONGS · ${blend.shared.size} SHARED$suffix",
+        return TasteEffect.Toast(
+            "BLEND CREATED · ${outcome.added} SONGS · ${request.shared} SHARED$suffix",
             blendCreated = true,
         )
+    }
+
+    fun createBlend(pastedCode: String): TasteEffect = try {
+        when (val request = blendRequest(pastedCode)) {
+            BlendRequest.Blank -> TasteEffect.None
+            is BlendRequest.Reject -> TasteEffect.Toast(request.message)
+            is BlendRequest.Ready -> blendToast(request, resolver.resolveOutcome(request.names))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        TasteEffect.Toast("BLEND FAILED — TRY AGAIN")
+    }
+
+    /**
+     * Suspend blend seam for the production catalog path (TS async
+     * `buildBlendPlaylist`): validation and honest toast copy stay shared
+     * with the synchronous controller path, while [resolve] owns catalog I/O
+     * and playlist persistence.
+     */
+    suspend fun createBlend(
+        pastedCode: String,
+        resolve: suspend (List<String>) -> BlendOutcome?,
+    ): TasteEffect = try {
+        when (val request = blendRequest(pastedCode)) {
+            BlendRequest.Blank -> TasteEffect.None
+            is BlendRequest.Reject -> TasteEffect.Toast(request.message)
+            is BlendRequest.Ready -> blendToast(request, resolve(request.names))
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {

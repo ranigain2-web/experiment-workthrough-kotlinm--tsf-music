@@ -1,5 +1,7 @@
 package com.tsf.music
 
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -7,9 +9,21 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.tsf.music.core.designsystem.PulseTheme
+import com.tsf.music.core.mindbeat.HistoricalArtist
+import com.tsf.music.core.mindbeat.HistoricalDay
+import com.tsf.music.core.mindbeat.HistoricalTrack
+import com.tsf.music.core.mindbeat.ListenRecord
+import com.tsf.music.core.model.ListenGrade
+import com.tsf.music.core.model.SourceSurface
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -112,5 +126,197 @@ class AppStatsNavigationWiringTest {
 
         waitForTag("stats-taste")
         compose.onNodeWithTag("stats-back").assertExists()
+    }
+
+    @Test
+    fun statsBackReturnsToThePreviousRoute() {
+        val runtime = bootGatelessRuntime()
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+
+        waitForTag("home-avatar")
+        compose.onNodeWithTag("home-avatar").performClick()
+        waitForTag("stats-taste")
+        compose.onNodeWithTag("stats-back").performClick()
+
+        waitForTag("home-avatar")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("stats-taste").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithTag("home-avatar").assertExists()
+    }
+
+    @Test
+    fun statsRendersLedgerTopSongsTimeMachineShareAndDecadeBrainGuard() {
+        val runtime = bootGatelessRuntime()
+        val now = runtime.now()
+        val seeded = runBlocking { seedStatsData(runtime, now) }
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+
+        waitForTag("home-avatar")
+        compose.onNodeWithTag("home-avatar").performClick()
+        waitForTag("stats-taste")
+        waitForTag("stats-track-0")
+        waitForTag("time-machine-card")
+
+        // TOP SONGS come from the ledger listens actually seeded (30s rule).
+        compose.onNodeWithText("TOP SONGS").assertExists()
+        compose.onNodeWithTag("stats-track-title-0", useUnmergedTree = true)
+            .assertTextEquals("TUM HI HO")
+        compose.onNodeWithTag("stats-track-sub-0", useUnmergedTree = true)
+            .assertTextEquals("ARIJIT SINGH · 3 STREAMS")
+        compose.onNodeWithTag("stats-track-title-1", useUnmergedTree = true)
+            .assertTextEquals("KESARIYA")
+        compose.onNodeWithTag("stats-track-sub-1", useUnmergedTree = true)
+            .assertTextEquals("ARIJIT SINGH · 2 STREAMS")
+        compose.onNodeWithTag("stats-track-title-2", useUnmergedTree = true)
+            .assertTextEquals("SHAPE OF YOU")
+        compose.onNodeWithTag("stats-track-sub-2", useUnmergedTree = true)
+            .assertTextEquals("ED SHEERAN · 1 STREAM")
+        compose.onNodeWithTag("stats-track-8").assertExists()
+        compose.onNodeWithTag("stats-track-9").assertDoesNotExist()
+        compose.onNodeWithText("SHORT SKIP", useUnmergedTree = true).assertDoesNotExist()
+
+        // Time Machine + Decade Radio come from the prior-year historical day.
+        compose.onNodeWithTag("time-machine-title", useUnmergedTree = true)
+            .assertTextEquals(seeded.timeMachineTitle)
+        compose.onNodeWithTag("time-machine-sub", useUnmergedTree = true)
+            .assertTextEquals("42 MIN · 7 STREAMS")
+        compose.onNodeWithTag("time-machine-track-0", useUnmergedTree = true)
+            .assertTextEquals("▸ CHANNA MEREYA — ARIJIT SINGH")
+        compose.onNodeWithTag("time-machine-track-1", useUnmergedTree = true)
+            .assertTextEquals("▸ GERUA — SHREYA GHOSHAL")
+        compose.onNodeWithTag("decade-radio-btn").assertExists()
+        compose.onNodeWithText(
+            "PLAY THE SOUND OF ${seeded.timeMachineYear}",
+            useUnmergedTree = true,
+        ).assertExists()
+
+        // Rewind share hands the real wrapped text to the production toast.
+        waitForTag("rewind-share-0")
+        scrollStatsTo("rewind-share-0")
+        compose.onNodeWithTag("rewind-share-0").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(
+                "MY MONTH IN MUSIC · TSF REWIND",
+                substring = true,
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("pulse-toast").assertExists()
+        compose.onNodeWithText(
+            "ON REPEAT: TUM HI HO",
+            substring = true,
+            useUnmergedTree = true,
+        ).assertExists()
+        compose.onNodeWithText(
+            "12 STREAMS · 12 MIN",
+            substring = true,
+            useUnmergedTree = true,
+        ).assertExists()
+
+        // Decade Radio honors the fresh kill switch and never navigates to playback.
+        runtime.brainDisabled = true
+        scrollStatsTo("decade-radio-btn")
+        compose.onNodeWithTag("decade-radio-btn").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(
+                "THE BRAIN IS SWITCHED OFF — DECADE RADIO NEEDS IT ON",
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("stats-taste").assertExists()
+        compose.onNodeWithTag("stats-back").assertExists()
+    }
+
+    private fun scrollStatsTo(tag: String) {
+        val screen = compose.onNodeWithTag("stats-scroll")
+        screen.performScrollToNode(hasTestTag(tag))
+        // performScrollToNode parks the control against the bottom edge, under
+        // the mini-player/tab-bar overlay; scroll it clear so the real tap lands.
+        screen.performTouchInput {
+            swipeUp(startY = center.y, endY = center.y - 120f)
+        }
+        compose.waitForIdle()
+    }
+
+    private data class SeededStats(
+        val timeMachineYear: Int,
+        val timeMachineTitle: String,
+    )
+
+    private fun listenRecord(
+        id: String,
+        title: String,
+        artist: String,
+        startedTs: Long,
+        listenedMs: Double,
+    ): ListenRecord = ListenRecord(
+        trackId = id,
+        artistId = "artist-$id",
+        artist = artist,
+        title = title,
+        energy = 0.7,
+        valence = 0.6,
+        sessionId = "stats-seed-session",
+        surface = SourceSurface.USER_QUEUE,
+        startedTs = startedTs,
+        listenedMs = listenedMs,
+        durationMs = 200_000.0,
+        completionRatio = 0.3,
+        grade = ListenGrade.COMPLETED,
+        wasRecommended = false,
+        explorationSlot = false,
+    )
+
+    private suspend fun seedStatsData(runtime: TsfContainer.Runtime, now: Long): SeededStats {
+        val base = now - 3_600_000L
+        var startedTs = base
+        fun nextTs(): Long {
+            startedTs += 1_000L
+            return startedTs
+        }
+        val listens = buildList {
+            repeat(3) { add(listenRecord("ledger-1", "Tum Hi Ho", "Arijit Singh", nextTs(), 60_000.0)) }
+            repeat(2) { add(listenRecord("ledger-2", "Kesariya", "Arijit Singh", nextTs(), 60_000.0)) }
+            add(listenRecord("ledger-3", "Shape of You", "Ed Sheeran", nextTs(), 60_000.0))
+            add(listenRecord("ledger-4", "Believer", "Imagine Dragons", nextTs(), 60_000.0))
+            add(listenRecord("ledger-5", "Blinding Lights", "The Weeknd", nextTs(), 60_000.0))
+            add(listenRecord("ledger-6", "Levitating", "Dua Lipa", nextTs(), 60_000.0))
+            add(listenRecord("ledger-7", "Peaches", "Justin Bieber", nextTs(), 60_000.0))
+            add(listenRecord("ledger-8", "Stay", "The Kid LAROI", nextTs(), 60_000.0))
+            add(listenRecord("ledger-9", "Heat Waves", "Glass Animals", nextTs(), 60_000.0))
+            add(listenRecord("short-skip", "Short Skip", "Nobody", nextTs(), 10_000.0))
+        }
+        listens.forEach { runtime.ledgerStore.appendListen(it) }
+
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            add(Calendar.YEAR, -1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dayStartTs = cal.timeInMillis
+        val year = cal.get(Calendar.YEAR)
+        val monthDay = SimpleDateFormat("MMMM d", Locale.US).format(Date(dayStartTs))
+        runtime.ledgerStore.upsertHistoricalDay(
+            HistoricalDay(
+                dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(dayStartTs)),
+                dayStartTs = dayStartTs,
+                minutes = 42.0,
+                streams = 7,
+                topTracks = listOf(
+                    HistoricalTrack("hist-1", "Channa Mereya", "Arijit Singh", 4),
+                    HistoricalTrack("hist-2", "Gerua", "Shreya Ghoshal", 2),
+                    HistoricalTrack("hist-3", "Kabira", "Tochi Raina", 1),
+                ),
+                topArtists = listOf(HistoricalArtist("Arijit Singh", 4)),
+            ),
+        )
+        return SeededStats(
+            timeMachineYear = year,
+            timeMachineTitle = "$year · ${monthDay.uppercase(Locale.US)}",
+        )
     }
 }

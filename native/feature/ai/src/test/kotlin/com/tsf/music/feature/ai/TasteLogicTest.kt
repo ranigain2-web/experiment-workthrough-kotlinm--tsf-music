@@ -492,6 +492,71 @@ class TasteLogicTest {
     }
 
     @Test
+    @DisplayName("F22 · suspend blend seam shares validation, honest outcomes and propagates cancellation")
+    fun suspendBlendSeam() = runBlocking {
+        val mine = profileWith("arijit singh" to 4.2, "pritam" to 2.0, "dua lipa" to 1.1)
+        val theirs = TasteDna(
+            v = 1,
+            artists = listOf(DnaArtist("Arijit Singh", 3.8), DnaArtist("Coldplay", 1.0), DnaArtist("Pritam", 2.2)),
+            genres = listOf(DnaArtist("bollywood", 3.0)),
+            energy = 0.4,
+            valence = 0.6,
+            at = NOW,
+        )
+        val code = encodeTasteDna(theirs)
+
+        var seen: List<String>? = null
+        val ok = TasteController(mine, NOW).createBlend(code) { names ->
+            seen = names
+            BlendOutcome(added = 4, partial = true)
+        }
+        assertEquals(listOf("arijit singh", "pritam", "dua lipa", "Coldplay"), seen)
+        assertEquals("BLEND CREATED · 4 SONGS · 2 SHARED · PARTIAL (TIME)", message(ok))
+        assertTrue(ok.isBlendCreated())
+
+        var resolverCalls = 0
+        assertEquals(TasteEffect.None, TasteController(mine, NOW).createBlend("  ") {
+            resolverCalls += 1
+            BlendOutcome(1)
+        })
+        assertEquals(0, resolverCalls, "blank code never touches the catalog")
+
+        val bad = TasteController(mine, NOW).createBlend("%%%garbage%%%") {
+            resolverCalls += 1
+            BlendOutcome(1)
+        }
+        assertEquals("COULDN'T READ THAT CODE — ASK FOR A FRESH ONE", message(bad))
+        assertEquals(0, resolverCalls)
+
+        val young = TasteController(profileWith("a" to 1.0, "b" to 2.0), NOW).createBlend(code) {
+            resolverCalls += 1
+            BlendOutcome(1)
+        }
+        assertEquals("YOUR DNA IS TOO YOUNG TO BLEND — LISTEN A LITTLE FIRST", message(young))
+        assertEquals(0, resolverCalls)
+
+        val saveFailed = TasteController(mine, NOW).createBlend(code) { null }
+        assertEquals("COULD NOT SAVE THE BLEND — TRY AGAIN", message(saveFailed))
+        assertFalse(saveFailed.isBlendCreated())
+
+        val zero = TasteController(mine, NOW).createBlend(code) { BlendOutcome(0) }
+        assertEquals("NOTHING RESOLVED — CHECK YOUR CONNECTION AND RETRY", message(zero))
+        assertFalse(zero.isBlendCreated())
+
+        val thrown = TasteController(mine, NOW).createBlend(code) { throw IllegalStateException("catalog exploded") }
+        assertEquals("BLEND FAILED — TRY AGAIN", message(thrown))
+        assertFalse(thrown.isBlendCreated())
+
+        var cancelled = false
+        try {
+            TasteController(mine, NOW).createBlend(code) { throw CancellationException("cancelled") }
+        } catch (e: CancellationException) {
+            cancelled = e.message == "cancelled"
+        }
+        assertTrue(cancelled, "cancellation is always rethrown from the suspend seam")
+    }
+
+    @Test
     @DisplayName("F22 · taste action seam swallows failure honestly and rethrows cancellation")
     fun actionSeamFailureHandling() = runBlocking {
         var ran = false

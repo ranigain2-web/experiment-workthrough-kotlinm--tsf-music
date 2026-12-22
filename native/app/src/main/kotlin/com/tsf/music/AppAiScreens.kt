@@ -8,31 +8,52 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.tsf.music.core.mindbeat.HistoricalDay
+import com.tsf.music.core.mindbeat.History
 import com.tsf.music.core.mindbeat.MoodPoint
+import com.tsf.music.core.mindbeat.TasteDna as TasteDnaConfig
 import com.tsf.music.core.mindbeat.TasteProfile
+import com.tsf.music.core.mindbeat.buildDecadeRadio
 import com.tsf.music.core.mindbeat.buildMoodJourney
 import com.tsf.music.core.mindbeat.generatePlaylistV2
+import com.tsf.music.core.mindbeat.pickThisDay
 import com.tsf.music.core.mindbeat.resumeSession
 import com.tsf.music.core.mindbeat.topArtists
+import com.tsf.music.core.model.SafetyFilter
 import com.tsf.music.core.model.Track
+import com.tsf.music.core.network.NetworkRuntime
+import com.tsf.music.core.network.lookupArtistPhoto
+import com.tsf.music.core.network.reconcileRecordings
+import com.tsf.music.core.network.recordingKey
 import com.tsf.music.feature.ai.ArtistPlay
+import com.tsf.music.feature.ai.BlendOutcome
 import com.tsf.music.feature.ai.GenreExplorerScreen
 import com.tsf.music.feature.ai.GenrePlaySource
+import com.tsf.music.feature.ai.StatsTopTrack
 import com.tsf.music.feature.ai.TasteActions
 import com.tsf.music.feature.ai.TasteController
+import com.tsf.music.feature.ai.TasteEffect
 import com.tsf.music.feature.ai.TasteScreen
+import com.tsf.music.feature.ai.WirePhase
 import com.tsf.music.feature.ai.WireResult
 import com.tsf.music.feature.ai.WireScreen
 import com.tsf.music.feature.ai.WireSound
-import com.tsf.music.feature.ai.genreMapLayout
-import com.tsf.music.feature.ai.playGenreSelection
-import com.tsf.music.feature.ai.rewindView
-import com.tsf.music.feature.ai.statsAudit
 import com.tsf.music.feature.ai.computeRadarAxes
+import com.tsf.music.feature.ai.dialDecadeRadio
+import com.tsf.music.feature.ai.genreMapLayout
+import com.tsf.music.feature.ai.isBlendCreated
+import com.tsf.music.feature.ai.playGenreSelection
 import com.tsf.music.feature.ai.radarShareText
+import com.tsf.music.feature.ai.rewindView
 import com.tsf.music.feature.ai.stageForPhase
-import com.tsf.music.feature.ai.WirePhase
+import com.tsf.music.feature.ai.statsAudit
+import com.tsf.music.feature.ai.statsTimeMachineYear
+import com.tsf.music.feature.ai.statsTopTracks
 import com.tsf.music.feature.core.components.ToastController
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -166,16 +187,21 @@ fun TsfStatsScreen(
     toast: ToastController,
     onOpenTaste: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
+    onBack: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var audit by remember { mutableStateOf<com.tsf.music.feature.ai.StatsAudit?>(null) }
     var rewind by remember { mutableStateOf<com.tsf.music.feature.ai.RewindView?>(null) }
     var radar by remember { mutableStateOf<com.tsf.music.feature.ai.RadarAxes?>(null) }
     var topArtists by remember { mutableStateOf<List<ArtistPlay>>(emptyList()) }
+    var topTracks by remember { mutableStateOf<List<StatsTopTrack>>(emptyList()) }
     var sessions by remember {
         mutableStateOf<List<com.tsf.music.core.mindbeat.SessionSnapshot>>(emptyList())
     }
     var byHour by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var timeMachine by remember { mutableStateOf<HistoricalDay?>(null) }
+    var timeMachineLoading by remember { mutableStateOf(true) }
+    var decadeBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val now = runtime.now()
@@ -189,6 +215,12 @@ fun TsfStatsScreen(
             .sortedByDescending { it.value }
             .take(12)
             .map { ArtistPlay(it.key, it.value) }
+        val ledgerTop = statsTopTracks(runtime.ledger.getListens(180), 10)
+        topTracks = if (ledgerTop.isNotEmpty()) {
+            ledgerTop
+        } else {
+            runtime.store.getStats().topTracks.map { StatsTopTrack(it.track, it.count) }
+        }
         sessions = runtime.content.allSnapshots().map { row ->
             com.tsf.music.core.mindbeat.SessionSnapshot(
                 id = row.id,
@@ -205,6 +237,12 @@ fun TsfStatsScreen(
                 cal.get(java.util.Calendar.HOUR_OF_DAY) == hour
             }
         }
+        val since = now - History.LOOKBACK_YEARS.toLong() *
+            History.DAYS_PER_LOOKBACK_YEAR.toLong() * 86_400_000L
+        timeMachine = bestEffortSuspend("stats.history", null as HistoricalDay?) {
+            pickThisDay(runtime.ledgerStore.getHistoricalDays(since), now)
+        }
+        timeMachineLoading = false
     }
 
     if (audit == null) {
@@ -220,9 +258,11 @@ fun TsfStatsScreen(
         radar = radar,
         topArtists = topArtists,
         onOpenTaste = onOpenTaste,
+        onBack = onBack,
         onShareRadar = { _ ->
             radar?.let { axes -> toast.show(radarShareText(axes)) }
         },
+        onShareRadarAsync = { text -> toast.show(text) },
         onResumeSessionById = { id ->
             scope.launch {
                 // Real session resume: the snapshot's seed tracks + fresh
@@ -243,17 +283,110 @@ fun TsfStatsScreen(
             }
         },
         onDecadeRadio = {
-            scope.launch {
-                val year = 1990 + (runtime.now() / 1000).mod(35)
-                val decaded = com.tsf.music.core.mindbeat.buildDecadeRadio(runtime.surfaceCtx(), year)
-                if (decaded.tracks.isNotEmpty()) onPlay(decaded.tracks, 0)
-                else toast.show("DECADE RADIO UNAVAILABLE")
+            if (!decadeBusy) {
+                scope.launch {
+                    decadeBusy = true
+                    try {
+                        val day = timeMachine
+                        if (day != null) {
+                            val message = dialDecadeRadio(
+                                year = statsTimeMachineYear(day.dayStartTs),
+                                isDisabled = { runtime.brainDisabled },
+                                radio = { year -> buildDecadeRadio(runtime.surfaceCtx(), year) },
+                                playQueue = { tracks, index ->
+                                    onPlay(tracks, index)
+                                    tracks.size
+                                },
+                            )
+                            toast.show(message)
+                        }
+                    } finally {
+                        decadeBusy = false
+                    }
+                }
             }
         },
         byHour = byHour,
         sessions = sessions,
+        topTracks = topTracks,
         onPlayTopTracks = { tracks, index -> onPlay(tracks, index) },
+        onShareRewind = { text -> toast.show(text) },
+        onShareRewindAsync = { text -> toast.show(text) },
+        timeMachine = timeMachine,
+        timeMachineLoading = timeMachineLoading,
+        decadeBusy = decadeBusy,
+        resolveArtistPhoto = { name ->
+            bestEffortSuspend("stats.artistPhoto", "") { lookupArtistPhoto(name) }
+        },
     )
+}
+
+private suspend fun createBlendEffect(
+    runtime: TsfContainer.Runtime,
+    toast: ToastController,
+    pastedCode: String,
+): TasteEffect {
+    val effect = createBlendPlaylist(runtime, runtime.profile.value, pastedCode)
+    if (effect is TasteEffect.Toast) toast.show(effect.message)
+    return effect
+}
+
+private suspend fun runLegacyBlend(
+    runtime: TsfContainer.Runtime,
+    toast: ToastController,
+    pastedCode: String,
+) {
+    createBlendEffect(runtime, toast, pastedCode)
+}
+
+private suspend fun createBlendPlaylist(
+    runtime: TsfContainer.Runtime,
+    profile: TasteProfile,
+    pastedCode: String,
+): TasteEffect {
+    val controller = TasteController(initialProfile = profile, now = runtime.now())
+    val resolve: suspend (List<String>) -> BlendOutcome? = resolve@{ artistNames ->
+        val out = ArrayList<Track>()
+        val seen = HashSet<String>()
+        val deadline = runtime.now() + TasteDnaConfig.RESOLVE_BUDGET_MS.toLong()
+        var partial = false
+        for (artist in artistNames) {
+            if (out.size >= TasteDnaConfig.BLEND_TRACKS) break
+            if (out.isNotEmpty() && runtime.now() > deadline) {
+                partial = true
+                break
+            }
+            val name = artist.split(Regex("[,&]"))[0].trim()
+            if (name.isEmpty()) continue
+            val rows = try {
+                runtime.catalog.artistTracks(name, 6)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                NetworkRuntime.bestEffortFailure("taste.blend.artistTracks", t)
+                emptyList()
+            }
+            for (t in SafetyFilter.filterClean(reconcileRecordings(rows))) {
+                val key = recordingKey(t)
+                if (seen.contains(key) || out.any { it.id == t.id }) continue
+                seen.add(key)
+                out.add(t)
+                if (out.size >= TasteDnaConfig.BLEND_TRACKS) break
+            }
+        }
+        if (out.isEmpty()) return@resolve BlendOutcome(0)
+        val saved = try {
+            val edition = SimpleDateFormat("MMM d", Locale.US).format(Date(runtime.now()))
+            runtime.store.createPlaylist("Taste DNA Blend · $edition", out)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            NetworkRuntime.bestEffortFailure("taste.blend.save", t)
+            null
+        }
+        saved?.let { BlendOutcome(it.tracks.size, partial) }
+    }
+    return controller.createBlend(pastedCode, resolve)
 }
 
 @Composable
@@ -264,8 +397,23 @@ fun TsfTasteScreen(
 ) {
     val scope = rememberCoroutineScope()
     val profile by runtime.profile.collectAsState()
+    var recommendationsOff by remember { mutableStateOf(runtime.brainDisabled) }
+    var dataSaver by remember { mutableStateOf(runtime.store.getDataSaver()) }
 
     val actions = remember(profile) {
+        val toggleRecommendationsAsync: suspend () -> Unit = {
+            val nextDisabled = !runtime.brainDisabled
+            runtime.setIntelligenceEnabled(!nextDisabled)
+            recommendationsOff = nextDisabled
+            toast.show(if (nextDisabled) "RECOMMENDATIONS OFF" else "RECOMMENDATIONS ON")
+        }
+        val toggleDataSaverAsync: suspend () -> Unit = {
+            val next = !runtime.store.getDataSaver()
+            runtime.store.setDataSaver(next)
+            NetworkRuntime.dataSaverActive = next
+            dataSaver = next
+            toast.show(if (next) "DATA SAVER ON" else "DATA SAVER OFF")
+        }
         TasteActions(
             onBack = onBack,
             onShareDna = {
@@ -273,21 +421,9 @@ fun TsfTasteScreen(
                 val code = controller.dnaCode()
                 if (code != null) toast.show(code) else toast.show("YOUR DNA IS TOO YOUNG TO SHARE")
             },
-            onCreateBlend = { pastedCode ->
-                scope.launch {
-                    val controller = TasteController(
-                        initialProfile = profile,
-                        now = runtime.now(),
-                        resolver = com.tsf.music.feature.ai.BlendResolver { artistNames ->
-                            artistNames.mapNotNull { n -> runtime.profile.value.coplayArtists[n]?.size }
-                                .maxOrNull()
-                        },
-                    )
-                    when (val effect = controller.createBlend(pastedCode)) {
-                        is com.tsf.music.feature.ai.TasteEffect.Toast -> toast.show(effect.message)
-                        else -> {}
-                    }
-                }
+            onCreateBlend = { pastedCode -> runLegacyBlend(runtime, toast, pastedCode) },
+            onCreateBlendResult = { pastedCode ->
+                createBlendEffect(runtime, toast, pastedCode).isBlendCreated()
             },
             onExport = {
                 scope.launch {
@@ -298,7 +434,7 @@ fun TsfTasteScreen(
                         sessions = runtime.ledger.getSessions(180),
                     )
                     when (val effect = controller.exportJson()) {
-                        is com.tsf.music.feature.ai.TasteEffect.Exported -> {
+                        is TasteEffect.Exported -> {
                             runtime.kv.set("tsf.tasteExport.v1", effect.json)
                             toast.show("EXPORTED ${effect.json.length / 1024} KB")
                         }
@@ -306,20 +442,8 @@ fun TsfTasteScreen(
                     }
                 }
             },
-            onToggleRecommendations = {
-                scope.launch {
-                    runtime.setIntelligenceEnabled(runtime.brainDisabled)
-                    toast.show(if (runtime.brainDisabled) "RECOMMENDATIONS ON" else "RECOMMENDATIONS OFF")
-                }
-            },
-            onToggleDataSaver = {
-                scope.launch {
-                    val next = !runtime.store.getDataSaver()
-                    runtime.store.setDataSaver(next)
-                    com.tsf.music.core.network.NetworkRuntime.dataSaverActive = next
-                    toast.show(if (next) "DATA SAVER ON" else "DATA SAVER OFF")
-                }
-            },
+            onToggleRecommendations = { scope.launch { toggleRecommendationsAsync() } },
+            onToggleDataSaver = { scope.launch { toggleDataSaverAsync() } },
             onBoostArtist = { name -> scope.launch { runtime.playback.boostArtist(name) } },
             onMuteArtist = { name, muted ->
                 scope.launch {
@@ -336,14 +460,16 @@ fun TsfTasteScreen(
                 runtime.resetProfileAndOnboarding()
                 toast.show("PROFILE RESET")
             },
+            onToggleRecommendationsAsync = toggleRecommendationsAsync,
+            onToggleDataSaverAsync = toggleDataSaverAsync,
         )
     }
 
     TasteScreen(
         profile = profile,
         actions = actions,
-        recommendationsOff = runtime.brainDisabled,
-        dataSaver = runtime.store.getDataSaver(),
+        recommendationsOff = recommendationsOff,
+        dataSaver = dataSaver,
     )
 }
 
