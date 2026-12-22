@@ -1,13 +1,22 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-22 07:43 UTC`)
+### Live CI Telemetry (`2026-12-22 16:15 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1161 passed` / `1161 total` (`0 failed`, `0 skipped` across 198 XML reports)
+- **JUnit Suite:** `1168 passed` / `1168 total` (`0 failed`, `0 skipped` across 200 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — Android share host + Taste controls/DNA (`2026-12-22 16:14 UTC`, 1168 green tests, `2a12a21`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 1m 38s** (494 actionable tasks; all debug/release unit suites + `:app:assembleDebug`), and `python3 .github/scripts/verify_invariants.py` → exit 0, **220 / 220** invariants (`A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`), **1168 passed / 1168 total** (`0 failed`, `0 skipped` across 200 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#99 — Taste boost/mute/un-mute parity:** `AppPlaybackEnv.boostArtist` now writes only normalized `boosts[key] = 2.0` (preserves mute), `muteArtist` adds only the normalized muted key (preserves boost), and new `PulsePlaybackEnv.unmuteArtist` / `AppPlaybackEnv.unmuteArtist` removes only the mute. `TsfTasteScreen` runs `TasteController` feedback on a detached profile copy and persists via the matching runtime call, showing exact TS toasts (`<Title Case Artist> boosted|muted|un-muted`) or honest failure copy; `TasteScreen` keeps muted artists in the roster with `MUTED` so the toggle can un-mute them. Locked by `AppTasteWiringTest.boostMuteUnmutePersistWithExactTsToastsAndNormalizedKeys`, `AppPlaybackFeedbackTest.muteAndBoostUseNormalizedKeysAndMutedArtistIsFiltered` (independent boost/mute/unmute semantics + normalized persisted keys) and `.correctionsWithoutRuntimeFailHonestly`.
+- **#100 — Taste DNA share:** `TsfTasteScreen` calls `TasteController.shareDna()` and hands the complete untruncated code plus title `My Taste DNA · TSF Music` to the injected `PulseShareHost`; too-young/profile reads keep the exact TS toast and never open the share host, and a host false/exception returns `COULD NOT SHARE YOUR DNA — TRY AGAIN`. Locked by `AppTasteWiringTest.shareDnaHandsCompleteCodeAndTitleToShareHostNotToast` and `.shareDnaTooYoungShowsExactTsCopyAndNeverOpensShareHost`.
+- **#101 — production Player/Stats sharing + native Android host:** new `AndroidPulseShareHost` (1080×1080 PNG card rendered via Canvas/Bitmap to `cacheDir/share/tsf-share-card.png`, FileProvider content URI + `ACTION_SEND` image chooser, full-text clipboard copy + titled `ACTION_SEND` chooser, clipboard-fallback status toast); FileProvider registered with authority `${applicationId}.share` and `res/xml/share_paths.xml`. `TsfApp` builds/injects the real host into Player/Stats/Taste, Player SHARE uses `shareNowPlaying` capture→shareImage with exact text fallback, SHARE AS CONCERT shares the complete untruncated message+code (removed `take(80)`), Stats rewind/radar share the full payload through the host, and `PulseScaffold.showChrome` hides mini-player/tab-bar chrome on the full-screen Player route so the foot/queue controls are reachable. Locked by `AppShareWiringTest.androidShareHostRendersPngSharesImageAndTextAndFallsBackToClipboard`, `.manifestRegistersFileProviderForShareCardCache`, `.productionAppPlayerShareUsesNativeCardCaptureAndFullConcertCode`, `.productionAppPlayerShareWithoutArtworkFallsBackToFullTextOnHost`, and `AppStatsNavigationWiringTest.statsRendersLedgerTopSongsTimeMachineShareAndDecadeBrainGuard`.
+- **Lane status / CI:** `origin/lane/*` 0 commits ahead; no open `lane:contract-request`; fix commit `2a12a21496b2bd1d1b9b9ff2c7464d939cd6389a`; remaining open issues #102–#105. Local debug APK `native/app/build/outputs/apk/debug/app-debug.apk` 24,766,435 B, sha256 `9a9b5b0051bc4dd06d5395f551fdc2b8f6cbf9047881a1f383343dc061fd7df1` (debug-signed only — not a release-signed APK).
 
 ### Post-Wave-7 Integration Drain — Taste blend/controls + Stats seams (`2026-12-22 07:38 UTC`, 1161 green tests, `f6b9686`)
 
