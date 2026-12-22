@@ -2098,9 +2098,21 @@ fun PlayerScreen(
                             if (code == null) {
                                 toastController.show("THE CODE WOULD BE TOO BIG \u2014 SHARE A SMALLER QUEUE", "information-circle-outline")
                             } else {
-                                onShare(
-                                    "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$code",
-                                )
+                                val message =
+                                    "CONCERT CODE \u2014 start this queue together (\u00B1500ms clock drift is real):\n\n$code"
+                                val host = effectiveShareHost
+                                scope.launch {
+                                    val shared = try {
+                                        host.shareText(message)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (e: Exception) {
+                                        false
+                                    }
+                                    if (!shared) {
+                                        toastController.show("COULD NOT SHARE THE CONCERT CODE", "alert-outline")
+                                    }
+                                }
                             }
                         }
                     }

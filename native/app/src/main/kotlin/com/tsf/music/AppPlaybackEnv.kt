@@ -376,8 +376,8 @@ class AppPlaybackEnv(
         val key = normalizedArtistKey(artist)
         if (key.isEmpty()) return false
         return adjustCorrections { c ->
+            // TS `mindbeat.boostArtist`: ×2 boost only; mute state is distinct.
             c.boosts[key] = 2.0
-            c.mutedArtists.remove(key)
         }
     }
 
@@ -385,8 +385,17 @@ class AppPlaybackEnv(
         val key = normalizedArtistKey(artist)
         if (key.isEmpty()) return false
         return adjustCorrections { c ->
+            // TS `mindbeat.muteArtist`: add mute only, never erases a boost.
             if (!c.mutedArtists.contains(key)) c.mutedArtists.add(key)
-            c.boosts.remove(key)
+        }
+    }
+
+    override suspend fun unmuteArtist(artist: String): Boolean {
+        val key = normalizedArtistKey(artist)
+        if (key.isEmpty()) return false
+        return adjustCorrections { c ->
+            // TS `mindbeat.unmuteArtist`: remove mute only; boosts stay intact.
+            c.mutedArtists.remove(key)
         }
     }
 

@@ -151,24 +151,27 @@ fun PulseScaffold(
     activeTab: PulseTab,
     onSelectTab: (PulseTab) -> Unit,
     modifier: Modifier = Modifier,
+    showChrome: Boolean = true,
     miniPlayer: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier = modifier.fillMaxSize().background(PulseColors.paper)) {
         Box(modifier = Modifier.fillMaxSize(), content = content)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-        ) {
-            Box(
+        if (showChrome) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = PulseTabSpec.MINI_GAP_DP.dp),
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
             ) {
-                miniPlayer()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = PulseTabSpec.MINI_GAP_DP.dp),
+                ) {
+                    miniPlayer()
+                }
+                PulseTabBar(active = activeTab, onSelect = onSelectTab)
             }
-            PulseTabBar(active = activeTab, onSelect = onSelectTab)
         }
     }
 }

@@ -24,6 +24,7 @@ import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.CollectionKind
 import com.tsf.music.core.model.Track
+import com.tsf.music.core.network.NetworkRuntime
 import com.tsf.music.feature.ai.AIScreen
 import com.tsf.music.feature.ai.ProvideAiImageLoader
 import com.tsf.music.feature.core.components.PulseMiniPlayer
@@ -36,6 +37,7 @@ import com.tsf.music.feature.core.screens.LibraryScreen
 import com.tsf.music.feature.core.screens.PlaylistScreen
 import com.tsf.music.feature.core.screens.PlayerScreen
 import com.tsf.music.feature.core.screens.SearchScreen
+import com.tsf.music.feature.core.share.PulseShareHost
 import com.tsf.music.feature.core.ui.PulseScaffold
 import com.tsf.music.feature.core.ui.PulseTab
 import kotlinx.coroutines.launch
@@ -82,13 +84,22 @@ object TsfRoutes {
 }
 
 @Composable
-fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
+fun TsfApp(
+    runtime: TsfContainer.Runtime = TsfContainer.get(),
+    shareHost: PulseShareHost? = null,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TsfTab.HOME.route
     val toast = remember { ToastController() }
     val scope = rememberCoroutineScope()
     val env = runtime.playback
+    val host = remember(runtime, shareHost) {
+        shareHost ?: AndroidPulseShareHost(
+            context = runtime.appContext,
+            statusSink = { message -> toast.show(message) },
+        )
+    }
 
     fun navigate(route: String) {
         if (route == currentRoute) return
@@ -125,6 +136,11 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                     Column(modifier = Modifier.statusBarsPadding()) {
                         PulseScaffold(
                             activeTab = pulseTabOf(currentRoute),
+                            // The player is a full-screen overlay route: hide
+                            // the mini-player/tab-bar chrome so the Player's
+                            // own foot (CAST/SHARE/SAVE/FOCUS) and queue sheet
+                            // are reachable instead of sitting behind the bar.
+                            showChrome = currentRoute != TsfRoutes.PLAYER,
                             onSelectTab = { tab ->
                                 navigate(
                                     when (tab) {
@@ -229,6 +245,7 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         onOpenTaste = { navigate(TsfRoutes.TASTE) },
                                         onPlay = ::play,
                                         onBack = { navController.navigateUp() },
+                                        shareHost = host,
                                     )
                                 }
                                 composable(TsfRoutes.TASTE) {
@@ -236,6 +253,7 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         runtime = runtime,
                                         toast = toast,
                                         onBack = { navController.navigateUp() },
+                                        shareHost = host,
                                     )
                                 }
                                 composable(TsfRoutes.GENRE) {
@@ -321,8 +339,19 @@ fun TsfApp(runtime: TsfContainer.Runtime = TsfContainer.get()) {
                                         paletteSource = runtime.paletteSource,
                                         bookmarks = runtime.bookmarks,
                                         toast = toast,
+                                        shareHost = host,
                                         onShare = { text ->
-                                            toast.show(text.take(80))
+                                            scope.launch {
+                                                val shared = try {
+                                                    host.shareText(text)
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (t: Throwable) {
+                                                    NetworkRuntime.bestEffortFailure("player.shareText", t)
+                                                    false
+                                                }
+                                                if (!shared) toast.show("COULD NOT SHARE \u2014 TRY AGAIN")
+                                            }
                                         },
                                     )
                                 }

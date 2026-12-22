@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.tsf.music.core.mindbeat.Corrections
 import com.tsf.music.core.mindbeat.HistoricalDay
 import com.tsf.music.core.mindbeat.History
 import com.tsf.music.core.mindbeat.MoodPoint
@@ -50,6 +51,7 @@ import com.tsf.music.feature.ai.statsAudit
 import com.tsf.music.feature.ai.statsTimeMachineYear
 import com.tsf.music.feature.ai.statsTopTracks
 import com.tsf.music.feature.core.components.ToastController
+import com.tsf.music.feature.core.share.PulseShareHost
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -188,8 +190,15 @@ fun TsfStatsScreen(
     onOpenTaste: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     onBack: () -> Unit = {},
+    shareHost: PulseShareHost? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val host = remember(runtime, shareHost) {
+        shareHost ?: AndroidPulseShareHost(
+            context = runtime.appContext,
+            statusSink = { message -> toast.show(message) },
+        )
+    }
     var audit by remember { mutableStateOf<com.tsf.music.feature.ai.StatsAudit?>(null) }
     var rewind by remember { mutableStateOf<com.tsf.music.feature.ai.RewindView?>(null) }
     var radar by remember { mutableStateOf<com.tsf.music.feature.ai.RadarAxes?>(null) }
@@ -259,10 +268,10 @@ fun TsfStatsScreen(
         topArtists = topArtists,
         onOpenTaste = onOpenTaste,
         onBack = onBack,
-        onShareRadar = { _ ->
-            radar?.let { axes -> toast.show(radarShareText(axes)) }
+        onShareRadar = { text ->
+            scope.launch { shareTextViaHost(host, text, toast) }
         },
-        onShareRadarAsync = { text -> toast.show(text) },
+        onShareRadarAsync = { text -> shareTextViaHost(host, text, toast) },
         onResumeSessionById = { id ->
             scope.launch {
                 // Real session resume: the snapshot's seed tracks + fresh
@@ -310,8 +319,10 @@ fun TsfStatsScreen(
         sessions = sessions,
         topTracks = topTracks,
         onPlayTopTracks = { tracks, index -> onPlay(tracks, index) },
-        onShareRewind = { text -> toast.show(text) },
-        onShareRewindAsync = { text -> toast.show(text) },
+        onShareRewind = { text ->
+            scope.launch { shareTextViaHost(host, text, toast) }
+        },
+        onShareRewindAsync = { text -> shareTextViaHost(host, text, toast) },
         timeMachine = timeMachine,
         timeMachineLoading = timeMachineLoading,
         decadeBusy = decadeBusy,
@@ -394,13 +405,20 @@ fun TsfTasteScreen(
     runtime: TsfContainer.Runtime,
     toast: ToastController,
     onBack: () -> Unit,
+    shareHost: PulseShareHost? = null,
 ) {
     val scope = rememberCoroutineScope()
     val profile by runtime.profile.collectAsState()
     var recommendationsOff by remember { mutableStateOf(runtime.brainDisabled) }
     var dataSaver by remember { mutableStateOf(runtime.store.getDataSaver()) }
+    val host = remember(runtime, shareHost) {
+        shareHost ?: AndroidPulseShareHost(
+            context = runtime.appContext,
+            statusSink = { message -> toast.show(message) },
+        )
+    }
 
-    val actions = remember(profile) {
+    val actions = remember(profile, host) {
         val toggleRecommendationsAsync: suspend () -> Unit = {
             val nextDisabled = !runtime.brainDisabled
             runtime.setIntelligenceEnabled(!nextDisabled)
@@ -414,12 +432,44 @@ fun TsfTasteScreen(
             dataSaver = next
             toast.show(if (next) "DATA SAVER ON" else "DATA SAVER OFF")
         }
+        // The controller produces the exact TS toast copy on a detached copy
+        // of the profile so a failed persistence never mutates live state.
+        val feedbackProfile = profile.copy(corrections = Corrections())
+        val boostArtistAsync: suspend (String) -> Unit = { name ->
+            val feedback = TasteController(initialProfile = feedbackProfile, now = runtime.now())
+                .boostArtist(name)
+            val message = (feedback as? TasteEffect.Toast)?.message
+                ?: "COULD NOT UPDATE TASTE \u2014 TRY AGAIN"
+            applyTasteCorrection(toast, message) { runtime.playback.boostArtist(name) }
+        }
+        val setMutedAsync: suspend (String, Boolean) -> Unit = { name, muted ->
+            val feedback = TasteController(initialProfile = feedbackProfile, now = runtime.now())
+                .setMuted(name, muted)
+            val message = (feedback as? TasteEffect.Toast)?.message
+                ?: "COULD NOT UPDATE TASTE \u2014 TRY AGAIN"
+            applyTasteCorrection(toast, message) {
+                if (muted) runtime.playback.muteArtist(name) else runtime.playback.unmuteArtist(name)
+            }
+        }
         TasteActions(
             onBack = onBack,
             onShareDna = {
                 val controller = TasteController(initialProfile = profile, now = runtime.now())
-                val code = controller.dnaCode()
-                if (code != null) toast.show(code) else toast.show("YOUR DNA IS TOO YOUNG TO SHARE")
+                when (val effect = controller.shareDna()) {
+                    is TasteEffect.Share -> scope.launch {
+                        val shared = try {
+                            host.shareText(effect.code, effect.title)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (t: Throwable) {
+                            NetworkRuntime.bestEffortFailure("taste.shareDna", t)
+                            false
+                        }
+                        if (!shared) toast.show("COULD NOT SHARE YOUR DNA \u2014 TRY AGAIN")
+                    }
+                    is TasteEffect.Toast -> toast.show(effect.message)
+                    else -> {}
+                }
             },
             onCreateBlend = { pastedCode -> runLegacyBlend(runtime, toast, pastedCode) },
             onCreateBlendResult = { pastedCode ->
@@ -444,12 +494,8 @@ fun TsfTasteScreen(
             },
             onToggleRecommendations = { scope.launch { toggleRecommendationsAsync() } },
             onToggleDataSaver = { scope.launch { toggleDataSaverAsync() } },
-            onBoostArtist = { name -> scope.launch { runtime.playback.boostArtist(name) } },
-            onMuteArtist = { name, muted ->
-                scope.launch {
-                    if (muted) runtime.playback.muteArtist(name) else runtime.playback.boostArtist(name)
-                }
-            },
+            onBoostArtist = { name -> scope.launch { boostArtistAsync(name) } },
+            onMuteArtist = { name, muted -> scope.launch { setMutedAsync(name, muted) } },
             onReset = {
                 scope.launch {
                     runtime.resetProfileAndOnboarding()
@@ -460,6 +506,8 @@ fun TsfTasteScreen(
                 runtime.resetProfileAndOnboarding()
                 toast.show("PROFILE RESET")
             },
+            onBoostArtistAsync = boostArtistAsync,
+            onMuteArtistAsync = setMutedAsync,
             onToggleRecommendationsAsync = toggleRecommendationsAsync,
             onToggleDataSaverAsync = toggleDataSaverAsync,
         )
@@ -471,6 +519,44 @@ fun TsfTasteScreen(
         recommendationsOff = recommendationsOff,
         dataSaver = dataSaver,
     )
+}
+
+private suspend fun shareTextViaHost(
+    host: PulseShareHost,
+    text: String,
+    toast: ToastController,
+): Boolean {
+    val shared = try {
+        host.shareText(text)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        NetworkRuntime.bestEffortFailure("share.text", t)
+        false
+    }
+    if (!shared) toast.show("COULD NOT SHARE \u2014 TRY AGAIN")
+    return shared
+}
+
+private suspend fun applyTasteCorrection(
+    toast: ToastController,
+    successMessage: String,
+    action: suspend () -> Boolean,
+): Boolean {
+    val persisted = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        NetworkRuntime.bestEffortFailure("taste.correction", t)
+        false
+    }
+    if (persisted) {
+        toast.show(successMessage)
+    } else {
+        toast.show("COULD NOT UPDATE TASTE \u2014 TRY AGAIN")
+    }
+    return persisted
 }
 
 @Composable

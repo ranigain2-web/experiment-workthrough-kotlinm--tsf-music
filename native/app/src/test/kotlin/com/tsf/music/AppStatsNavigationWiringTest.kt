@@ -25,6 +25,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -150,7 +151,8 @@ class AppStatsNavigationWiringTest {
         val runtime = bootGatelessRuntime()
         val now = runtime.now()
         val seeded = runBlocking { seedStatsData(runtime, now) }
-        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        val shareHost = RecordingShareHost()
+        compose.setContent { PulseTheme { TsfApp(runtime, shareHost = shareHost) } }
 
         waitForTag("home-avatar")
         compose.onNodeWithTag("home-avatar").performClick()
@@ -191,28 +193,27 @@ class AppStatsNavigationWiringTest {
             useUnmergedTree = true,
         ).assertExists()
 
-        // Rewind share hands the real wrapped text to the production toast.
+        // Rewind share hands the complete wrapped text to the production share host.
         waitForTag("rewind-share-0")
         scrollStatsTo("rewind-share-0")
         compose.onNodeWithTag("rewind-share-0").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText(
-                "MY MONTH IN MUSIC · TSF REWIND",
-                substring = true,
-                useUnmergedTree = true,
-            ).fetchSemanticsNodes().isNotEmpty()
+            shareHost.texts.any { it.contains("MY MONTH IN MUSIC · TSF REWIND") }
         }
-        compose.onNodeWithTag("pulse-toast").assertExists()
-        compose.onNodeWithText(
-            "ON REPEAT: TUM HI HO",
-            substring = true,
-            useUnmergedTree = true,
-        ).assertExists()
-        compose.onNodeWithText(
-            "12 STREAMS · 12 MIN",
-            substring = true,
-            useUnmergedTree = true,
-        ).assertExists()
+        val rewindShare = shareHost.texts.first { it.contains("MY MONTH IN MUSIC · TSF REWIND") }
+        assertTrue(rewindShare.uppercase().contains("ON REPEAT: TUM HI HO"))
+        assertTrue(rewindShare.uppercase().contains("12 STREAMS · 12 MIN"))
+
+        // Radar share reaches the same host with the complete radar payload.
+        waitForTag("stats-radar-share")
+        scrollStatsTo("stats-radar-share")
+        compose.onNodeWithTag("stats-radar-share").performClick()
+        compose.waitUntil(5_000) {
+            shareHost.texts.any { it.contains("MY TASTE RADAR — TSF MUSIC") }
+        }
+        val radarShare = shareHost.texts.first { it.contains("MY TASTE RADAR — TSF MUSIC") }
+        assertTrue(radarShare.contains("Energy "))
+        assertTrue(radarShare.contains("Eras "))
 
         // Decade Radio honors the fresh kill switch and never navigates to playback.
         runtime.brainDisabled = true

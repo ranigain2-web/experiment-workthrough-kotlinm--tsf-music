@@ -132,18 +132,31 @@ class AppPlaybackFeedbackTest {
         )
         runtime.profile.value = profile
 
+        // TS muteArtist/boostArtist are independent: mute never erases a boost.
+        assertTrue(runtime.playback.boostArtist("Arijit Singh"))
+        val boosted = corrections(runtime)!!
+        assertEquals(2.0, boosted.boosts["arijit singh"] ?: Double.NaN, 0.0)
+        assertTrue(boosted.mutedArtists.isEmpty())
+
         assertTrue(runtime.playback.muteArtist(" ARIJIT SINGH "))
         val muted = corrections(runtime)!!
         assertTrue("arijit singh" in muted.mutedArtists)
         assertFalse(" ARIJIT SINGH " in muted.mutedArtists)
-        assertFalse(muted.boosts.containsKey("arijit singh"))
+        assertEquals("mute preserves the existing boost", 2.0, muted.boosts["arijit singh"] ?: Double.NaN, 0.0)
         assertTrue(topArtists(runtime.profile.value, now).none { it.artist == "arijit singh" })
 
-        // Boost unmutes the same normalized key and stores the TS ×2 factor.
+        // Boosting again stores the factor but never unmutes.
         assertTrue(runtime.playback.boostArtist("Arijit Singh"))
-        val boosted = corrections(runtime)!!
-        assertFalse("arijit singh" in boosted.mutedArtists)
-        assertEquals(2.0, boosted.boosts["arijit singh"] ?: Double.NaN, 0.0)
+        val boostedWhileMuted = corrections(runtime)!!
+        assertTrue("arijit singh" in boostedWhileMuted.mutedArtists)
+        assertEquals(2.0, boostedWhileMuted.boosts["arijit singh"] ?: Double.NaN, 0.0)
+        assertTrue(topArtists(runtime.profile.value, now).none { it.artist == "arijit singh" })
+
+        // TS unmuteArtist removes only the normalized mute; boosts stay intact.
+        assertTrue(runtime.playback.unmuteArtist(" ARIJIT SINGH "))
+        val unmuted = corrections(runtime)!!
+        assertFalse("arijit singh" in unmuted.mutedArtists)
+        assertEquals(2.0, unmuted.boosts["arijit singh"] ?: Double.NaN, 0.0)
         assertTrue(topArtists(runtime.profile.value, now).any { it.artist == "arijit singh" })
     }
 
@@ -165,6 +178,7 @@ class AppPlaybackFeedbackTest {
         )
         assertFalse(unbound.boostArtist("Nobody"))
         assertFalse(unbound.muteArtist("Nobody"))
+        assertFalse(unbound.unmuteArtist("Nobody"))
         assertNull(corrections(runtime))
     }
 

@@ -128,6 +128,105 @@ class AppTasteWiringTest {
         compose.onNodeWithTag("$tag-switch", useUnmergedTree = true)
             .fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
 
+    private fun freshProfile(runtime: TsfContainer.Runtime) = emptyProfile(runtime.now()).apply {
+        val now = runtime.now()
+        sessionCount = 4
+        artists["arijit singh"] = AffinityEntry(4.2, now, 9)
+        artists["pritam"] = AffinityEntry(2.0, now, 4)
+        artists["dua lipa"] = AffinityEntry(1.1, now, 2)
+    }
+
+    @Test
+    fun boostMuteUnmutePersistWithExactTsToastsAndNormalizedKeys() {
+        val runtime = boot()
+        runtime.profile.value = freshProfile(runtime)
+        val toast = ToastController()
+        compose.setContent { PulseTheme { TsfTasteScreen(runtime, toast, onBack = {}) } }
+
+        compose.onNodeWithTag("taste-boost-arijit singh").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            toast.current?.message == "Arijit Singh boosted" &&
+                runtime.profile.value.corrections.boosts["arijit singh"] == 2.0
+        }
+        compose.waitForIdle()
+        assertTrue(runtime.profile.value.corrections.mutedArtists.isEmpty())
+
+        compose.onNodeWithTag("taste-mute-arijit singh").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            toast.current?.message == "Arijit Singh muted" &&
+                "arijit singh" in runtime.profile.value.corrections.mutedArtists
+        }
+        compose.waitForIdle()
+        assertEquals(
+            "mute preserves the existing boost",
+            2.0,
+            runtime.profile.value.corrections.boosts["arijit singh"] ?: Double.NaN,
+            0.0,
+        )
+
+        compose.onNodeWithTag("taste-mute-arijit singh").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            toast.current?.message == "Arijit Singh un-muted" &&
+                runtime.profile.value.corrections.mutedArtists.isEmpty()
+        }
+        compose.waitForIdle()
+        assertEquals(
+            "un-mute leaves boosts untouched",
+            2.0,
+            runtime.profile.value.corrections.boosts["arijit singh"] ?: Double.NaN,
+            0.0,
+        )
+
+        val persisted = runBlocking {
+            runtime.ledgerStore.getKV<com.tsf.music.core.mindbeat.Corrections>(
+                com.tsf.music.core.mindbeat.TrustKeys.CORRECTIONS,
+            )
+        }!!
+        assertTrue(persisted.mutedArtists.isEmpty())
+        assertEquals(2.0, persisted.boosts["arijit singh"] ?: Double.NaN, 0.0)
+        assertFalse("raw display key is never stored", persisted.boosts.containsKey("Arijit Singh"))
+    }
+
+    @Test
+    fun shareDnaHandsCompleteCodeAndTitleToShareHostNotToast() {
+        val runtime = boot()
+        runtime.profile.value = freshProfile(runtime)
+        val toast = ToastController()
+        val host = RecordingShareHost()
+        compose.setContent { PulseTheme { TsfTasteScreen(runtime, toast, onBack = {}, shareHost = host) } }
+
+        compose.onNodeWithTag("taste-share-dna").performScrollTo().performClick()
+        compose.waitUntil(10_000) { host.titledTexts.isNotEmpty() }
+        compose.waitForIdle()
+
+        val (code, title) = host.titledTexts.single()
+        assertEquals("My Taste DNA \u00B7 TSF Music", title)
+        assertTrue("complete base64url DNA payload (>150 chars), was ${code.length}", code.length > 150)
+        assertTrue(code.startsWith("eyJ2Ijox"))
+        assertTrue(
+            "the transient toast must never carry the raw DNA code",
+            toast.current?.message?.contains(code) != true,
+        )
+    }
+
+    @Test
+    fun shareDnaTooYoungShowsExactTsCopyAndNeverOpensShareHost() {
+        val runtime = boot()
+        runtime.profile.value = emptyProfile(runtime.now())
+        val toast = ToastController()
+        val host = RecordingShareHost()
+        compose.setContent { PulseTheme { TsfTasteScreen(runtime, toast, onBack = {}, shareHost = host) } }
+
+        compose.onNodeWithTag("taste-share-dna").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            toast.current?.message == "YOUR DNA IS TOO YOUNG TO SHARE \u2014 LISTEN A LITTLE FIRST"
+        }
+        compose.waitForIdle()
+
+        assertTrue(host.titledTexts.isEmpty())
+        assertTrue(host.texts.isEmpty())
+    }
+
     @Test
     fun blendCreatePersistsResolvedPlaylistClearsInputAndReportsCount() {
         val runtime = boot()

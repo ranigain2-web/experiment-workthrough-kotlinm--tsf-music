@@ -239,6 +239,11 @@ interface PulsePlaybackEnv {
         return false
     }
 
+    /** TS `mindbeat.unmuteArtist(artist)` — removes the mute only, never touches boosts. */
+    suspend fun unmuteArtist(artist: String): Boolean {
+        return false
+    }
+
     /** TS `stories.getStory(contentKeyOf(track))`; null when none exists. */
     suspend fun trackStory(track: Track): String? = null
 

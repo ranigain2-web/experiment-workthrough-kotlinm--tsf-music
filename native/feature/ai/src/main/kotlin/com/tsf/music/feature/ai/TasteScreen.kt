@@ -209,7 +209,23 @@ fun TasteScreen(
                 }
 
                 TasteSection("Artists")
-                val artists = topArtists(profile, System.currentTimeMillis(), 8)
+                val now = System.currentTimeMillis()
+                val mutedKeys = profile.corrections.mutedArtists
+                // Ranked top artists stay recommendation-eligible; muted
+                // artists remain listed with their MUTED tag so the toggle
+                // can un-mute them (#99) instead of disappearing forever.
+                val mutedRows = if (mutedKeys.isEmpty()) {
+                    emptyList()
+                } else {
+                    topArtists(
+                        profile.copy(
+                            corrections = profile.corrections.copy(mutedArtists = mutableListOf()),
+                        ),
+                        now,
+                        profile.artists.size,
+                    ).filter { it.artist in mutedKeys }.take(8)
+                }
+                val artists = topArtists(profile, now, 8) + mutedRows
                 if (artists.isEmpty()) {
                     AiBody("Play a few songs — the model builds itself from your listens.")
                 } else {

@@ -42,6 +42,13 @@ interface PulseShareHost {
     suspend fun shareImage(request: PulseImageShareRequest): PulseImageShareResult
     /** Opens the platform text share; false means no share sheet was shown. */
     suspend fun shareText(text: String): Boolean
+
+    /**
+     * Opens the platform text share with an explicit title/subject (TS
+     * `Share.share({ message, title })`, e.g. "My Taste DNA · TSF Music").
+     * Hosts that only implement [shareText] still receive the full payload.
+     */
+    suspend fun shareText(text: String, title: String): Boolean = shareText(text)
 }
 
 /**
