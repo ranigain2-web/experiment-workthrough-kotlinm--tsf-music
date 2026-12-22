@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -61,7 +63,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
@@ -321,6 +325,32 @@ internal object PlayerVibeSpec {
 internal object PlayerLiveClockSpec {
     const val FOCUS_REFRESH_MS = 1_000L
     const val SLEEP_REFRESH_MS = 5_000L
+}
+
+/** F7/F24 progress gesture surface from `src/screens/PlayerScreen.tsx`
+ *  `ProgressBar` + style `barHit` (`:1788`): the 14dp track is wrapped in
+ *  `paddingVertical 8` / `marginVertical -4`, so the hit surface is 30dp
+ *  tall and overlaps 4dp into its neighbours while consuming only 22dp of
+ *  flow height. */
+internal object PlayerProgressSpec {
+    const val TRACK_HEIGHT_DP = 14
+    const val HIT_PADDING_VERTICAL_DP = 8
+    const val HIT_MARGIN_VERTICAL_DP = 4
+    const val TIMES_MARGIN_TOP_DP = 7
+}
+
+/** F24 queue action press feedback: TS Pressable style lowers opacity to
+ *  0.6 while pressed (`PlayerScreen.tsx:1353,1380,1427`) and to 0.4 while
+ *  SURPRISE ME is busy. */
+internal object QueueActionSpec {
+    const val PRESSED_ALPHA = 0.6f
+    const val BUSY_ALPHA = 0.4f
+
+    fun alpha(enabled: Boolean, pressed: Boolean): Float = when {
+        !enabled -> BUSY_ALPHA
+        pressed -> PRESSED_ALPHA
+        else -> 1f
+    }
 }
 
 /**
@@ -1261,7 +1291,19 @@ fun PlayerScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                            .layout { measurable, constraints ->
+                                // barHit: paddingVertical 8 around the track with
+                                // marginVertical -4 -> 30dp hit surface placed 4dp
+                                // outside flow, consuming 22dp of layout height.
+                                val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                                val marginPx = PlayerProgressSpec.HIT_MARGIN_VERTICAL_DP.dp.roundToPx()
+                                layout(
+                                    placeable.width,
+                                    (placeable.height - 2 * marginPx).coerceAtLeast(0),
+                                ) {
+                                    placeable.placeRelative(0, -marginPx)
+                                }
+                            }
                             .pointerInput(duration, active?.id) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1345,12 +1387,13 @@ fun PlayerScreen(
                                         scrubbing = false
                                     }
                                 }
-                            },
+                            }
+                            .padding(vertical = PlayerProgressSpec.HIT_PADDING_VERTICAL_DP.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(14.dp)
+                                .height(PlayerProgressSpec.TRACK_HEIGHT_DP.dp)
                                 .background(PulseColors.paper2)
                                 .border(2.dp, PulseColors.ink, RoundedCornerShape(0.dp))
                                 .clip(RoundedCornerShape(0.dp))
@@ -1409,7 +1452,7 @@ fun PlayerScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = PlayerProgressSpec.TIMES_MARGIN_TOP_DP.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         MonoText(formatTime(shownMs), size = 10.sp, color = PulseColors.ink60)
@@ -2482,14 +2525,23 @@ private fun QueueAction(
     onClick: () -> Unit,
 ) {
     // vibeSortBtn: 2dp ink (orange + paper for SURPRISE ME), 12x7 padding,
-    // 7dp icon gap, 9sp bold ls 1.6 label; hugs its content width. Busy
-    // TS state lowers opacity to 0.4 and disables presses.
+    // 7dp icon gap, 9sp bold ls 1.6 label; hugs its content width. Pressed
+    // feedback lowers opacity to 0.6 (TS Pressable) and busy state to 0.4
+    // while disabling presses.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
         modifier = Modifier
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .graphicsLayer { alpha = QueueActionSpec.alpha(enabled, pressed) }
             .background(if (accent) PulseColors.paper else PulseColors.paper2)
             .border(2.dp, if (accent) PulseColors.orange else PulseColors.ink)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 7.dp)
             .testTag(testId),
         verticalAlignment = Alignment.CenterVertically,

@@ -2238,3 +2238,61 @@ code; no stubs, TODOs, empty catches, or fake-success toasts.
     red→green layout test, finish any remaining PlayerScreen audited drift,
     then re-check the issue queue after #95/#94 are integrated. No push
     performed (runner owns publication).
+
+- 2026-12-21T23:18Z — **Thirty-sixth slice — PlayerScreen F24 progress
+  `barHit` gesture-surface geometry and QueueAction pressed opacity/role
+  parity (`PlayerScreen.kt` + tests).**
+  - **Progress bar (`screens/PlayerScreen.kt`):** replaced the pre-fix
+    `.padding(vertical = 8.dp).pointerInput(...)` chain (pointer input nested
+    *inside* padding, so only the 14dp track was hittable and the padding added
+    16dp flow height) with TS `barHit` (`src/screens/PlayerScreen.tsx:229,1788`
+    `paddingVertical: 8, marginVertical: -4`): a custom layout wraps a 30dp
+    pointer surface (padding outside pointerInput) and places it at `y = -4dp`
+    while consuming 22dp of flow height. Added `PlayerProgressSpec`
+    (TRACK_HEIGHT_DP 14, HIT_PADDING_VERTICAL_DP 8,
+    HIT_MARGIN_VERTICAL_DP 4, TIMES_MARGIN_TOP_DP 7) used for the track,
+    padding, layout margin and times row.
+  - **Queue actions (`QueueAction`):** `vibe-sort-btn`, `surprise-me-btn`,
+    `concert-share-btn` now observe `MutableInteractionSource` /
+    `collectIsPressedAsState` and apply `QueueActionSpec.alpha(enabled, pressed)`
+    (pressed 0.6, busy 0.4, else 1 in TS `Pressable` style order, with busy
+    winning when disabled), `indication = null`, and `Role.Button` (TS
+    `accessibilityRole="button"`).
+  - **Red→Green proof:** with tests added and production temporarily reverted
+    to pre-fix behavior (specs kept), `:feature:core:testDebugUnitTest` failed
+    2 tests: `F24_progressBarHitSurfaceMatchesBarHitPaddingAndNegativeMargin`
+    (`expected:<22.0> but was:<26.0>` for the title-rule→track gap) and
+    `F24_queueActionPressedOpacityAndButtonRoleMatchTS`
+    (`Key not present: AccessibilityKey: Role`). Restored implementation:
+    lane green. Added `FidelityLiteralsTest.playerProgressHitAndQueueActionPressWiring`
+    to lock wiring of the spec alpha, press-state collection, negative-margin
+    placement and outer padding.
+  - **New tests:** `F24_progressBarHitSurfaceMatchesBarHitPaddingAndNegativeMargin`
+    (title-rule gap 22dp, times top 11dp below track, root-level taps 4dp above
+    and 4dp below the visible track both seek), `F24_queueActionPressedOpacityAndButtonRoleMatchTS`
+    (0.6/0.4/1 alpha mapping + `Role.Button` on action buttons),
+    `FidelityLiteralsTest.playerProgressHitAndQueueActionPressWiring`.
+  - **Verification (real output, this run):**
+    - Lane: `cd native && ./gradlew :feature:core:testDebugUnitTest --quiet
+      --console=plain` → exit 0 (22 XML / **280 tests**, 0 failed, 0 errors,
+      0 skipped; +3 over the 277-test start-of-run baseline).
+    - Full: `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      --quiet --console=plain` → exit 0; debug APK
+      `native/app/build/outputs/apk/debug/app-debug.apk` (24,733,078 bytes).
+    - Invariant gate: `python3 .github/scripts/verify_invariants.py` → exit 0
+      `220 / 220`, `F:32/32`, `PASS (0 stubs, 0 forbidden RNG)`, JUnit
+      **1151 passed / 1151 total** (`0 failed`, `0 skipped` across 194 XML
+      reports).
+  - **Residual / out-of-lane blockers:** #94 awaits Orchestrator/QA verification
+    on `native-kotlin-compose`; #90 remains blocked on #95 (`TsfApp.kt`
+    `onOpenStats` wiring, `lane:integration`). All earlier residuals remain
+    (integration providers for TrackMenu persistence/radio, `lookupArtistPhoto`,
+    `PulsePlaybackEnv`, Player share capture host/`PulseImageLoader.RenderSettled`,
+    `applyMetaOverride`/`armFlight` wiring, D28 real FFT, F7/F10/F29 `:app`
+    wiring, F30/F32 integration-level, remaining screen parity follow-ups).
+    Shared wave status NOT marked complete.
+  - **Next bounded task:** continue the adversarial parity audit with the next
+    smallest screen/component slice — `SearchScreen.kt` against
+    `src/screens/SearchScreen.tsx` (or `TrackRow`/`MiniPlayer` component drift if
+    Search has no actionable gap) — and re-check the issue queue after #95/#94
+    are integrated. No push performed (runner owns publication).

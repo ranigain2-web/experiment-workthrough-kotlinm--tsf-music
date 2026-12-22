@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
@@ -544,6 +547,77 @@ class PlayerScreenTest : PulseComposeBase() {
         assertEquals(emptyList<Long>(), env.seeks)
         compose.onNodeWithTag("bookmark-dot-$savedId", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("BOOKMARK REMOVED").assertExists()
+    }
+
+    @Test
+    fun F24_progressBarHitSurfaceMatchesBarHitPaddingAndNegativeMargin() {
+        val track = fixtureTrack("t1", title = "Song One", artist = "Artist One")
+        val env = playerEnv(track = track, positionMs = 30_000L, durationMs = 200_000L)
+        setPulseContent {
+            PlayerScreen(
+                env = env,
+                memoryService = memoryService(),
+                onDismiss = {},
+                bookmarks = BookmarkService(FakeBookmarkStore()),
+            )
+        }
+        settle()
+        compose.onNodeWithTag("progress-bar").performScrollTo()
+        settle()
+
+        // TS barHit: paddingVertical 8 + marginVertical -4 around the 14dp
+        // track -> the track sits 4dp below the 18dp section margin (22dp
+        // from the title rule) and the times row sits 11dp below the track
+        // (4dp residual padding + 7dp times marginTop).
+        val title = compose.onNodeWithTag("player-title-section").getUnclippedBoundsInRoot()
+        val bar = compose.onNodeWithTag("progress-bar").getUnclippedBoundsInRoot()
+        // The title-section tag sits inside its 14dp bottom padding; add it
+        // back to reach the rule's outer bottom before the 22dp progress gap.
+        val titleOuterBottom = title.bottom.value + PlayerArtworkSpec.TITLE_SECTION_PADDING_BOTTOM_DP
+        assertEquals(22f, bar.top.value - titleOuterBottom, 0.6f)
+        val time = compose.onNodeWithText("0:30").getUnclippedBoundsInRoot()
+        assertEquals(11f, (time.top - bar.bottom).value, 0.6f)
+
+        // The gesture surface extends 8dp beyond the track; taps 4dp above /
+        // below the visible bar must still seek (the old padding-before-
+        // pointerInput chain exposed only the 14dp track).
+        val bounds = compose.onNodeWithTag("progress-bar").fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        val x = bounds.center.x
+        compose.onRoot().performTouchInput {
+            down(Offset(x, bounds.top - 4f * density))
+            up()
+        }
+        settle()
+        assertEquals(listOf(100_000L), env.seeks)
+        compose.onRoot().performTouchInput {
+            down(Offset(x, bounds.bottom + 4f * density))
+            up()
+        }
+        settle()
+        assertEquals(listOf(100_000L, 100_000L), env.seeks)
+    }
+
+    @Test
+    fun F24_queueActionPressedOpacityAndButtonRoleMatchTS() {
+        // Pure press-state alpha mapping from TS Pressable styles.
+        assertEquals(1f, QueueActionSpec.alpha(enabled = true, pressed = false), 0f)
+        assertEquals(0.6f, QueueActionSpec.alpha(enabled = true, pressed = true), 0f)
+        assertEquals(0.4f, QueueActionSpec.alpha(enabled = false, pressed = false), 0f)
+        assertEquals(0.4f, QueueActionSpec.alpha(enabled = false, pressed = true), 0f)
+
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, isPlaying = true, queue = listOf(active, fixtureTrack("u1")))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        listOf("surprise-me-btn", "concert-share-btn").forEach { tag ->
+            val role = compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Role]
+            assertEquals(tag, Role.Button, role)
+        }
     }
 
     @Test

@@ -63,4 +63,27 @@ class FidelityLiteralsTest {
             "queue/sleep/focus backdrops use rgba(22,21,19,0.45)",
         )
     }
+
+    @Test
+    @DisplayName("#41 F24: player progress barHit and queue action pressed opacity are wired from specs")
+    fun playerProgressHitAndQueueActionPressWiring() {
+        val player = source("screens/PlayerScreen.kt")
+        assertTrue(
+            player.contains("graphicsLayer { alpha = QueueActionSpec.alpha(enabled, pressed) }"),
+            "QueueAction must drive alpha through QueueActionSpec (0.6 pressed / 0.4 busy)",
+        )
+        assertTrue(
+            player.contains("collectIsPressedAsState()"),
+            "QueueAction must observe real press interaction state",
+        )
+        assertTrue(
+            player.contains("placeable.placeRelative(0, -marginPx)"),
+            "progress hit surface must apply negative marginVertical -4 around barHit",
+        )
+        assertTrue(
+            Regex(Regex.escape(".padding(vertical = PlayerProgressSpec.HIT_PADDING_VERTICAL_DP.dp)"))
+                .containsMatchIn(player),
+            "progress hit surface padding must wrap the pointer input, not sit inside it",
+        )
+    }
 }
