@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +30,7 @@ import com.tsf.music.core.model.CollectionKind
 import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.NetworkRuntime
+import com.tsf.music.core.network.recordingKey
 import com.tsf.music.core.search.SearchV2Options
 import com.tsf.music.core.search.searchMusicV2
 import com.tsf.music.feature.ai.AIScreen
@@ -112,6 +116,14 @@ fun TsfApp(
 
     fun navigate(route: String) {
         if (route == currentRoute) return
+        // Nested collection navigation (artist page → TOP ALBUMS shelf) uses
+        // the same destination pattern with new arguments. saveState +
+        // restoreState would restore the prior collection entry and drop the
+        // album args, so push a fresh entry instead.
+        if (currentRoute == TsfRoutes.COLLECTION && route.startsWith("collection/")) {
+            navController.navigate(route)
+            return
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
@@ -414,6 +426,27 @@ fun TsfApp(
                                     )
                                 }
                                 composable(TsfRoutes.PLAYER) {
+                                    val playbackState by env.controller.state.collectAsState()
+                                    val active = playbackState.currentTrack
+                                    val activeKey = active?.let { recordingKey(it) } ?: ""
+                                    var story by remember { mutableStateOf<String?>(null) }
+                                    LaunchedEffect(activeKey) {
+                                        story = null
+                                        val track = active ?: return@LaunchedEffect
+                                        if (track.title.isBlank() || track.artist.isBlank()) {
+                                            return@LaunchedEffect
+                                        }
+                                        story = try {
+                                            env.trackStory(track)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (t: Throwable) {
+                                            NetworkRuntime.bestEffortFailure("player.story", t)
+                                            null
+                                        }
+                                    }
+                                    val dataSaver by runtime.store.dataSaver.collectAsState()
+                                    val reduceMotion = rememberReduceMotion()
                                     PlayerScreen(
                                         env = env,
                                         memoryService = runtime.memoryService,
@@ -421,6 +454,9 @@ fun TsfApp(
                                         paletteSource = runtime.paletteSource,
                                         bookmarks = runtime.bookmarks,
                                         toast = toast,
+                                        reduceMotion = reduceMotion,
+                                        dataSaver = dataSaver,
+                                        story = story,
                                         shareHost = host,
                                         onShare = { text ->
                                             scope.launch {

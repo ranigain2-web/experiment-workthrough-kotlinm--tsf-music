@@ -8,6 +8,8 @@ import com.tsf.music.core.model.Playlist
 import com.tsf.music.core.model.TopArtist
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.model.WeeklyCrate
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -43,6 +45,17 @@ class TsfStore(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     private var playlistSeq = 0L
+
+    /**
+     * Live Data Saver preference (TS `audioQuality.ts` active flag +
+     * `subscribeDataSaver`): persisted writes publish immediately so the
+     * Player stamp/aura react without polling. Initialized from the stored
+     * value so a seeded store is honored on first composition.
+     */
+    private val _dataSaver = MutableStateFlow(
+        StoreDefaults.dataSaver(read<Boolean?>(StoreKeys.DATA_SAVER, null)),
+    )
+    val dataSaver: StateFlow<Boolean> = _dataSaver
 
     private inline fun <reified T> read(key: String, fallback: T): T {
         val raw = kv.get(key)
@@ -325,7 +338,10 @@ class TsfStore(
     @Synchronized
     fun getDataSaver(): Boolean = StoreDefaults.dataSaver(read<Boolean?>(StoreKeys.DATA_SAVER, null))
     @Synchronized
-    fun setDataSaver(on: Boolean) = write(StoreKeys.DATA_SAVER, on)
+    fun setDataSaver(on: Boolean) {
+        write(StoreKeys.DATA_SAVER, on)
+        _dataSaver.value = on
+    }
 
     @Synchronized
     fun getReducedHaptics(): Boolean = StoreDefaults.reducedHaptics(read<Boolean?>(StoreKeys.REDUCED_HAPTICS, null))

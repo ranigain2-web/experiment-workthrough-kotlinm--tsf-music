@@ -31,6 +31,7 @@ import com.tsf.music.core.network.EndlessFeedPager
 import com.tsf.music.core.network.FeedBatch
 import com.tsf.music.core.network.FeedFetchers
 import com.tsf.music.core.network.FeedOptions
+import com.tsf.music.core.network.getArtistCatalog
 import com.tsf.music.core.network.getAlbumTracks
 import com.tsf.music.core.network.getArtistTracks
 import com.tsf.music.core.network.getAutocomplete
@@ -422,6 +423,7 @@ class AppCrateSource(
 
     override suspend fun loadCollection(kind: CollectionKind, id: String, title: String): CrateCollection =
         withContext(Dispatchers.IO) {
+            var albums: List<Collection> = emptyList()
             val tracks = when (kind) {
                 CollectionKind.CHART -> bestEffortSuspend("crate.chart", emptyList<Track>()) {
                     getCollectionTracks(id)
@@ -429,8 +431,25 @@ class AppCrateSource(
                 CollectionKind.ALBUM -> bestEffortSuspend("crate.album", emptyList<Track>()) {
                     getAlbumTracks(id, title)
                 }
-                CollectionKind.ARTIST -> bestEffortSuspend("crate.artist", emptyList<Track>()) {
-                    getArtistTracks(title, 24)
+                CollectionKind.ARTIST -> {
+                    // TS CollectionScreen artist branch: real artist catalog
+                    // (top songs + TOP ALBUMS shelf) paints first, then
+                    // dedicated playlists deepen the list; empty catalog falls
+                    // back to the search ladder.
+                    val catalog = bestEffortSuspend("crate.artist.catalog", null) {
+                        getArtistCatalog(title, 60)
+                    }
+                    if (catalog != null && catalog.tracks.isNotEmpty()) {
+                        albums = catalog.albums
+                        val deep = bestEffortSuspend("crate.artist.expand", emptyList<Track>()) {
+                            catalog.expand()
+                        }
+                        if (deep.isNotEmpty()) deep else catalog.tracks
+                    } else {
+                        bestEffortSuspend("crate.artist", emptyList<Track>()) {
+                            getArtistTracks(title, 24)
+                        }
+                    }
                 }
                 CollectionKind.SEARCH -> bestEffortSuspend("crate.search", emptyList<Track>()) {
                     searchSaavn(title, 30)
@@ -445,7 +464,7 @@ class AppCrateSource(
                     kind = kind,
                 ),
                 tracks = tracks,
-                albums = emptyList(),
+                albums = albums,
                 artistName = if (kind == CollectionKind.ARTIST) title else null,
             )
         }

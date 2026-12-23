@@ -410,7 +410,7 @@ fun TsfTasteScreen(
     val scope = rememberCoroutineScope()
     val profile by runtime.profile.collectAsState()
     var recommendationsOff by remember { mutableStateOf(runtime.brainDisabled) }
-    var dataSaver by remember { mutableStateOf(runtime.store.getDataSaver()) }
+    val dataSaver by runtime.store.dataSaver.collectAsState()
     val host = remember(runtime, shareHost) {
         shareHost ?: AndroidPulseShareHost(
             context = runtime.appContext,
@@ -429,7 +429,6 @@ fun TsfTasteScreen(
             val next = !runtime.store.getDataSaver()
             runtime.store.setDataSaver(next)
             NetworkRuntime.dataSaverActive = next
-            dataSaver = next
             toast.show(if (next) "DATA SAVER ON" else "DATA SAVER OFF")
         }
         // The controller produces the exact TS toast copy on a detached copy
