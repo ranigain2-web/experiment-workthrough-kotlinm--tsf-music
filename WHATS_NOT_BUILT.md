@@ -1,13 +1,23 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-22 16:32 UTC`)
+### Live CI Telemetry (`2026-12-23 12:15 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1168 passed` / `1168 total` (`0 failed`, `0 skipped` across 200 XML reports)
+- **JUnit Suite:** `1180 passed` / `1180 total` (`0 failed`, `0 skipped` across 204 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — Search/Library wiring + Player story/Data Saver/motion + real artist catalog (`2026-12-23 12:15 UTC`, 1180 green tests, `5036e9a`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 1m 14s** (494 actionable tasks; all debug/release unit suites + debug APK), and `python3 .github/scripts/verify_invariants.py` → exit 0, **220 / 220** invariants (`A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`), **1180 passed / 1180 total** (`0 failed`, `0 skipped` across 204 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#102 — Search recents/Wire/notes production wiring:** `TsfApp` Search route loads persisted recents, clears or pushes the store via `onRecentsChanged`, wires `onGoAI` to `MINDBEAT_WIRE`, and handles `onNoteClick` by splitting `recordingKey` on the last `|`, running `searchMusicV2` with `runtime.searchDeps`, playing the match through `SourceSurface.SEARCH`, opening Player, and toasting the full note text with honest `THAT RECORDING IS NOT IN THE CATALOG ANYMORE` / `COULD NOT OPEN THAT NOTE` copy and cancellation rethrow. `AppSearchSource.noteHits` maps real `content.noteSearch` hits for queries at `MIN_NOTE_QUERY_CHARS` via `bestEffortSuspend`. Locked by `AppSearchLibraryWiringTest.searchPersistsRecentsNewestFirstAndClearEmptiesStore`, `.searchWireBannerAndZeroStateVibeOpenWireRoute`, `.searchZeroStateVibeOpensWireRoute`, `.searchNoteHitOpensCatalogTrackPlaysAndToastsFullNote`, `.searchNoteHitToastsHonestFailureWhenTrackLeavesCatalog`. Fix commit `8227df3d0b74e007df297f974f1ab60b4f1c699a`.
+- **#103 — Library Provider/local album handoff:** `TsfApp` Library route passes `onOpenAlbumById` and local `onOpenAlbum`/`onOpenCollection` into `localAlbumTracks` keyed `local-<normalized title>`; Collection route passes `initialTracks` and `onOpenCollection`. Locked by `AppSearchLibraryWiringTest.libraryProviderAlbumOpensCollectionWithProviderAlbumId` and `.libraryLocalOnlyAlbumCarriesTracksWithoutProviderFetch`. Fix commit `8227df3d0b74e007df297f974f1ab60b4f1c699a`.
+- **#104 — Player story/Data Saver/reduced-motion props:** Player route observes `env.controller.state.currentTrack`, asynchronously loads `env.trackStory` in `LaunchedEffect` keyed by `recordingKey` (resets first, rethrows cancellation, reports failures via `player.story`), and passes `story`; `TsfStore.dataSaver` is a live `StateFlow` initialized from storage and published on `setDataSaver`, with `TsfTasteScreen` collecting it; `rememberReduceMotion` reads and observes `Settings.Global.ANIMATOR_DURATION_SCALE`; `PlayerScreen` receives `story`, `dataSaver`, and `reduceMotion`. Locked by `AppPlayerCollectionWiringTest.productionPlayerLoadsSavedSongStoryAndHidesItWhenAbsent`, `.productionPlayerHasNoStoryLineForTrackWithoutStory`, `.productionPlayerHonorsDataSaverStoreAndLiveToggleAndReducedMotion`. Fix commit `5036e9a6daf0da4c99ac6dbee3dec81dd5bf60e0`.
+- **#105 — Real artist catalog + TOP ALBUMS shelf navigation:** `AppCrateSource.loadCollection(ARTIST)` calls `getArtistCatalog(title, 60)`, returns catalog albums, deepens tracks via `catalog.expand()` when non-empty, and falls back to `getArtistTracks`/empty albums with best-effort reporting and cancellation rethrow; nested collection navigation pushes a fresh entry so artist→shelf album preserves the provider album id and opens `content.getAlbumDetails`. Locked by `AppPlayerCollectionWiringTest.crateSourceArtistCollectionLoadsCatalogAlbumsAndExpandsTracks` and `.productionArtistPageRendersTopAlbumShelfAndOpensProviderAlbumCollection`. Fix commit `5036e9a6daf0da4c99ac6dbee3dec81dd5bf60e0`.
+- **Lane status / open issues:** `origin/lane/*` 0 commits ahead; no open `lane:contract-request`; no remaining open issues (#102–#105 closed). Local debug APK `native/app/build/outputs/apk/debug/app-debug.apk` 25,293,860 B, sha256 `ea0436a24510ebe8a25714fe3c5ba1a671a07e41b4e06eb806724c94d7619a11` (debug-signed only — not a release-signed APK).
 
 ### Post-Wave-7 Integration Drain — Android share host + Taste controls/DNA (`2026-12-22 16:14 UTC`, 1168 green tests, `2a12a21`)
 
