@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -23,8 +24,11 @@ import androidx.navigation.compose.rememberNavController
 import com.tsf.music.core.designsystem.PulseColors
 import com.tsf.music.core.model.Collection
 import com.tsf.music.core.model.CollectionKind
+import com.tsf.music.core.model.SourceSurface
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.NetworkRuntime
+import com.tsf.music.core.search.SearchV2Options
+import com.tsf.music.core.search.searchMusicV2
 import com.tsf.music.feature.ai.AIScreen
 import com.tsf.music.feature.ai.ProvideAiImageLoader
 import com.tsf.music.feature.core.components.PulseMiniPlayer
@@ -40,7 +44,9 @@ import com.tsf.music.feature.core.screens.SearchScreen
 import com.tsf.music.feature.core.share.PulseShareHost
 import com.tsf.music.feature.core.ui.PulseScaffold
 import com.tsf.music.feature.core.ui.PulseTab
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * The real TSF v6 PULSE shell (issue #24): the 12-screen production navigation
@@ -94,6 +100,9 @@ fun TsfApp(
     val toast = remember { ToastController() }
     val scope = rememberCoroutineScope()
     val env = runtime.playback
+    // Local-only albums carry their tracks by id across the Collection route
+    // (TS LibraryScreen.tsx:370-380 local-* handoff).
+    val localAlbumTracks = remember { mutableStateMapOf<String, List<Track>>() }
     val host = remember(runtime, shareHost) {
         shareHost ?: AndroidPulseShareHost(
             context = runtime.appContext,
@@ -115,6 +124,13 @@ fun TsfApp(
         // TS F9 parity: pressing a track opens the now-playing screen; the
         // mini player keeps serving background playback after dismissal.
         navigate(TsfRoutes.PLAYER)
+    }
+    fun openLocalAlbum(title: String, tracks: List<Track>) {
+        val localId = "local-" + title.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+        localAlbumTracks[localId] = tracks
+        navigate(TsfRoutes.collection(CollectionKind.ALBUM, localId, title))
     }
 
 
@@ -181,6 +197,7 @@ fun TsfApp(
                                     )
                                 }
                                 composable(TsfRoutes.SEARCH) {
+                                    val initialRecents = remember { runtime.store.getRecentSearches() }
                                     SearchScreen(
                                         source = runtime.searchSource,
                                         onPlay = ::play,
@@ -193,10 +210,60 @@ fun TsfApp(
                                                 ),
                                             )
                                         },
+                                        initialRecents = initialRecents,
                                         onRecentsChanged = { recents ->
-                                            // The store owns single-query pushes (E4); the newest
-                                            // entry is the submitted search.
-                                            recents.lastOrNull()?.let { runtime.store.pushRecentSearch(it) }
+                                            // SearchScreen emits newest-first; push the submitted
+                                            // front entry, and honor clear with a real store clear.
+                                            if (recents.isEmpty()) {
+                                                runtime.store.clearRecentSearches()
+                                            } else {
+                                                recents.firstOrNull()?.let { runtime.store.pushRecentSearch(it) }
+                                            }
+                                        },
+                                        onGoAI = { navigate(TsfRoutes.MINDBEAT_WIRE) },
+                                        onNoteClick = { note ->
+                                            scope.launch {
+                                                try {
+                                                    val sep = note.recordingKey.lastIndexOf('|')
+                                                    val title = if (sep >= 0) {
+                                                        note.recordingKey.substring(0, sep)
+                                                    } else {
+                                                        note.recordingKey
+                                                    }
+                                                    val artist = if (sep >= 0) {
+                                                        note.recordingKey.substring(sep + 1)
+                                                    } else {
+                                                        ""
+                                                    }
+                                                    val result = searchMusicV2(
+                                                        query = "$title $artist".trim(),
+                                                        opts = SearchV2Options(deps = runtime.searchDeps),
+                                                    )
+                                                    val track = result.tracks.firstOrNull()
+                                                    if (track == null) {
+                                                        toast.show(
+                                                            "THAT RECORDING IS NOT IN THE CATALOG ANYMORE",
+                                                            "alert-outline",
+                                                        )
+                                                    } else {
+                                                        runtime.audio.controller.playQueue(
+                                                            listOf(track),
+                                                            0,
+                                                            SourceSurface.SEARCH,
+                                                        )
+                                                        navigate(TsfRoutes.PLAYER)
+                                                        toast.show(note.text, "book-outline")
+                                                    }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (t: Throwable) {
+                                                    NetworkRuntime.bestEffortFailure("search.openNote", t)
+                                                    toast.show(
+                                                        "COULD NOT OPEN THAT NOTE",
+                                                        "alert-outline",
+                                                    )
+                                                }
+                                            }
                                         },
                                         env = env,
                                     )
@@ -213,9 +280,14 @@ fun TsfApp(
                                         onOpenArtist = { artist ->
                                             navigate(TsfRoutes.collection(CollectionKind.ARTIST, artist, artist))
                                         },
-                                        onOpenAlbum = { albumId, tracks ->
-                                            val albumTitle = tracks.firstOrNull()?.album ?: "ALBUM"
-                                            navigate(TsfRoutes.collection(CollectionKind.ALBUM, albumId, albumTitle))
+                                        onOpenAlbum = { title, tracks ->
+                                            openLocalAlbum(title, tracks)
+                                        },
+                                        onOpenAlbumById = { albumId, title, _ ->
+                                            navigate(TsfRoutes.collection(CollectionKind.ALBUM, albumId, title))
+                                        },
+                                        onOpenCollection = { title, tracks ->
+                                            openLocalAlbum(title, tracks)
                                         },
                                         onOpenGenreMap = { navigate(TsfRoutes.GENRE) },
                                         onOpenPremium = { navigate(TsfRoutes.PREMIUM) },
@@ -306,6 +378,16 @@ fun TsfApp(
                                         env = env,
                                         bookmarks = runtime.bookmarks,
                                         paletteSource = runtime.paletteSource,
+                                        initialTracks = localAlbumTracks[decodedId].orEmpty(),
+                                        onOpenCollection = { c ->
+                                            navigate(
+                                                TsfRoutes.collection(
+                                                    c.kind ?: CollectionKind.ALBUM,
+                                                    c.id,
+                                                    c.title,
+                                                ),
+                                            )
+                                        },
                                     )
                                 }
                                 composable(TsfRoutes.LIKED) {

@@ -380,6 +380,7 @@ data class SearchNoteHit(
     val snippet: String,
     val recordingKey: String = "",
     val source: SearchNoteSource = SearchNoteSource.TAG,
+    val text: String = snippet,
 )
 
 data class SearchOutcome(

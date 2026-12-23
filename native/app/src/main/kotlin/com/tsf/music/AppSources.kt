@@ -2,6 +2,9 @@ package com.tsf.music
 
 import com.tsf.music.core.database.DownloadManager
 import com.tsf.music.core.database.KeyValueStore
+import com.tsf.music.core.database.MIN_NOTE_QUERY_CHARS
+import com.tsf.music.core.database.NoteHit
+import com.tsf.music.core.database.NoteSource
 import com.tsf.music.core.database.TsfStore
 import com.tsf.music.core.mindbeat.CatalogApi
 import com.tsf.music.core.mindbeat.DailyMixesCache
@@ -48,6 +51,8 @@ import com.tsf.music.feature.core.contracts.PulseHomeData
 import com.tsf.music.feature.core.contracts.PulseHomeSource
 import com.tsf.music.feature.core.contracts.PulseLibrarySource
 import com.tsf.music.feature.core.contracts.PulseSearchSource
+import com.tsf.music.feature.core.contracts.SearchNoteHit
+import com.tsf.music.feature.core.contracts.SearchNoteSource
 import com.tsf.music.feature.core.contracts.SearchOutcome
 import com.tsf.music.feature.core.contracts.SearchSuggestion
 import com.tsf.music.feature.core.contracts.SmartCrates
@@ -295,7 +300,25 @@ class AppSearchSource(
                 result.corrected?.let { add("DID YOU MEAN: $it") }
                 result.relaxedQuery?.let { add("RELAXED: $it") }
             },
+            noteHits = noteHitsFor(query),
         )
+    }
+
+    /** TS `SearchScreen` note hits: real content-DB search when the query is long enough. */
+    private suspend fun noteHitsFor(query: String): List<SearchNoteHit> {
+        val trimmed = query.trim()
+        if (trimmed.length < MIN_NOTE_QUERY_CHARS) return emptyList()
+        val hits = bestEffortSuspend("search.notes", emptyList<NoteHit>()) {
+            runtime?.content?.noteSearch(trimmed, 8) ?: emptyList()
+        }
+        return hits.map { hit ->
+            SearchNoteHit(
+                snippet = hit.snippet,
+                recordingKey = hit.recordingKey,
+                source = if (hit.source == NoteSource.STORY) SearchNoteSource.STORY else SearchNoteSource.TAG,
+                text = hit.text,
+            )
+        }
     }
 
     private suspend fun vibeSearchOutcome(query: String): SearchOutcome {
@@ -308,6 +331,7 @@ class AppSearchSource(
             verifiedCount = vibe.tracks.size,
             reason = null,
             degraded = false,
+            noteHits = noteHitsFor(query),
         )
     }
 
