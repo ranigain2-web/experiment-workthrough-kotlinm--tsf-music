@@ -45,6 +45,8 @@ import com.tsf.music.feature.core.contracts.PulseRepeatMode
 import com.tsf.music.feature.core.contracts.PulseSessionReadout
 import com.tsf.music.feature.core.player.VisualizerFeatures
 import com.tsf.music.feature.core.player.VisualizerTempoClass
+import com.tsf.music.feature.core.player.clampCrossfadeSeconds
+import com.tsf.music.feature.core.player.nearestAllowedRate
 import com.tsf.music.core.model.Playlist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,6 +91,7 @@ class AppPlaybackEnv(
 
     private val _metaOverrides = MutableStateFlow(readMetaOverrideLens())
     override val metaOverrides: StateFlow<Map<String, PulseMetaOverride>> = _metaOverrides
+    private val playbackSettingsListeners = LinkedHashSet<(Double, Int) -> Unit>()
 
     init {
         MetaOverrides.subscribe {
@@ -174,18 +177,35 @@ class AppPlaybackEnv(
     override suspend fun cycleRepeat() = core.cycleRepeat()
 
     override suspend fun setPlaybackRate(rate: Double) {
-        store.setPlaybackRateSetting(rate)
+        val normalized = nearestAllowedRate(rate)
+        store.setPlaybackRateSetting(normalized)
         try {
-            audio.engine.setRate(rate)
+            audio.engine.setRate(normalized)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             NetworkRuntime.bestEffortFailure("env.setRate", t)
         }
+        notifyPlaybackSettings()
     }
 
     override suspend fun setCrossfadeSeconds(seconds: Int) {
-        store.setCrossfadeSeconds(seconds)
+        store.setCrossfadeSeconds(clampCrossfadeSeconds(seconds))
+        notifyPlaybackSettings()
+    }
+
+    override fun subscribePlaybackSettings(
+        onChange: (rate: Double, crossfadeSeconds: Int) -> Unit,
+    ): () -> Unit {
+        synchronized(playbackSettingsListeners) { playbackSettingsListeners.add(onChange) }
+        return { synchronized(playbackSettingsListeners) { playbackSettingsListeners.remove(onChange) } }
+    }
+
+    private fun notifyPlaybackSettings() {
+        val rate = nearestAllowedRate(store.getPlaybackRateSetting())
+        val crossfade = clampCrossfadeSeconds(store.getCrossfadeSeconds())
+        val snapshot = synchronized(playbackSettingsListeners) { playbackSettingsListeners.toList() }
+        snapshot.forEach { listener -> listener(rate, crossfade) }
     }
 
     override suspend fun removeFromQueue(trackId: String) {
@@ -273,6 +293,8 @@ class AppPlaybackEnv(
             PulseHapticGenre.OFF.wire -> PulseHapticGenre.OFF
             else -> PulseHapticGenre.AUTO
         },
+        playbackRate = nearestAllowedRate(store.getPlaybackRateSetting()),
+        crossfadeSeconds = clampCrossfadeSeconds(store.getCrossfadeSeconds()),
     )
 
     override suspend fun setSmartShuffle(on: Boolean) = core.setSmartShuffle(on)

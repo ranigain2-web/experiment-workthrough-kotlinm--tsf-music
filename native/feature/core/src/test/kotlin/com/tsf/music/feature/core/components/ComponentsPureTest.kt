@@ -133,6 +133,8 @@ class ComponentsPureTest {
         assertTrue(defaults.smartVolume)
         assertFalse(defaults.reducedHaptics)
         assertEquals(PulseHapticGenre.AUTO, defaults.hapticGenre)
+        assertEquals(1.0, defaults.playbackRate, 0.0)
+        assertEquals(0, defaults.crossfadeSeconds)
         assertEquals("auto", PulseHapticGenre.AUTO.wire)
         assertEquals("uniform", PulseHapticGenre.UNIFORM.wire)
         assertEquals("off", PulseHapticGenre.OFF.wire)

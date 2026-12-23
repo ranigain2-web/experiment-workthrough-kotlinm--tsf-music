@@ -52,6 +52,8 @@ data class PulsePlayerSettings(
     val smartVolume: Boolean = true,
     val reducedHaptics: Boolean = false,
     val hapticGenre: PulseHapticGenre = PulseHapticGenre.AUTO,
+    val playbackRate: Double = 1.0,
+    val crossfadeSeconds: Int = 0,
 )
 
 /**
@@ -138,6 +140,13 @@ interface PulsePlaybackEnv {
      * an unconfigured provider starts in the documented state.
      */
     suspend fun loadPlayerSettings(): PulsePlayerSettings = PulsePlayerSettings()
+    /**
+     * Observe live engine setting changes (playback rate + crossfade
+     * seconds), mirroring TS `subscribePlaybackRate`. Returns a disposer.
+     * Providers that only hydrate once via [loadPlayerSettings] keep the
+     * no-op default.
+     */
+    fun subscribePlaybackSettings(onChange: (rate: Double, crossfadeSeconds: Int) -> Unit): () -> Unit = {}
     suspend fun setSmartShuffle(on: Boolean) {}
     suspend fun setAutoplay(on: Boolean) {}
     suspend fun setSmartVolume(on: Boolean) {}

@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -133,9 +134,11 @@ import com.tsf.music.feature.core.player.SleepTimerSpec
 import com.tsf.music.feature.core.player.SleepTimerState
 import com.tsf.music.feature.core.player.activeLrcIndex
 import com.tsf.music.feature.core.player.bookmarkTimeLabel
+import com.tsf.music.feature.core.player.clampCrossfadeSeconds
 import com.tsf.music.feature.core.player.classifyPress
 import com.tsf.music.feature.core.player.contentKeyOf
 import com.tsf.music.feature.core.player.isDoubleTap
+import com.tsf.music.feature.core.player.nearestAllowedRate
 import com.tsf.music.feature.core.player.optimizeQueueByVibe
 import com.tsf.music.feature.core.player.parseLrc
 import com.tsf.music.feature.core.player.stepWithinBound
@@ -536,6 +539,18 @@ fun PlayerScreen(
         smartVolume = loaded.smartVolume
         reducedHaptics = loaded.reducedHaptics
         hapticGenre = loaded.hapticGenre
+        rate = nearestAllowedRate(loaded.playbackRate)
+        xfade = clampCrossfadeSeconds(loaded.crossfadeSeconds)
+    }
+
+    // Engine settings updates (same subscription parity as TS
+    // `subscribePlaybackRate`) keep the queue-sheet chips live.
+    DisposableEffect(env) {
+        val dispose = env.subscribePlaybackSettings { nextRate, nextCrossfade ->
+            rate = nearestAllowedRate(nextRate)
+            xfade = clampCrossfadeSeconds(nextCrossfade)
+        }
+        onDispose { dispose() }
     }
 
     // VIBE readout (Task 28): refreshed on mount, on track change and every

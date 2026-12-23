@@ -80,7 +80,7 @@ import java.util.Locale
 @Composable
 fun CollectionScreen(
     source: PulseCrateSource,
-    kind: CollectionKind,
+    kind: CollectionKind?,
     id: String,
     title: String,
     onBack: () -> Unit,
@@ -110,12 +110,13 @@ fun CollectionScreen(
             kind = kind,
         )
     }
+    val isLocal = kind == null
     var collection by remember(seedCollection) { mutableStateOf(seedCollection) }
-    val carried = if (initialTracks.isNotEmpty()) initialTracks else null
+    val carried = if (isLocal || initialTracks.isNotEmpty()) initialTracks else null
     var tracks by remember(carried, id) { mutableStateOf<List<Track>?>(carried) }
     var extraAlbums by remember(seedCollection) { mutableStateOf<List<Collection>>(emptyList()) }
-    var loading by remember(carried, id) { mutableStateOf(carried == null) }
-    var failed by remember(carried, id) { mutableStateOf(false) }
+    var loading by remember(carried, id, isLocal) { mutableStateOf(!isLocal && carried == null) }
+    var failed by remember(carried, id, isLocal) { mutableStateOf(isLocal && initialTracks.isEmpty()) }
     var favorites by remember(seedCollection) { mutableStateOf<Set<String>>(emptySet()) }
     var downloadedStates by remember(seedCollection.id) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var palette by remember(seedCollection.id, promo) {
@@ -124,11 +125,12 @@ fun CollectionScreen(
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(seedCollection.id, kind, reloadKey) {
+        val loaderKind = kind ?: return@LaunchedEffect
         if (carried != null) return@LaunchedEffect
         loading = true
         failed = false
         try {
-            val crate: CrateCollection = source.loadCollection(kind, seedCollection.id, seedCollection.title)
+            val crate: CrateCollection = source.loadCollection(loaderKind, seedCollection.id, seedCollection.title)
             crate.collection?.let { collection = it }
             tracks = crate.tracks
             extraAlbums = crate.albums

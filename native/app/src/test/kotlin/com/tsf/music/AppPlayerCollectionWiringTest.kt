@@ -3,10 +3,13 @@ package com.tsf.music
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import com.tsf.music.core.designsystem.PulseTheme
 import com.tsf.music.core.mindbeat.AffinityEntry
@@ -343,6 +346,67 @@ class AppPlayerCollectionWiringTest {
             "shelf card must navigate with the provider album id, urls=$urls",
             urls.any { it.contains("__call=content.getAlbumDetails") && it.contains("albumid=a1") },
         )
+    }
+
+    /* ── #107: persisted queue-sheet rate/crossfade hydration ───────── */
+
+    @Test
+    fun productionPlayerQueueSheetHydratesPersistedRateAndCrossfadeAndSurvivesReopen() {
+        installCatalogFetch()
+        val runtime = bootGatelessRuntime()
+        runtime.store.setPlaybackRateSetting(1.5)
+        runtime.store.setCrossfadeSeconds(8)
+        val track = playbackTrack("rate-track", "Kesariya", "Arijit Singh")
+        runBlocking {
+            runtime.audio.controller.playQueue(listOf(track), 0, SourceSurface.USER_QUEUE)
+        }
+        awaitActive(runtime, track.id)
+
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        settle()
+        awaitTag("mini-player")
+        compose.onNodeWithTag("mini-player").performSemanticsAction(SemanticsActions.OnClick)
+        awaitTag("player-screen")
+        awaitTag("player-queue-btn")
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        awaitTag("queue-sheet")
+        settle()
+        compose.onNodeWithTag("speed-chip-1.5").assertIsSelected()
+        compose.onNodeWithTag("speed-chip-1").assertIsNotSelected()
+        compose.onNodeWithTag("crossfade-chip-8").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-0").assertIsNotSelected()
+
+        // Picking new chips persists to the store.
+        compose.onNodeWithTag("speed-chip-2").performClick()
+        compose.onNodeWithTag("crossfade-chip-12").performClick()
+        awaitCondition(10_000, "chip picks persist to store") {
+            runtime.store.getPlaybackRateSetting() == 2.0 &&
+                runtime.store.getCrossfadeSeconds() == 12
+        }
+
+        // Reopening the Player must hydrate the persisted choices again.
+        compose.onNodeWithTag("queue-close").performClick()
+        settle()
+        compose.onNodeWithTag("player-dismiss").performClick()
+        awaitCondition(10_000, "dismissing Player closes the screen") {
+            compose.onAllNodesWithTag("player-screen").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("mini-player").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("mini-player").performSemanticsAction(SemanticsActions.OnClick)
+        awaitTag("player-screen")
+        awaitCondition(10_000, "reopened Player has a single screen node") {
+            compose.onAllNodesWithTag("player-queue-btn").fetchSemanticsNodes().size == 1
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        awaitTag("queue-sheet")
+        settle()
+        compose.onNodeWithTag("speed-chip-2").assertIsSelected()
+        compose.onNodeWithTag("speed-chip-1.5").assertIsNotSelected()
+        compose.onNodeWithTag("crossfade-chip-12").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-8").assertIsNotSelected()
     }
 
     /* ── helpers ────────────────────────────────────────────────────── */

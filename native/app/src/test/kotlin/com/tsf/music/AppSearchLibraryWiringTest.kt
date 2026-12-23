@@ -392,6 +392,99 @@ class AppSearchLibraryWiringTest {
         compose.onAllNodesWithTag("track-row").assertCountEquals(1)
     }
 
+    @Test
+    fun likedRouteWithNoFavoritesNeverSearchesAndShowsLikedEmptyState() {
+        val urls = mutableListOf<String>()
+        installSaavnFetch(
+            urls = urls,
+            searchRows = { listOf(row("fake-liked", "Fake Liked Hit", "Fake Artist")) },
+        )
+        val runtime = bootGatelessRuntime()
+        assertTrue(runtime.store.getFavorites().isEmpty())
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        settle()
+
+        awaitTag("tab-library")
+        compose.onNodeWithTag("tab-library").performClick()
+        awaitTag("library-screen")
+        awaitTag("liked-hero")
+        settle()
+        urls.clear()
+        compose.onNodeWithTag("liked-hero").performScrollTo().performClick()
+        awaitTag("collection-screen")
+        awaitCondition(10_000, "empty likes render a settled local empty state") {
+            compose.onAllNodesWithTag("collection-wash-liked").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("collection-failed").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("collection-loading").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("library-screen").fetchSemanticsNodes().isEmpty()
+        }
+        compose.mainClock.advanceTimeBy(350)
+        settle()
+        assertFalse(
+            "empty liked route must never query search.getResults, urls=$urls",
+            urls.any { it.contains("search.getResults") },
+        )
+        assertTrue(
+            "empty liked route must not fabricate catalog search rows",
+            compose.onAllNodesWithText("FAKE LIKED HIT").fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onAllNodesWithTag("track-row").assertCountEquals(0)
+        compose.onAllNodesWithTag("collection-play").assertCountEquals(0)
+        assertEquals(
+            "empty liked route must show the honest zero count",
+            1,
+            compose.onAllNodesWithText("0 SONGS \u00B7 320 KBPS").fetchSemanticsNodes().size,
+        )
+        compose.onNodeWithTag("collection-wash-liked").assertExists()
+        compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun likedRouteRendersPersistedFavoritesWithLikedStyling() {
+        val urls = mutableListOf<String>()
+        installSaavnFetch(
+            urls = urls,
+            searchRows = { listOf(row("fake-liked", "Fake Liked Hit", "Fake Artist")) },
+        )
+        val runtime = bootGatelessRuntime()
+        runtime.store.toggleFavorite(
+            catalogTrack(id = "fav-liked", title = "Saved Favorite", artist = "Saved Artist"),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        settle()
+
+        awaitTag("tab-library")
+        compose.onNodeWithTag("tab-library").performClick()
+        awaitTag("library-screen")
+        awaitTag("liked-hero")
+        settle()
+        urls.clear()
+        compose.onNodeWithTag("liked-hero").performScrollTo().performClick()
+        awaitTag("collection-screen")
+        awaitCondition(10_000, "persisted favorite renders with liked styling") {
+            compose.onAllNodesWithTag("collection-wash-liked").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("SAVED FAVORITE").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("library-screen").fetchSemanticsNodes().isEmpty()
+        }
+        compose.mainClock.advanceTimeBy(350)
+        settle()
+        assertFalse(
+            "persisted liked tracks must render from the store, not search.getResults, urls=$urls",
+            urls.any { it.contains("search.getResults") },
+        )
+        assertTrue(
+            "persisted likes must not show fabricated search rows",
+            compose.onAllNodesWithText("FAKE LIKED HIT").fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onAllNodesWithTag("track-row").assertCountEquals(1)
+        compose.onAllNodesWithTag("collection-failed").assertCountEquals(0)
+        compose.onNodeWithTag("collection-play").assertExists()
+        compose.onNodeWithTag("collection-wash-liked").assertExists()
+        compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
+    }
+
     /* ── helpers ─────────────────────────────────────────────────────── */
 
     private fun settle() {

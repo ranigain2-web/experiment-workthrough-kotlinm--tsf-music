@@ -142,6 +142,7 @@ class FakePlaybackEnv(
     val rates = mutableListOf<Double>()
     val crossfades = mutableListOf<Int>()
     val seeks = mutableListOf<Long>()
+    val playbackSettingsListeners = LinkedHashSet<(Double, Int) -> Unit>()
     val removed = mutableListOf<String>()
     var surprise: Track? = null
     var surpriseCalls = 0
@@ -194,10 +195,21 @@ class FakePlaybackEnv(
 
     override suspend fun setPlaybackRate(rate: Double) {
         rates += rate
+        settings = settings.copy(playbackRate = rate)
+        playbackSettingsListeners.toList().forEach { it(settings.playbackRate, settings.crossfadeSeconds) }
     }
 
     override suspend fun setCrossfadeSeconds(seconds: Int) {
         crossfades += seconds
+        settings = settings.copy(crossfadeSeconds = seconds)
+        playbackSettingsListeners.toList().forEach { it(settings.playbackRate, settings.crossfadeSeconds) }
+    }
+
+    override fun subscribePlaybackSettings(
+        onChange: (rate: Double, crossfadeSeconds: Int) -> Unit,
+    ): () -> Unit {
+        playbackSettingsListeners.add(onChange)
+        return { playbackSettingsListeners.remove(onChange) }
     }
 
     override suspend fun seekTo(positionMs: Long) {

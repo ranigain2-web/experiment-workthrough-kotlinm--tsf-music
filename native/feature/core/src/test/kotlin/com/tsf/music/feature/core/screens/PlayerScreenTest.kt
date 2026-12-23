@@ -1027,6 +1027,70 @@ class PlayerScreenTest : PulseComposeBase() {
     }
 
     @Test
+    fun F24_player_queueSheetSettingsHydrateRateAndCrossfadeFromProvider() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1"))).apply {
+            settings = PulsePlayerSettings(
+                playbackRate = 1.25,
+                crossfadeSeconds = 6,
+            )
+        }
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        assertEquals(1, env.loadSettingsCalls)
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("speed-chip-1.25").assertIsSelected()
+        compose.onNodeWithTag("speed-chip-1").assertIsNotSelected()
+        compose.onNodeWithTag("crossfade-chip-6").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-0").assertIsNotSelected()
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingsNormalizeProviderRateAndCrossfade() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1"))).apply {
+            settings = PulsePlayerSettings(
+                playbackRate = 3.0,
+                crossfadeSeconds = 99,
+            )
+        }
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("speed-chip-2").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-12").assertIsSelected()
+    }
+
+    @Test
+    fun F24_player_queueSheetSettingsFollowProviderSubscriptionUpdates() {
+        val active = fixtureTrack("t0", title = "Active Song")
+        val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1")))
+        setPulseContent {
+            PlayerScreen(env = env, memoryService = memoryService(), onDismiss = {})
+        }
+        settle()
+        compose.onNodeWithTag("player-queue-btn").performClick()
+        settle()
+        compose.onNodeWithTag("speed-chip-1").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-0").assertIsSelected()
+        runBlocking {
+            env.setPlaybackRate(1.5)
+            env.setCrossfadeSeconds(8)
+        }
+        settle()
+        compose.onNodeWithTag("speed-chip-1.5").assertIsSelected()
+        compose.onNodeWithTag("speed-chip-1").assertIsNotSelected()
+        compose.onNodeWithTag("crossfade-chip-8").assertIsSelected()
+        compose.onNodeWithTag("crossfade-chip-0").assertIsNotSelected()
+    }
+
+    @Test
     fun F24_player_queueSheetSettingsDefaultsAndTogglesPersist() {
         val active = fixtureTrack("t0", title = "Active Song")
         val env = playerEnv(track = active, queue = listOf(active, fixtureTrack("u1")))

@@ -406,9 +406,9 @@ fun TsfApp(
                                     val favorites = remember { runtime.store.getFavorites() }
                                     CollectionScreen(
                                         source = runtime.crateSource,
-                                        kind = CollectionKind.SEARCH,
+                                        kind = null,
                                         id = "liked",
-                                        title = "LIKED",
+                                        title = "Liked Songs",
                                         onBack = { navController.navigateUp() },
                                         onPlay = ::play,
                                         toast = toast,
@@ -417,7 +417,7 @@ fun TsfApp(
                                         paletteSource = runtime.paletteSource,
                                         initialCollection = Collection(
                                             id = "liked",
-                                            title = "LIKED",
+                                            title = "Liked Songs",
                                             artwork = "",
                                             subtitle = "YOUR FAVORITES",
                                             kind = null,
