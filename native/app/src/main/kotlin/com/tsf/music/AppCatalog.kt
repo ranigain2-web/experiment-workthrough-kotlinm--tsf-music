@@ -1,6 +1,7 @@
 package com.tsf.music
 
 import com.tsf.music.core.mindbeat.CatalogApi
+import com.tsf.music.core.model.SafetyFilter
 import com.tsf.music.core.model.Track
 import com.tsf.music.core.network.getArtistTracks
 import com.tsf.music.core.network.getTrending
@@ -16,7 +17,7 @@ import com.tsf.music.core.network.searchSaavn
 class AppCatalogApi : CatalogApi {
 
     override suspend fun search(query: String, limit: Int): List<Track> =
-        searchSaavn(query, limit)
+        SafetyFilter.filterClean(searchSaavn(query, limit))
 
     override suspend fun artistTracks(artist: String, limit: Int): List<Track> =
         getArtistTracks(artist, limit)
