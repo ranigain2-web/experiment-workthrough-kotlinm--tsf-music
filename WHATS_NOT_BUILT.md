@@ -1,13 +1,25 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-23 19:18 UTC`)
+### Live CI Telemetry (`2026-12-24 00:37 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1186 passed` / `1186 total` (`0 failed`, `0 skipped` across 204 XML reports)
+- **JUnit Suite:** `1193 passed` / `1193 total` (`0 failed`, `0 skipped` across 209 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — Catalog safety filter + pager lifecycle + seeded shuffle (`2026-12-24 00:37 UTC`, 1193 green tests, `b2b566f`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 1m 48s** (494 actionable tasks; all debug/release unit suites + debug APK), and `python3 .github/scripts/verify_invariants.py` → exit 0, **220 / 220** invariants (`A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`), **1193 passed / 1193 total** (`0 failed`, `0 skipped` across 209 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **#109 — Production catalog search filters unsafe rows:** `AppCatalogApi.search` now returns `SafetyFilter.filterClean(searchSaavn(query, limit))`, so production Genre Explorer resolves only clean tracks (A45/F26) while `AppSearchSource` search-tab explicit-row behavior is unchanged. Locked by `AppGenreExplorerWiringTest.productionGenreExplorerQueuesOnlyCleanRowsAndToastsResolvedCount` (injected `search.getResults` returns clean + `explicit_content:"1"` + blocklisted rows; tapping `genre-pop` queues only `saavn-clean1` and toasts `POP · 1 SONGS`). Fix commit `e3a69aad2c0d2f32256555780d1444fc996253c7`.
+- **#110 — Home pager primes from loaded edition and resets on refresh:** `AppHomeSource.loadHome` records the loaded edition (`trending`, `newReleases`, `charts`); `buildPager()` primes every fresh `EndlessFeedPager` with `songs = trending`, `albums = newReleases + charts`; `refreshHome()`/`loadHome(force = true)` drops the old pager so its cursor/seen ledger cannot continue into the refreshed feed; `loadFeedPage` holds `feedLock` across page access. Locked by `AppHomeFeedWiringTest.productionHomePrimesFreshPagerAndRefreshResetsCursorAndPrimeSet` (primed song/album pages skip fixed-shelf rows; after refresh, song/album fetches restart at page 1 with no repeated primed rows). Fix commit `5e191076236a961ef4c19f8e4acecf0033fa3975`.
+- **#108 — Seeded shuffle for Collection and Playlist:**
+  - New `feature/core/player/ShuffleTracks.kt` implements Fisher-Yates over a copy driven only by `seededRandom` (mulberry32, G2), with `shuffleSeedFor`/`defaultShuffleSeed` deriving a per-tap seed from track ids + wall clock via `hash32` and an injectable `shuffleSeed` seam; `:feature:core` now depends on `:core:mindbeat`.
+  - `CollectionScreen` `collection-shuffle` and `PlaylistScreen` `playlist-shuffle` now queue `shuffledTracks(...)` instead of `.reversed()`.
+  - Locked by `CollectionScreenTest.F20_collection_shuffleQueuesSeededPermutationAcrossTaps`, `PlaylistScreenTest.F20_playlist_shuffleQueuesSeededPermutationAcrossTaps`, updated `CollectionScreenTest.F20_collection_loadsRendersPlaysShufflesAlbumsAndBack` and `PlaylistScreenTest.F20_playlist_loadsRendersPlaysShufflesAndBack` (source-set permutation, not original/reverse), and `ShuffleTracksTest` (seeded replay, full permutation, non-mutation, seed sensitivity, short lists). Fix commit `b2b566f5e3f698813102313a5b14bcb214f8929d`.
+- **Lane status / open issues:** `origin/lane/*` all 0 commits ahead; no open `lane:contract-request`; no remaining open issues (#108–#110 closed with verified commits/tests). `REVERTED_IDS` empty; `.github/workflows/*` untouched. Local debug APK `native/app/build/outputs/apk/debug/app-debug.apk` 25,313,985 B, sha256 `2bf71a92d6deff52d86d196f770f94d418cb1f7fd17936caf5da0aa7c19b4b06` (debug-signed only — not a release-signed APK).
 
 ### Post-Wave-7 Integration Drain — Liked local route + Player rate/crossfade hydration (`2026-12-23 19:13 UTC`, 1186 green tests, `8f8f9da`)
 
