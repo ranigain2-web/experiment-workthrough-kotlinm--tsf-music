@@ -89,8 +89,15 @@ class AppHomeSource(
     private val nowSoundCache = NowSoundCache()
     private val riseCache = OnTheRiseCache()
 
+    private data class HomeEdition(
+        val trending: List<Track> = emptyList(),
+        val newReleases: List<Collection> = emptyList(),
+        val charts: List<Collection> = emptyList(),
+    )
+
     private val feedLock = Mutex()
     @Volatile private var pager: EndlessFeedPager? = null
+    @Volatile private var latestEdition: HomeEdition = HomeEdition()
 
     /** Trust reset: drop in-memory surface caches and the endless feed pager. */
     fun clearCaches() {
@@ -98,6 +105,7 @@ class AppHomeSource(
         nowSoundCache.clear()
         riseCache.clear()
         pager = null
+        latestEdition = HomeEdition()
     }
 
     override suspend fun loadHome(): PulseHomeData = loadHome(force = false)
@@ -119,7 +127,8 @@ class AppHomeSource(
         val mixes = loadDailyMixes(force)
         val (daypartTitle, daypartSubtitle) =
             dayPartForHour(localHourOf(System.currentTimeMillis()))
-        PulseHomeData(
+        val newReleases = feed?.let { it.newAlbums + it.featured } ?: emptyList()
+        val data = PulseHomeData(
             userName = userName,
             // TS `HomeScreen`: a real card owns the hero; otherwise the
             // local daypart copy is the honest fallback (never "Now Sound").
@@ -135,12 +144,24 @@ class AppHomeSource(
             mixes = mixes,
             popularArtists = topArtistsFromProfile(),
             trending = trending,
-            newReleases = feed?.let { it.newAlbums + it.featured } ?: emptyList(),
+            newReleases = newReleases,
             charts = charts,
             favorites = favorites,
             recents = recents,
             onTheRise = onTheRise?.tracks?.map { it.track } ?: emptyList(),
         )
+        // F17 / TS ensurePager: the next pager primes from the edition on
+        // screen. A forced load (pull-to-refresh) drops the old pager so its
+        // cursor/seen ledger cannot leak into the refreshed feed.
+        feedLock.withLock {
+            latestEdition = HomeEdition(
+                trending = trending,
+                newReleases = newReleases,
+                charts = charts,
+            )
+            if (force) pager = null
+        }
+        data
     }
 
     /**
@@ -204,28 +225,10 @@ class AppHomeSource(
         return ranked.map { TopArtist(artist = it.artist, plays = (it.w * 100).toInt(), artwork = null) }
     }
 
-    override suspend fun loadFeedPage(page: Int): FeedPage {
-        val pager = feedLock.withLock {
-            this@AppHomeSource.pager ?: EndlessFeedPager(
-                fetchers = FeedFetchers(
-                    searchSongs = { q, p, _ -> searchSaavn(q, 30, null, p) },
-                    searchAlbums = { q, p, _ -> searchAlbumCollections(q, p, 12) },
-                ),
-                // C45: the home feed's song ladder is the mindbeat
-                // feedSongQueries output over the live profile + session
-                // (empty/disabled falls back to the shipped default ladder).
-                opts = FeedOptions(
-                    songQueries = com.tsf.music.core.mindbeat.feedSongQueries(
-                        profile.value,
-                        session.state,
-                        brainFlag.disabled,
-                    ).ifEmpty { null },
-                    albumQueries = null,
-                ),
-            ).also { this@AppHomeSource.pager = it }
-        }
-        val batch = pager.next() ?: return FeedPage(tracks = emptyList(), hasMore = false)
-        return when (batch) {
+    override suspend fun loadFeedPage(page: Int): FeedPage = feedLock.withLock {
+        val pager = this@AppHomeSource.pager ?: buildPager().also { this@AppHomeSource.pager = it }
+        when (val batch = pager.next()) {
+            null -> FeedPage(tracks = emptyList(), hasMore = false)
             is FeedBatch.Songs -> FeedPage(tracks = batch.songs, hasMore = true)
             is FeedBatch.Albums -> {
                 // The PULSE home feed walks songs; album batches surface their
@@ -239,6 +242,32 @@ class AppHomeSource(
             }
             else -> FeedPage(tracks = emptyList(), hasMore = true)
         }
+    }
+
+    private fun buildPager(): EndlessFeedPager {
+        val created = EndlessFeedPager(
+            fetchers = FeedFetchers(
+                searchSongs = { q, p, _ -> searchSaavn(q, 30, null, p) },
+                searchAlbums = { q, p, _ -> searchAlbumCollections(q, p, 12) },
+            ),
+            // C45: the home feed's song ladder is the mindbeat
+            // feedSongQueries output over the live profile + session
+            // (empty/disabled falls back to the shipped default ladder).
+            opts = FeedOptions(
+                songQueries = com.tsf.music.core.mindbeat.feedSongQueries(
+                    profile.value,
+                    session.state,
+                    brainFlag.disabled,
+                ).ifEmpty { null },
+                albumQueries = null,
+            ),
+        )
+        val edition = latestEdition
+        created.prime(
+            songs = edition.trending,
+            albums = edition.newReleases + edition.charts,
+        )
+        return created
     }
 }
 
