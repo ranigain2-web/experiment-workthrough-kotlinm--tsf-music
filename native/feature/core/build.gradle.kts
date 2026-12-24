@@ -40,6 +40,8 @@ dependencies {
     implementation(project(":core:designsystem"))
     // P1 #58: canonical recordingKey/contentKeyOf lives in :core:network.
     implementation(project(":core:network"))
+    // G2/#108: shuffle paths use the shared mulberry32 seeded PRNG.
+    implementation(project(":core:mindbeat"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)

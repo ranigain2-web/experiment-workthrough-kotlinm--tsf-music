@@ -24,6 +24,7 @@ import com.tsf.music.feature.core.fixturePlaylist
 import com.tsf.music.feature.core.fixtureTrack
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -52,8 +53,9 @@ class PlaylistScreenTest : PulseComposeBase() {
     fun F20_playlist_loadsRendersPlaysShufflesAndBack() {
         val t1 = fixtureTrack("t1", title = "Song One", artist = "Artist One")
         val t2 = fixtureTrack("t2", title = "Song Two", artist = "Artist Two")
+        val t3 = fixtureTrack("t3", title = "Song Three", artist = "Artist Three")
         val source = FakeCrateSource().apply {
-            playlists["pl1"] = fixturePlaylist("pl1", name = "Road Crate", tracks = listOf(t1, t2))
+            playlists["pl1"] = fixturePlaylist("pl1", name = "Road Crate", tracks = listOf(t1, t2, t3))
         }
         val backs = mutableListOf<Unit>()
         val plays = mutableListOf<Pair<List<Track>, Int>>()
@@ -63,6 +65,7 @@ class PlaylistScreenTest : PulseComposeBase() {
                 playlistId = "pl1",
                 onBack = { backs += Unit },
                 onPlay = { list, i -> plays += list to i },
+                shuffleSeed = { 1 },
             )
         }
         waitLoaded()
@@ -77,8 +80,8 @@ class PlaylistScreenTest : PulseComposeBase() {
         compose.onNodeWithTag("playlist-shuffle").assertExists()
         compose.onNodeWithTag("playlist-play").assertExists()
         compose.onNodeWithText("ROAD CRATE").assertExists()
-        compose.onNodeWithText("CRATE \u00B7 2 SONGS").assertExists()
-        compose.onAllNodesWithTag("track-row").assertCountEquals(2)
+        compose.onNodeWithText("CRATE \u00B7 3 SONGS").assertExists()
+        compose.onAllNodesWithTag("track-row").assertCountEquals(3)
         compose.onNodeWithText("SONG ONE").assertExists()
         compose.onNodeWithText("ARTIST ONE").assertExists()
 
@@ -88,18 +91,59 @@ class PlaylistScreenTest : PulseComposeBase() {
         settle()
         compose.onNodeWithTag("playlist-shuffle").performScrollTo().performClick()
         settle()
+        assertEquals(3, plays.size)
+        assertEquals(listOf(t1, t2, t3) to 1, plays[0])
+        assertEquals(listOf(t1, t2, t3) to 0, plays[1])
+        assertEquals(0, plays[2].second)
+        val shuffled = plays[2].first
+        assertEquals(3, shuffled.size)
         assertEquals(
-            listOf(
-                listOf(t1, t2) to 1,
-                listOf(t1, t2) to 0,
-                listOf(t2, t1) to 0,
-            ),
-            plays,
+            listOf(t1, t2, t3).map { it.id }.toSet(),
+            shuffled.map { it.id }.toSet(),
         )
+        assertNotEquals(listOf(t1, t2, t3), shuffled)
+        assertNotEquals(listOf(t3, t2, t1), shuffled)
 
         compose.onNodeWithTag("playlist-back").performClick()
         settle()
         assertEquals(1, backs.size)
+    }
+
+    @Test
+    fun F20_playlist_shuffleQueuesSeededPermutationAcrossTaps() {
+        val tracks = (1..6).map { fixtureTrack("psh$it", title = "Shuffle Song $it") }
+        val source = FakeCrateSource().apply {
+            playlists["shuffle-pl"] = fixturePlaylist("shuffle-pl", name = "Shuffle Crate", tracks = tracks)
+        }
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        var nextSeed = 1
+        setPulseContent {
+            PlaylistScreen(
+                source = source,
+                playlistId = "shuffle-pl",
+                onBack = {},
+                onPlay = { list, i -> plays += list to i },
+                shuffleSeed = { nextSeed++ },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("playlist-shuffle").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithTag("playlist-shuffle").performScrollTo().performClick()
+        settle()
+        assertEquals(2, plays.size)
+        val originalIds = tracks.map { it.id }
+        for ((queued, startIndex) in plays) {
+            assertEquals(0, startIndex)
+            assertEquals(originalIds.size, queued.size)
+            assertEquals(originalIds.toSet(), queued.map { it.id }.toSet())
+            assertNotEquals(originalIds, queued.map { it.id })
+            assertNotEquals(originalIds.reversed(), queued.map { it.id })
+        }
+        assertNotEquals(
+            plays[0].first.map { it.id },
+            plays[1].first.map { it.id },
+        )
     }
 
     @Test

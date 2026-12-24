@@ -32,6 +32,7 @@ import com.tsf.music.feature.core.contracts.CrateCollection
 import com.tsf.music.feature.core.fixtureCollection
 import com.tsf.music.feature.core.fixtureTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -81,6 +82,7 @@ class CollectionScreenTest : PulseComposeBase() {
                 onBack = { backs += Unit },
                 onPlay = { list, i -> plays += list to i },
                 onOpenCollection = { opened += it },
+                shuffleSeed = { 1 },
             )
         }
         waitLoaded()
@@ -104,18 +106,63 @@ class CollectionScreenTest : PulseComposeBase() {
         settle()
         compose.onNodeWithTag("collection-shuffle").performClick()
         settle()
+        assertEquals(3, plays.size)
+        assertEquals(listOf(t1, t2, t3) to 1, plays[0])
+        assertEquals(listOf(t1, t2, t3) to 0, plays[1])
+        assertEquals(0, plays[2].second)
+        val shuffled = plays[2].first
+        assertEquals(3, shuffled.size)
         assertEquals(
-            listOf(
-                listOf(t1, t2, t3) to 1,
-                listOf(t1, t2, t3) to 0,
-                listOf(t3, t2, t1) to 0,
-            ),
-            plays,
+            listOf(t1, t2, t3).map { it.id }.toSet(),
+            shuffled.map { it.id }.toSet(),
         )
+        assertNotEquals(listOf(t1, t2, t3), shuffled)
+        assertNotEquals(listOf(t3, t2, t1), shuffled)
 
         compose.onNodeWithTag("collection-back").performClick()
         settle()
         assertEquals(1, backs.size)
+    }
+
+    @Test
+    fun F20_collection_shuffleQueuesSeededPermutationAcrossTaps() {
+        val tracks = (1..6).map { fixtureTrack("sh$it", title = "Shuffle Track $it") }
+        val source = FakeCrateSource().apply {
+            collectionHook = { kind, id, title ->
+                CrateCollection(fixtureCollection(id, title = title, kind = kind), tracks)
+            }
+        }
+        val plays = mutableListOf<Pair<List<Track>, Int>>()
+        var nextSeed = 1
+        setPulseContent {
+            CollectionScreen(
+                source = source,
+                kind = CollectionKind.ALBUM,
+                id = "shuffle-permutation",
+                title = "Shuffle Crate",
+                onBack = {},
+                onPlay = { list, i -> plays += list to i },
+                shuffleSeed = { nextSeed++ },
+            )
+        }
+        waitLoaded()
+        compose.onNodeWithTag("collection-shuffle").performClick()
+        settle()
+        compose.onNodeWithTag("collection-shuffle").performClick()
+        settle()
+        assertEquals(2, plays.size)
+        val originalIds = tracks.map { it.id }
+        for ((queued, startIndex) in plays) {
+            assertEquals(0, startIndex)
+            assertEquals(originalIds.size, queued.size)
+            assertEquals(originalIds.toSet(), queued.map { it.id }.toSet())
+            assertNotEquals(originalIds, queued.map { it.id })
+            assertNotEquals(originalIds.reversed(), queued.map { it.id })
+        }
+        assertNotEquals(
+            plays[0].first.map { it.id },
+            plays[1].first.map { it.id },
+        )
     }
 
     @Test

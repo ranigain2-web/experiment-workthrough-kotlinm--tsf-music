@@ -50,6 +50,8 @@ import com.tsf.music.feature.core.components.ToastHost
 import com.tsf.music.feature.core.contracts.PulseCrateSource
 import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.defaultShuffleSeed
+import com.tsf.music.feature.core.player.shuffledTracks
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
 import com.tsf.music.feature.core.ui.rememberMetaOverrides
@@ -72,6 +74,7 @@ fun PlaylistScreen(
     toast: ToastController? = null,
     env: PulsePlaybackEnv? = null,
     bookmarks: BookmarkService? = null,
+    shuffleSeed: (List<Track>) -> Int = { defaultShuffleSeed(it) },
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
@@ -301,7 +304,7 @@ fun PlaylistScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Brutal(
-                                onClick = { if (p.tracks.isNotEmpty()) onPlay(p.tracks.reversed(), 0) },
+                                onClick = { if (p.tracks.isNotEmpty()) onPlay(shuffledTracks(p.tracks, shuffleSeed(p.tracks)), 0) },
                                 enabled = p.tracks.isNotEmpty(),
                                 shadow = 0.dp,
                                 pressOffset = 1.dp,

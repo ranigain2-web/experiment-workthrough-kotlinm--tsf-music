@@ -62,7 +62,9 @@ import com.tsf.music.feature.core.contracts.PulsePlaybackEnv
 import com.tsf.music.feature.core.library.ArtistTimelineSpec
 import com.tsf.music.feature.core.library.groupTracksByDecade
 import com.tsf.music.feature.core.player.BookmarkService
+import com.tsf.music.feature.core.player.defaultShuffleSeed
 import com.tsf.music.feature.core.player.pickUnfavorited
+import com.tsf.music.feature.core.player.shuffledTracks
 import com.tsf.music.feature.core.theme.DynamicPalette
 import com.tsf.music.feature.core.theme.PaletteMath
 import com.tsf.music.feature.core.ui.SongRow
@@ -95,6 +97,7 @@ fun CollectionScreen(
     toast: ToastController? = null,
     env: PulsePlaybackEnv? = null,
     bookmarks: BookmarkService? = null,
+    shuffleSeed: (List<Track>) -> Int = { defaultShuffleSeed(it) },
 ) {
     val scope = rememberCoroutineScope()
     val toastController = toast ?: remember { ToastController() }
@@ -437,7 +440,7 @@ fun CollectionScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Brutal(
-                                onClick = { onPlay(list.reversed(), 0) },
+                                onClick = { onPlay(shuffledTracks(list, shuffleSeed(list)), 0) },
                                 shadow = 0.dp,
                                 pressOffset = 1.dp,
                                 modifier = Modifier
