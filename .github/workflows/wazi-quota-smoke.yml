@@ -1,0 +1,63 @@
+name: Wazi Quota Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      calls:
+        description: Baseline hammer call count (fresh runner IP quota)
+        required: false
+        default: 25
+        type: number
+      model:
+        description: Free model to hammer
+        required: false
+        default: opencode/deepseek-v4.1-flash-free#high
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  quota-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: wazi-quota-smoke
+      cancel-in-progress: false
+    steps:
+      - name: Checkout native integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: native-kotlin-compose
+          fetch-depth: 0
+
+      - name: Restore Wazi engine cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/opencode
+            ~/wazi
+          key: wazi-engine-3.0.0-v1
+
+      - name: Install Wazi Code engine (OpenCode v3 CLI + WARP egress)
+        run: bash .github/scripts/install_wazi_cli.sh
+
+      - name: Engine sanity (version + model catalog)
+        run: |
+          opencode --version
+          opencode models | grep -E 'deepseek-v4.1-flash-free|muse-ember'
+
+      - name: Quota hammer end-to-end (baseline, wall, rotation, kill)
+        env:
+          WAZI_SMOKE_CALLS: ${{ github.event.inputs.calls || '25' }}
+          WAZI_SMOKE_MODEL: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}
+        run: bash .github/scripts/wazi_quota_smoke.sh
+
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wazi-quota-smoke-${{ github.run_id }}
+          retention-days: 7
+          path: /tmp/wazi-smoke/
+          if-no-files-found: ignore

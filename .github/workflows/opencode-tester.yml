@@ -72,12 +72,16 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: Install OpenCode v2 CLI
-        run: |
-          curl -fsSL https://opencode.ai/v2/install | bash
-          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.opencode/bin/opencode" --version
+      - name: Restore Wazi engine cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/opencode
+            ~/wazi
+          key: wazi-engine-3.0.0-v1
+
+      - name: Install Wazi Code engine (OpenCode v3 CLI + WARP egress)
+        run: bash .github/scripts/install_wazi_cli.sh
 
       - name: Run read-only source audit and full gates
         env:
