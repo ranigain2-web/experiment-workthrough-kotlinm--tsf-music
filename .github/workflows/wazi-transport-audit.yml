@@ -1,0 +1,98 @@
+name: Wazi Transport Audit
+
+# Brutal end-to-end verification of EVERY egress method the Wazi Code app
+# uses, on the real repo:
+#   audit    — per-transport standalone proof (usque MASQUE, wgcf+wireproxy
+#              WireGuard incl. the app-exact vs corrected config, Psiphon,
+#              Tor): spawn + stable exit IP + a sandboxed `opencode run
+#              --standalone` FC_OK probe riding that transport.
+#   failover — sabotage test: hide usque (kill the MASQUE leg of the app's
+#              rotation ladder), burn the window, heal, and prove ANOTHER
+#              method takes the lead and the workload continues.
+#   marathon — long hammer through the RUNNING app with per-rotation
+#              transport evidence (which method carried each rotation).
+#   all      — audit -> failover -> marathon, in one run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Which battery to run
+        required: false
+        default: all
+        type: choice
+        options:
+          - audit
+          - failover
+          - marathon
+          - all
+      marathon_calls:
+        description: Marathon hammer size (marathon/all modes)
+        required: false
+        default: 300
+        type: number
+      max_burn_calls:
+        description: Failover burn bound (failover/all modes)
+        required: false
+        default: 200
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  transport-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: wazi-transport-audit
+      cancel-in-progress: false
+    steps:
+      - name: Checkout native integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: native-kotlin-compose
+          fetch-depth: 0
+
+      - name: Restore Wazi app cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/opencode
+            ~/wazi
+          key: wazi-app-3.0.0-v1
+
+      - name: Install Wazi Code app (engine + egress runtime)
+        run: bash .github/scripts/install_wazi_cli.sh
+
+      - name: Per-transport audit (MASQUE / WireGuard / Psiphon / Tor)
+        if: ${{ github.event.inputs.mode != 'failover' }}
+        run: bash .github/scripts/wazi_transport_audit.sh
+
+      - name: Start Wazi Code app (background service + egress gateway)
+        if: ${{ github.event.inputs.mode != 'audit' }}
+        run: bash .github/scripts/start_wazi_app.sh
+
+      - name: Failover proof (sabotage MASQUE -> another method leads)
+        if: ${{ github.event.inputs.mode == 'failover' || github.event.inputs.mode == 'all' }}
+        env:
+          WAZI_FAILOVER_MAX_CALLS: ${{ github.event.inputs.max_burn_calls || '200' }}
+        run: bash .github/scripts/wazi_transport_failover.sh
+
+      - name: Marathon hammer (per-rotation transport evidence)
+        if: ${{ github.event.inputs.mode == 'marathon' || github.event.inputs.mode == 'all' }}
+        env:
+          WAZI_SMOKE_CALLS: ${{ github.event.inputs.marathon_calls || '300' }}
+        run: bash .github/scripts/wazi_quota_smoke.sh
+
+      - name: Upload audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wazi-transport-audit-${{ github.run_id }}
+          retention-days: 7
+          path: |
+            /tmp/wazi-audit/
+            /tmp/wazi-failover/
+            /tmp/wazi-smoke/
+          if-no-files-found: ignore
