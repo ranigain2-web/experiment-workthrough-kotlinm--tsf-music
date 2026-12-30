@@ -1,15 +1,29 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-30T11:27:00Z (UTC)
+**Updated:** 2026-12-30T21:25:00Z (UTC)
 **Branch:** `lane/audio` (local commits only; no push performed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
 ## Current topology (verified UTC)
 
-- Local checkpoint base: `327eead` (`fix(audio): crossfade cancel volume, live smart volume, rescue lock, queue notifications`) on `lane/audio`.
-- Open `lane:audio` issues: **none** (gh issue list `--state open --label lane:audio` returned empty).
-- No `P0-blocker` / `P1-bug` lane-audio issues, and no `wip/lane-audio-*` remote branches to recover.
-- W5 scope (D1–D44 + A33) is already implemented/verified in tree; this session was a recon + issue-drain/health pass.
+- Local checkpoint: `0c84c23` (`fix(audio): harden D30 queue-persist cancel race`) on `lane/audio` (ahead of `origin/lane/audio@80a60a9` locally; no push).
+- Open `lane:audio` issues: **#112** (P0-blocker, "P0: audio lane fails integration gate") — infra (Maven Central 429 during CI dep resolution), not a lane-code defect; no in-lane fix possible.
+- No `wip/lane-audio-*` remote branches referenced by #112.
+- W5 scope (D1–D44 + A33) is already implemented/verified in tree; this session was a recon + P0 verification/comment pass (no code changes).
+
+## This checkpoint — P0 #112 infra-gate verification (2026-12-30 UTC, no code change)
+
+- **Open issue:** #112 (`P0-blocker`, `lane:audio`) "P0: audio lane fails integration gate".
+- **Triage/evidence:** root cause is CI infra (Maven Central HTTP 429 during dependency
+  resolution; "ANTI-CHEAT GATE FAILED: no JUnit test cases were found" was a downstream symptom
+  of build failure). Not a lane-code defect and not fixable inside `native/core/audio/`.
+- **WIP branch check:** no `wip/lane-audio-*` branch referenced by #112.
+- **Verification (this run, local `lane/audio@0c84c23`):**
+  - `cd native && ./gradlew :core:audio:testDebugUnitTest --quiet --console=plain` → EXIT 0.
+  - `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain` → EXIT 0 (run once, final gate).
+  - `python3 .github/scripts/verify_invariants.py` → 220/220 verified, 1193/1193 JUnit passed, 0 failed, 0 skipped, Anti-Cheat PASS.
+- **Action:** commented evidence on #112 (https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/issues/112#issuecomment-8235129046). Did **not** close (lane-branch rule; orchestrator/QA closes after verified merge on `native-kotlin-compose`).
+- **Code changes:** none.
 
 ## This checkpoint — D30 flaky-test root-cause fix (no open issue)
 
@@ -63,8 +77,8 @@
 
 ## Next bounded task
 
-1. **Runner/integration:** integrate this lane checkpoint; close any lane-audio issues only after
-   verification on `native-kotlin-compose` (none currently open).
+1. **Runner/integration:** retry integration gate for `lane/audio` when Maven Central is reachable;
+   verify on `native-kotlin-compose`, then close #112 with the verified merge SHA (do not close from lane branch).
 2. **Lane-side:** idle unless a new `lane:audio` P0/P1/P2 issue or a real parity regression appears;
    fix in-lane with red/green TDD, module + full gates, and verifier before committing.
 3. **Out-of-lane optional follow-up:** wire `AppPlaybackEnv.setSmartVolume` to the live audio
