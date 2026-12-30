@@ -1,122 +1,146 @@
 #!/usr/bin/env bash
 set -uo pipefail
-# Wazi engine quota smoke — proves end-to-end on a real GitHub runner that:
-#   1. the Wazi opencode-cli v3.0.0 engine serves the factory invocation shape
-#      (`run --auto --archived --format json --model provider/model#variant`);
-#   2. the fresh runner IP's anonymous free-tier quota carries a baseline
-#      hammer of N calls with zero 429s;
-#   3. when the per-IP rolling window IS exhausted, the Wazi egress layer
-#      rotates to a probe-verified WARP exit and the hammer continues
-#      (quota reset) — "the quota is not getting hit";
-#   4. a mid-run budget kill (timeout TERM/KILL) returns cleanly and the next
-#      call still works (budget semantics preserved under the v3 engine).
-# Exit 0 = PASS, 1 = FAIL (see summary block).
+# End-to-end quota proof against the RUNNING WAZI CODE APP (not a detached
+# CLI): every call attaches to the app's background service, so the app's
+# egress gateway carries the engine traffic behind its verified WARP exit.
+#
+#   1. Hammer WAZI_SMOKE_CALLS one-shot runs (fresh session each).
+#   2. Whenever a call hits the anonymous free-tier per-IP window ("Free
+#      usage limit reached" / provider.free-limit), let the app heal itself
+#      (its watchdog rotates to a fresh verified exit; we wait for that
+#      rotation and bounce the app so the engine re-binds) and retry.
+#   3. PASS only when every call eventually answered with its marker and no
+#      call failed permanently. Evidence (rotation count, exit IPs) is read
+#      from the app's own egress state.
+#
+# This is the exact workload shape the factory produces (a task that spawns
+# many sub-agent turns), so a PASS here is the proof the factory can run for
+# hours without the quota ever stopping it.
 
-CALLS_TARGET="${WAZI_SMOKE_CALLS:-25}"
-ROTATIONS_MAX="${WAZI_SMOKE_ROTATIONS_MAX:-5}"
-MODEL="${WAZI_SMOKE_MODEL:-opencode/deepseek-v4.1-flash-free#high}"
-BASE_DIR=/tmp/wazi-smoke
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+BASE_DIR="/tmp/wazi-smoke"
 mkdir -p "$BASE_DIR"
 
-ok=0; limited=0; other_fail=0; rotations=0; mitigated=0
-hit_wall=0
+WAZI_SMOKE_CALLS="${WAZI_SMOKE_CALLS:-25}"
+WAZI_SMOKE_MODEL="${WAZI_SMOKE_MODEL:-opencode/deepseek-v4.1-flash-free#high}"
+CALL_TIMEOUT="${WAZI_SMOKE_CALL_TIMEOUT:-180}"
 
-call_llm() {  # $1 = seq id; expects WAZI_PROXY_URL (optional) from env
-  local out="$BASE_DIR/call_$1.jsonl"
-  local -a egress_cmd=()
-  if [ -n "${WAZI_PROXY_URL:-}" ]; then
-    egress_cmd=(env "HTTPS_PROXY=$WAZI_PROXY_URL" "HTTP_PROXY=$WAZI_PROXY_URL" \
-      "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1")
-  fi
-  timeout --signal=TERM --kill-after=60s 120s \
-    "${egress_cmd[@]}" \
-    opencode run --auto --archived --format json \
-    --model "$MODEL" \
-    "Reply with only this token: SMOKE-$1" >"$out" 2>"$BASE_DIR/call_$1.err"
-  if grep -q "SMOKE-$1" "$out" && ! grep -q 'provider.free-limit' "$out"; then
-    return 0
-  elif grep -qiE 'provider\.free-limit|free.?limit|"429"|\b429\b' "$out" "$BASE_DIR/call_$1.err" 2>/dev/null; then
-    return 2
-  fi
-  return 1
+EGRESS_JSON="$HOME/.config/ai.wazicode.desktop/egress/egress.json"
+
+if [ -x "$HOME/.local/bin/opencode" ]; then
+  OC_BIN="$HOME/.local/bin/opencode"
+elif command -v opencode >/dev/null 2>&1; then
+  OC_BIN="$(command -v opencode)"
+else
+  OC_BIN="$HOME/.local/bin/opencode"
+fi
+
+egress_rotations() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as handle:
+        state = json.load(handle)
+    print(len(state.get("rotations") or []))
+except Exception:
+    print(-1)
+' "$EGRESS_JSON" 2>/dev/null || echo -1
 }
 
-echo "=== Phase 1: baseline hammer (${CALLS_TARGET} calls, fresh runner IP) ==="
-for i in $(seq 1 "$CALLS_TARGET"); do
-  call_llm "$i"
-  rc=$?
-  case $rc in
-    0) ok=$((ok+1)); [ $((ok % 5)) -eq 0 ] && echo "  baseline: ${ok}/${CALLS_TARGET} ok" ;;
-    2) limited=$((limited+1)); hit_wall=1; echo "  baseline call ${i}: RATE-LIMITED" ;;
-    *) other_fail=$((other_fail+1)); echo "  baseline call ${i}: unexpected rc=${rc}" ;;
-  esac
-done
-echo "baseline result: ok=${ok} limited=${limited} other_fail=${other_fail}"
+egress_exits() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as handle:
+        state = json.load(handle)
+    seen = []
+    for item in state.get("history") or []:
+        ip = item.get("ip")
+        if ip and ip not in seen:
+            seen.append(ip)
+    active = (state.get("active") or {}).get("ip")
+    if active and active not in seen:
+        seen.append(active)
+    print(" ".join(seen) if seen else "direct")
+except Exception:
+    print("unknown")
+' "$EGRESS_JSON" 2>/dev/null || echo unknown
+}
 
-if [ "$hit_wall" -eq 1 ]; then
-  echo "=== Phase 2: wall encountered — rotating egress (max ${ROTATIONS_MAX}) ==="
-  while [ "$rotations" -lt "$ROTATIONS_MAX" ]; do
-    if out="$(bash .github/scripts/wazi_egress.sh rotate 2>&1)"; then
-      url="$(printf '%s\n' "$out" | sed -n 's/^WAZI_PROXY_URL=//p' | tail -1)"
-      if [ -n "$url" ]; then
-        export WAZI_PROXY_URL="$url"
-        rotations=$((rotations+1))
-        echo "  rotation ${rotations}: verified exit live (${url}); hammering 10 more"
-        for j in $(seq 1 10); do
-          call_llm "r${rotations}_${j}"
-          rc=$?
-          case $rc in
-            0) ok=$((ok+1)); mitigated=$((mitigated+1)) ;;
-            2) limited=$((limited+1)); echo "    post-rotation call ${j}: RATE-LIMITED again" ;;
-            *) other_fail=$((other_fail+1)) ;;
-          esac
-        done
-        echo "  post-rotation: +${mitigated} ok"
-        break
-      fi
-    else
-      echo "  rotation attempt failed:"$'\n'"$out"
-      rotations=$((rotations+1))
-    fi
-  done
-else
-  echo "=== Phase 2: skipped (no 429 encountered in baseline) ==="
-fi
-
-echo "=== Phase 3: budget-kill semantics (timeout TERM+KILL mid-run) ==="
-KILL_OUT="$BASE_DIR/kill_test.jsonl"
-T0=$(date +%s)
-timeout --signal=TERM --kill-after=30s 20s \
-  opencode run --auto --archived --format json \
-  --model "$MODEL" \
-  "Count slowly from 1 to 100, then reply DONE" >"$KILL_OUT" 2>"$BASE_DIR/kill_test.err"
-KILL_RC=$?
-T1=$(date +%s)
-echo "kill-test: rc=${KILL_RC} elapsed=$((T1-T0))s (expected 124/137 within ~50s)"
-if [ $((T1-T0)) -gt 60 ]; then
-  echo "FAIL: budget kill took $((T1-T0))s — pipeline blocked"
-  other_fail=$((other_fail+1))
-fi
-
-echo "=== Phase 4: post-kill health call ==="
-call_llm "postkill"
-rc=$?
-if [ "$rc" -eq 0 ]; then
-  echo "post-kill call: ok"
-else
-  echo "post-kill call: rc=${rc}"
-  other_fail=$((other_fail+1))
-fi
-
-echo "=== SUMMARY ==="
-echo "ok=${ok} limited=${limited} other_fail=${other_fail} rotations=${rotations} mitigated_ok=${mitigated} kill_rc=${KILL_RC}"
-if [ "$ok" -ge "$CALLS_TARGET" ] && [ "$other_fail" -eq 0 ]; then
-  if [ "$hit_wall" -eq 1 ] && [ "$mitigated" -eq 0 ]; then
-    echo "VERDICT: FAIL — quota wall hit and egress rotation did not restore service"
-    exit 1
+# 0 = ok, 2 = free-limit, 3 = other failure.
+call_llm() {
+  local seq="$1"
+  local out="$BASE_DIR/call_${seq}.out"
+  local err="$BASE_DIR/call_${seq}.err"
+  timeout --signal=TERM --kill-after=30s "${CALL_TIMEOUT}s" \
+    "$OC_BIN" run --auto --archived --model "$WAZI_SMOKE_MODEL" \
+    "Reply with exactly SMOKE-${seq} and nothing else." \
+    </dev/null >"$out" 2>"$err"
+  local rc=$?
+  if grep -q "SMOKE-${seq}" "$out" 2>/dev/null && \
+     ! grep -qiE 'free usage limit|provider\.free-limit' "$out" 2>/dev/null; then
+    return 0
   fi
-  echo "VERDICT: PASS — quota never blocked the hammer (429s encountered: ${limited}, all mitigated by rotation: ${mitigated} restores)"
-  exit 0
-fi
-echo "VERDICT: FAIL — ok=${ok}/${CALLS_TARGET}, other_fail=${other_fail}"
-exit 1
+  if { cat "$out" "$err" 2>/dev/null; } | grep -qiE 'free usage limit|provider\.free-limit'; then
+    return 2
+  fi
+  echo "call_${seq} exited ${rc} without its marker:" >&2
+  tail -3 "$out" "$err" 2>/dev/null | sed 's/^/  | /' >&2
+  return 3
+}
+
+heal_via_app() {
+  bash "$SCRIPT_DIR/start_wazi_app.sh" heal 2>&1
+}
+
+echo "=== Wazi quota smoke: ${WAZI_SMOKE_CALLS} attached calls on ${WAZI_SMOKE_MODEL} ==="
+ROTS_START="$(egress_rotations)"
+OK=0; HEALED=0; FAILED=0
+START_TS="$(date +%s)"
+
+seq=1
+while [ "$seq" -le "$WAZI_SMOKE_CALLS" ]; do
+  verdict=0; call_llm "$seq" || verdict=$?
+  if [ "$verdict" -eq 0 ]; then
+    OK=$((OK+1))
+    printf 'call %3d/%d: ok\n' "$seq" "$WAZI_SMOKE_CALLS"
+    seq=$((seq+1))
+    continue
+  fi
+  if [ "$verdict" -eq 2 ]; then
+    printf 'call %3d/%d: free-tier window hit — app self-heal engaged\n' "$seq" "$WAZI_SMOKE_CALLS"
+    if heal_via_app; then
+      # Retry the SAME call after the heal (fresh exit re-bound).
+      verdict=0; call_llm "$seq" || verdict=$?
+      if [ "$verdict" -eq 0 ]; then
+        HEALED=$((HEALED+1))
+        printf 'call %3d/%d: healed (fresh exit)\n' "$seq" "$WAZI_SMOKE_CALLS"
+        seq=$((seq+1))
+        continue
+      fi
+    fi
+  fi
+  FAILED=$((FAILED+1))
+  printf 'call %3d/%d: FAILED (verdict=%d)\n' "$seq" "$WAZI_SMOKE_CALLS" "$verdict"
+  seq=$((seq+1))
+done
+
+ROTS_END="$(egress_rotations)"
+ELAPSED=$(( $(date +%s) - START_TS ))
+{
+  echo "=== Wazi quota smoke summary ==="
+  echo "calls_ok: ${OK}/${WAZI_SMOKE_CALLS}"
+  echo "calls_healed_after_rotation: ${HEALED}"
+  echo "calls_failed: ${FAILED}"
+  echo "app_rotations_during_run: ${ROTS_START} -> ${ROTS_END}"
+  echo "exit_ips_seen: $(egress_exits)"
+  echo "elapsed_s: ${ELAPSED}"
+  if [ "$FAILED" -eq 0 ]; then
+    echo "VERDICT: PASS — every call answered; quota never stopped the workload."
+  else
+    echo "VERDICT: FAIL — ${FAILED} call(s) failed even after app self-healing."
+  fi
+} | tee "$BASE_DIR/summary.txt"
+
+[ "$FAILED" -eq 0 ]

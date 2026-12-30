@@ -337,14 +337,15 @@ if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
     fi
   fi
 fi
-# 429 / provider.free-limit mid-run retry (<120s): the Wazi egress layer
-# first rotates the runner to a fresh, probe-verified WARP exit and retries
-# the SAME model through it (free-tier per-IP window reset — unlimited-quota
-# path). Only when that is unavailable do we fall through to the model
+# 429 / provider.free-limit mid-run retry (<120s): the Wazi app's egress
+# watchdog first rotates the engine behind a fresh probe-verified WARP exit
+# (per-IP free-tier window reset — the unlimited-quota path); we then bounce
+# the app so the engine re-binds through the new exit and retry the SAME
+# model. Only when that is unavailable do we fall through to the model
 # rotation below, exactly as before.
 if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
-  if factory_rotate_egress; then
-    echo "::notice::Retrying ${ACTIVE_MODEL} once through the fresh WARP exit."
+  if factory_wazi_app_heal; then
+    echo "::notice::Retrying ${ACTIVE_MODEL} after the app's egress self-heal."
     OPENCODE_STARTED="$(date +%s)"
     run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
     OC_RC=$?

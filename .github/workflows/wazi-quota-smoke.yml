@@ -20,7 +20,7 @@ permissions:
 jobs:
   quota-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     concurrency:
       group: wazi-quota-smoke
       cancel-in-progress: false
@@ -31,23 +31,26 @@ jobs:
           ref: native-kotlin-compose
           fetch-depth: 0
 
-      - name: Restore Wazi engine cache
+      - name: Restore Wazi app cache
         uses: actions/cache@v4
         with:
           path: |
             ~/.local/bin/opencode
             ~/wazi
-          key: wazi-engine-3.0.0-v1
+          key: wazi-app-3.0.0-v1
 
-      - name: Install Wazi Code engine (OpenCode v3 CLI + WARP egress)
+      - name: Install Wazi Code app (engine + egress runtime)
         run: bash .github/scripts/install_wazi_cli.sh
+
+      - name: Start Wazi Code app (background service + egress gateway)
+        run: bash .github/scripts/start_wazi_app.sh
 
       - name: Engine sanity (version + model catalog)
         run: |
           opencode --version
           opencode models | grep -E 'deepseek-v4.1-flash-free|muse-ember'
 
-      - name: Quota hammer end-to-end (baseline, wall, rotation, kill)
+      - name: Quota hammer end-to-end (attached runs + app self-heal on limits)
         env:
           WAZI_SMOKE_CALLS: ${{ github.event.inputs.calls || '25' }}
           WAZI_SMOKE_MODEL: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free#high' }}

@@ -109,12 +109,13 @@ OPENCODE_STARTED="$(date +%s)"
 )
 OC_RC=$?
 OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
-# Wazi egress rotation: on a free-tier 429, retry the same model through a
-# fresh probe-verified WARP exit (free-tier per-IP window reset) before the
-# model fallback below.
+# Wazi app egress self-heal: on a free-tier 429, wait for the app's own
+# rotation to a fresh verified WARP exit, bounce the app so the engine
+# re-binds through it, then retry the same model before the model fallback
+# below.
 if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
-  if factory_rotate_egress; then
-    echo "::notice::Retrying ${REQUESTED_MODEL} once through the fresh WARP exit."
+  if factory_wazi_app_heal; then
+    echo "::notice::Retrying ${REQUESTED_MODEL} after the app's egress self-heal."
     (
       cd "$AUDIT_DIR" || exit 2
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=/dev/null \
