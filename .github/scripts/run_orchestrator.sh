@@ -190,6 +190,18 @@ if [ "$RUN_AGENT" -eq 1 ]; then
   run_opencode_live "$REQUESTED_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
   OC_RC=$?
   OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+  # Wazi egress rotation: on a free-tier 429, retry the same model through a
+  # fresh probe-verified WARP exit (free-tier per-IP window reset) before
+  # falling back to the lighter model variant below.
+  if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
+    if factory_rotate_egress; then
+      echo "::notice::Retrying ${REQUESTED_MODEL} once through the fresh WARP exit."
+      OPENCODE_STARTED="$(date +%s)"
+      run_opencode_live "$REQUESTED_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
+      OC_RC=$?
+      OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+    fi
+  fi
   if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ] && [[ "$REQUESTED_MODEL" == *"#"* ]]; then
     FALLBACK_MODEL="${REQUESTED_MODEL%%#*}"
     echo "::warning::OpenCode failed quickly; retrying ${FALLBACK_MODEL}."

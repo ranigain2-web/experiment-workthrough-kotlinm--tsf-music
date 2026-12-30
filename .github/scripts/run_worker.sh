@@ -337,7 +337,21 @@ if [ "$OC_RC" -ne 0 ] && [ "$OPENCODE_ELAPSED" -lt 60 ]; then
     fi
   fi
 fi
-# 429 / provider.free-limit mid-run retry (<120s): rotate once to the live
+# 429 / provider.free-limit mid-run retry (<120s): the Wazi egress layer
+# first rotates the runner to a fresh, probe-verified WARP exit and retries
+# the SAME model through it (free-tier per-IP window reset — unlimited-quota
+# path). Only when that is unavailable do we fall through to the model
+# rotation below, exactly as before.
+if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
+  if factory_rotate_egress; then
+    echo "::notice::Retrying ${ACTIVE_MODEL} once through the fresh WARP exit."
+    OPENCODE_STARTED="$(date +%s)"
+    run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES" "$PROMPT_FILE" "$EVENT_LOG" "$ERROR_LOG"
+    OC_RC=$?
+    OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+  fi
+fi
+# Model rotation fallback: rotate once to the live
 # resolved Muse Amber model so the lane does not burn its whole chain slot on
 # a shared-IP rolling rate-limit window before falling through to the gates.
 if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then

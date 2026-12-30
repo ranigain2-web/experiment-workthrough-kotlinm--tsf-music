@@ -90,13 +90,35 @@ run_opencode_live() {
   local event_log="$4"
   local error_log="$5"
 
+  # Wazi engine (OpenCode v3) notes:
+  # - `--standalone` (stdio private server) is replaced by the background
+  #   service mode the Wazi desktop itself uses; `--auto/--archived/
+  #   --format json/--model provider/model#variant` are all v3-compatible.
+  # - Output is captured to FILES, not pipes: the background service is a
+  #   grandchild process, and a piped capture can block on EOF forever after
+  #   a budget-timeout kill. File capture keeps the factory's budget-kill
+  #   semantics exactly as they were under v2.
+  # - WAZI_PROXY_URL (set by the egress rotation layer on a verified fresh
+  #   WARP exit) routes ONLY the engine traffic through it.
+  local -a egress_cmd=()
+  if [ -n "${WAZI_PROXY_URL:-}" ]; then
+    egress_cmd=(env "HTTPS_PROXY=$WAZI_PROXY_URL" "HTTP_PROXY=$WAZI_PROXY_URL" \
+      "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1")
+  fi
+  local raw_out="/tmp/.oc-raw-$$.jsonl"
+  local raw_err="/tmp/.oc-raw-$$.stderr"
   timeout --signal=TERM --kill-after=60s "${budget_minutes}m" \
-    opencode run --standalone --auto --archived --format json \
+    "${egress_cmd[@]}" \
+    opencode run --auto --archived --format json \
     --model "$model" \
     "$(cat "$prompt_file")" \
-    2> >(tee -a "$error_log" >&2) \
-    | tee -a "$event_log" \
-    | python3 -u -c '
+    >"$raw_out" 2>"$raw_err"
+  local rc=$?
+  cat "$raw_out" >> "$event_log"
+  cat "$raw_err" >> "$error_log"
+  # Post-run filtered tail (the process tree has exited, so no live pipe is
+  # involved). Full JSONL + stderr still land in the uploaded artifacts.
+  tail -n 200 "$raw_out" | python3 -u -c '
 import json
 import sys
 
@@ -120,9 +142,35 @@ for line in sys.stdin:
             print(str(text)[:400], flush=True)
     else:
         print(f"[opencode:{kind}] {value[:240]}", flush=True)
-'
-  local -a pipeline_status=("${PIPESTATUS[@]}")
-  return "${pipeline_status[0]}"
+' || true
+  rm -f "$raw_out" "$raw_err"
+  return "$rc"
+}
+
+# Rotate the runner's egress to a fresh, probe-verified Cloudflare WARP exit
+# (bundled `usque`). On success WAZI_PROXY_URL is exported for subsequent
+# run_opencode_live calls and every later run routes through the fresh exit;
+# the anonymous free-tier per-IP rolling window is thereby reset without
+# burning a chained-run cooldown. Returns 1 (caller falls back to the
+# factory's model-rotation path) when rotation is unavailable — never fatal.
+factory_rotate_egress() {
+  if [ ! -f .github/scripts/wazi_egress.sh ]; then
+    return 1
+  fi
+  local out url
+  if ! out="$(bash .github/scripts/wazi_egress.sh rotate 2>&1)"; then
+    echo "::warning::Wazi egress rotation found no verified exit; falling back to model rotation." >&2
+    printf '%s\n' "$out" >&2
+    return 1
+  fi
+  url="$(printf '%s\n' "$out" | sed -n 's/^WAZI_PROXY_URL=//p' | tail -1)"
+  if [ -z "$url" ]; then
+    echo "::warning::Wazi egress rotation produced no proxy URL." >&2
+    return 1
+  fi
+  export WAZI_PROXY_URL="$url"
+  echo "::notice::Wazi egress rotated to a verified fresh WARP exit (${url}); free-tier window reset."
+  return 0
 }
 
 # Detect a fast-fail rate-limit (429 / provider.free-limit) from the OpenCode

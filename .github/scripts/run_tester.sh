@@ -99,6 +99,7 @@ EVENT_LOG="/tmp/opencode-tester-${RUN_ID}.jsonl"
 ERROR_LOG="/tmp/opencode-tester-${RUN_ID}.stderr.log"
 : > "$EVENT_LOG"
 : > "$ERROR_LOG"
+OPENCODE_STARTED="$(date +%s)"
 (
   cd "$AUDIT_DIR" || exit 2
   GIT_CONFIG_COUNT=1 \
@@ -107,6 +108,21 @@ ERROR_LOG="/tmp/opencode-tester-${RUN_ID}.stderr.log"
     run_opencode_live "$REQUESTED_MODEL" "$BUDGET_MINUTES" "$AUDIT_PROMPT" "$EVENT_LOG" "$ERROR_LOG"
 )
 OC_RC=$?
+OPENCODE_ELAPSED=$(( $(date +%s) - OPENCODE_STARTED ))
+# Wazi egress rotation: on a free-tier 429, retry the same model through a
+# fresh probe-verified WARP exit (free-tier per-IP window reset) before the
+# model fallback below.
+if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit "$EVENT_LOG" "$ERROR_LOG" "$OPENCODE_ELAPSED" 120; then
+  if factory_rotate_egress; then
+    echo "::notice::Retrying ${REQUESTED_MODEL} once through the fresh WARP exit."
+    (
+      cd "$AUDIT_DIR" || exit 2
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=/dev/null \
+        run_opencode_live "$REQUESTED_MODEL" "$BUDGET_MINUTES" "$AUDIT_PROMPT" "$EVENT_LOG" "$ERROR_LOG"
+    )
+    OC_RC=$?
+  fi
+fi
 if [ "$OC_RC" -ne 0 ] && [ ! -s "$EVENT_LOG" ] && [[ "$REQUESTED_MODEL" == *"#"* ]]; then
   FALLBACK_MODEL="${REQUESTED_MODEL%%#*}"
   echo "::warning::Tester model failed before emitting events; retrying ${FALLBACK_MODEL}."

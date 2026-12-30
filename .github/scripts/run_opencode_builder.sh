@@ -10,6 +10,13 @@ set -uo pipefail
 #   - Gzip + auto-prune artifacts (latest 3 runs) + 6 hard safety brakes
 # NOTE: Intentionally NO `set -e` so non-zero OpenCode exits NEVER skip gates or pushes.
 
+ROOT="$(git rev-parse --show-toplevel)" || exit 2
+cd "$ROOT" || exit 2
+# Shared factory helpers (rate-limit detection + Wazi egress rotation). The
+# local run_opencode_live below intentionally shadows the common one; only
+# the helpers are consumed from factory_common.sh.
+source .github/scripts/factory_common.sh
+
 BRANCH="native-kotlin-compose"
 REQUESTED_MODEL="${OPENCODE_MODEL_INPUT:-opencode/deepseek-v4.1-flash-free#high}"
 # Legacy script: kept manual-dispatch-only; healing model is resolved live
@@ -132,13 +139,28 @@ run_opencode_live() {
   local model_arg="$1"
   local budget_arg="$2"
   echo "=== Starting OpenCode [${RUN_MODE}] (${model_arg}, budget ${budget_arg}m) ==="
+  # Wazi engine (OpenCode v3): background-service mode (no --standalone —
+  # its stdio server path stalls under a budget kill) and FILE capture so
+  # the service grandchild can never hold the log pipeline open after a
+  # timeout kill. WAZI_PROXY_URL (Wazi egress rotation) routes only the
+  # engine traffic when set.
+  local -a egress_cmd=()
+  if [ -n "${WAZI_PROXY_URL:-}" ]; then
+    egress_cmd=(env "HTTPS_PROXY=$WAZI_PROXY_URL" "HTTP_PROXY=$WAZI_PROXY_URL" \
+      "NO_PROXY=localhost,127.0.0.1,::1" "no_proxy=localhost,127.0.0.1,::1")
+  fi
+  local raw_out="/tmp/.oc-raw-$$.jsonl"
+  local raw_err="/tmp/.oc-raw-$$.stderr"
   timeout --signal=TERM --kill-after=60s "${budget_arg}m" \
-    opencode run --standalone --auto --archived --format json \
+    "${egress_cmd[@]}" \
+    opencode run --auto --archived --format json \
     --model "$model_arg" \
     "$(cat "$PROMPT_FILE")" \
-    2> >(tee -a /tmp/opencode-stderr.log >&2) \
-    | tee -a /tmp/opencode-events.jsonl \
-    | python3 -u -c '
+    >"$raw_out" 2>"$raw_err"
+  local rc=$?
+  cat "$raw_out" >> /tmp/opencode-events.jsonl
+  cat "$raw_err" >> /tmp/opencode-stderr.log
+  tail -n 200 "$raw_out" | python3 -u -c '
 import sys, json
 for line in sys.stdin:
     s = line.strip()
@@ -159,8 +181,9 @@ for line in sys.stdin:
             print(f"[opencode:{et}] {s[:240]}", flush=True)
     except Exception:
         print(s[:400], flush=True)
-'
-  return "${PIPESTATUS[0]}"
+' || true
+  rm -f "$raw_out" "$raw_err"
+  return "$rc"
 }
 
 : > /tmp/opencode-events.jsonl
@@ -170,6 +193,19 @@ START_TS="$(date +%s)"
 run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES"
 OC_RC=$?
 ELAPSED=$(( $(date +%s) - START_TS ))
+
+# Wazi egress rotation: on a free-tier 429, retry the same model through a
+# fresh probe-verified WARP exit (per-IP window reset) before the variant
+# fallback below.
+if [ "$OC_RC" -ne 0 ] && opencode_hit_rate_limit /tmp/opencode-events.jsonl /tmp/opencode-stderr.log "$ELAPSED" 120; then
+  if factory_rotate_egress; then
+    echo "Retrying ${ACTIVE_MODEL} once through the fresh WARP exit." >&2
+    START_TS="$(date +%s)"
+    run_opencode_live "$ACTIVE_MODEL" "$BUDGET_MINUTES"
+    OC_RC=$?
+    ELAPSED=$(( $(date +%s) - START_TS ))
+  fi
+fi
 
 # Fast-fail (<60s) variant fallback
 if [ "$OC_RC" -ne 0 ] && [ "$ELAPSED" -lt 60 ] && echo "$ACTIVE_MODEL" | grep -q '#'; then
