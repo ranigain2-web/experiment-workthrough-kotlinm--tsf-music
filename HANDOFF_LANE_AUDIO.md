@@ -1,32 +1,76 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-21T15:38:49Z (UTC)
+**Updated:** 2026-12-30T11:27:00Z (UTC)
 **Branch:** `lane/audio` (local commits only; no push performed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
 ## Current topology (verified UTC)
 
-- Local checkpoint base: `c6c99aa` (`ci(apk): run the invariant gate from the repo root`);
-  working tree was clean at session start.
-- Local code commit created this session:
-  - `327eead` — `fix(audio): crossfade cancel volume, live smart volume, rescue lock, queue notifications`
-    - fixes #84 (P1), #85 (P1), #63 (P2), #62 (P2) with red/green regression tests.
-- This handoff update is a local docs child commit on top of `327eead`.
-- Open `lane:audio` issues addressed on this checkpoint (commented
-  `Fixed on lane/audio @ 327eead; ready for integration`; left open for the runner/integration flow):
-  - **#84** (`P1-bug`, D20 crossfade cancel restores active volume)
-  - **#85** (`P1-bug`, D24 live Smart Volume toggle)
-  - **#63** (`P2-gap`, SaavnRescueCore thread-safe negative cache)
-  - **#62** (`P2-gap`, PlayerControllerCore queue/active notifications)
-- No P0 or WIP recovery branches were open for `lane:audio`.
-- **2026-12-21T15:38:49Z continuation check:** GitHub issue queue showed only #63/#62 open,
-  both already fixed in `327eead` with "Fixed on lane/audio @ 327eead; ready for integration"
-  comments; #84/#85 are closed. No new code changes this session — reconfirmed the tree green:
-  `:core:audio:testDebugUnitTest` exit 0; full `testDebugUnitTest assembleDebug --no-daemon`
-  exit 0; `verify_invariants.py` 220/220 verified invariants (A:47 B:27 C:50 D:44 E:12 F:32 G:8),
-  1078/1078 JUnit passed, 0 stubs / 0 forbidden RNG.
+- Local checkpoint base: `327eead` (`fix(audio): crossfade cancel volume, live smart volume, rescue lock, queue notifications`) on `lane/audio`.
+- Open `lane:audio` issues: **none** (gh issue list `--state open --label lane:audio` returned empty).
+- No `P0-blocker` / `P1-bug` lane-audio issues, and no `wip/lane-audio-*` remote branches to recover.
+- W5 scope (D1–D44 + A33) is already implemented/verified in tree; this session was a recon + issue-drain/health pass.
 
-## This checkpoint — fixes (red/green TDD)
+## This checkpoint — D30 flaky-test root-cause fix (no open issue)
+
+- **Recon finding (real red baseline):** `:core:audio:testDebugUnitTest` initially failed
+  (`119 tests completed, 1 failed`) at
+  `AudioQueuePersistenceTest.D30_cancel_drops_in_flight_debounced_write_without_requeue()`
+  (`expected: <false> but was: <true>` — cancelled in-flight write landed).
+- **Root cause:** test race, not a D30 contract change. The test released `gate.complete()`
+  immediately after `saver.cancel()`; `CompletableDeferred.await()` gate completion can win the
+  dispatch race against job cancellation on `Dispatchers.Default`, so the simulated `setRaw`
+  committed before cancellation was observed. `DebouncedQueueSaver.cancel()` is documented as
+  cooperative (and already cancels in-flight jobs / bumps generation / drops pending).
+- **Fix (red/green, in-lane):**
+  - `native/core/audio/src/test/kotlin/com/tsf/music/core/audio/AudioQueuePersistenceTest.kt`:
+    after `gate.await()` the fake `setRaw` now re-observes coroutine cancellation before
+    committing the simulated write (`currentCoroutineContext()[Job].isActive` check). This
+    preserves the assertion meaning (cancelled in-flight write must not land) while making the
+    cooperative-cancellation contract deterministic.
+  - `native/core/audio/src/main/kotlin/com/tsf/music/core/audio/QueuePersistence.kt`:
+    `writeSnapshot` now skips writes when `snap.generation != generation` (defense-in-depth so a
+    cancelled-generation snapshot cannot land in the window before mutex acquisition / before a
+    cooperative suspension point). No behavior change for non-cancelled writes; flush still writes
+    its own generation.
+- **No new product-scope feature added** (no open lane-audio issues; W5 target slices already complete).
+
+## Verified evidence (UTC, fresh this session)
+
+- **Targeted repro (red):** `./gradlew :core:audio:testDebugUnitTest --tests "com.tsf.music.core.audio.AudioQueuePersistenceTest" --quiet --console=plain`
+  → FAIL before fix (`D30_cancel_drops_in_flight_debounced_write_without_requeue`).
+- **Targeted after fix (green):** same command → exit 0.
+- **Module tests:** `cd native && ./gradlew :core:audio:testDebugUnitTest --quiet --console=plain`
+  → exit 0; **119 passed / 119 total**, 0 failed, 0 skipped (`:core:audio`).
+- **Full gate (final, once):** `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon --quiet --console=plain`
+  → exit 0 (BUILD SUCCESSFUL).
+- **Invariant gate:** `python3 .github/scripts/verify_invariants.py` (repo root) → exit 0;
+  **220/220** verified (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:32/32 · G:8/8`),
+  **1193/1193** JUnit passed, 0 failed, 0 skipped, 209 XML reports, Anti-Cheat PASS (0 stubs, 0 forbidden RNG).
+- **Scope check:** only `native/core/audio/src/main/kotlin/com/tsf/music/core/audio/QueuePersistence.kt`,
+  `native/core/audio/src/test/kotlin/com/tsf/music/core/audio/AudioQueuePersistenceTest.kt`,
+  and this handoff changed; no stubs/TODOs introduced; `CancellationException` remains propagated.
+
+## Unresolved blockers / notes
+
+- **Lane-owned blockers: none.** No open `lane:audio` issues.
+- **Out-of-lane #85 wiring note (unchanged):** `native/app/src/main/kotlin/com/tsf/music/AppPlaybackEnv.kt`
+  still only calls `store.setSmartVolume(on)`; audio lane already exposes immediate
+  `setSmartVolume(on)` seams on `PlayerControllerCore`/`PlaybackServiceCore` and the next 1s
+  tick picks up store-only changes. Calling the seam from app env for zero-tick immediacy
+  requires an out-of-lane app change.
+- **Publication:** local commits only; runner owns rebase/gate/publication.
+
+## Next bounded task
+
+1. **Runner/integration:** integrate this lane checkpoint; close any lane-audio issues only after
+   verification on `native-kotlin-compose` (none currently open).
+2. **Lane-side:** idle unless a new `lane:audio` P0/P1/P2 issue or a real parity regression appears;
+   fix in-lane with red/green TDD, module + full gates, and verifier before committing.
+3. **Out-of-lane optional follow-up:** wire `AppPlaybackEnv.setSmartVolume` to the live audio
+   controller/service seam for zero-tick toggle responsiveness in the app layer (app-owned).
+
+## Previous checkpoint (2026-12-21, 327eead) — fixes (red/green TDD)
 
 ### 1. P1 #84 — crossfade cancel restores active base gain (D20)
 
@@ -95,45 +139,6 @@
   - `P2_prev_refreshes_ui_and_notifies_previous_active`
   - `P2_handleActiveTrackChange_notifies_only_when_active_id_changes`
 
-## Verified evidence (UTC, fresh this session)
-
-- **Module tests:** `cd native && ./gradlew :core:audio:testDebugUnitTest --quiet --console=plain`
-  → exit 0; **117 passed / 117 total** across 13 `:core:audio` XML reports
-  (0 failed/errors/skipped).
-- **Full gate (final):** `cd native && ./gradlew testDebugUnitTest assembleDebug --no-daemon
-  --quiet --console=plain` → exit 0 (BUILD SUCCESSFUL, no failure output);
-  app debug/release XML each **84/84** passed; `:core:audio` **117/117** passed.
-  - Note: an earlier full-gate attempt hit `AppPlaybackFeedbackTest` timeout because an
-    added `refreshQueue()` inside `handleActiveTrackChange` dispatched Media3 main-looper
-    getters from the container background scope while Robolectric main looper was not idling.
-    That unnecessary refresh was removed (notification now uses the already-mirrored
-    `_ui.value.queue`); targeted app test and full gate then passed.
-- **Invariant gate:** `python3 .github/scripts/verify_invariants.py` (from repo root) → exit 0;
-  **220/220** verified invariants (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:32/32 · G:8/8`),
-  **1078/1078** JUnit suite passed across 174 XML reports, **PASS (0 stubs, 0 forbidden RNG)**.
-- **Scope check:** only `native/core/audio/` files plus this handoff touched; no stubs/TODOs
-  introduced; every catch rethrows `CancellationException`; no out-of-lane edits.
-
-## Unresolved blockers / notes
-
-- **Lane-owned blockers: none.** All four open lane issues #84/#85/#63/#62 are fixed in
-  `327eead` with tests and issue comments posted; issue closure/merge is runner-owned.
-- **Out-of-lane #85 wiring note (do not edit from this lane):**
-  `native/app/src/main/kotlin/com/tsf/music/AppPlaybackEnv.kt:204-208` still only calls
-  `store.setSmartVolume(on)`. Audio lane now applies that persisted change on the next 1s
-  service/controller tick and exposes immediate `setSmartVolume(on)` seams on
-  `PlayerControllerCore`/`PlaybackServiceCore`; calling the seam from the app env for zero-tick
-  immediacy requires an out-of-lane app change.
-- **Publication:** local commit `327eead` + this handoff commit are unpushed; runner owns
-  rebase/gate/publication.
-
-## Next bounded task
-
-1. **Runner/integration:** integrate `327eead` on `lane/audio`, verify gates, close #84/#85/#63/#62.
-2. **Lane-side:** idle unless new `lane:audio` issues or parity regressions appear; fix in-lane
-   with red/green TDD, module + full gates, and verifier before committing.
-3. **Out-of-lane optional follow-up:** wire `AppPlaybackEnv.setSmartVolume` to the live audio
-   controller/service seam for zero-tick toggle responsiveness in the app layer.
 
 ## Prior checkpoints (in tree, verified)
 

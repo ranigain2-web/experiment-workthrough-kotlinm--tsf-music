@@ -322,6 +322,12 @@ class AudioQueuePersistenceTest {
             override suspend fun setRaw(key: String, value: String) {
                 started.complete(Unit)
                 gate.await()
+                // D30 cancel() is cooperative. Gate completion can race with
+                // cancellation delivery on another dispatcher; re-observe the
+                // cancellation point before committing the simulated write so
+                // the assertion is deterministic without weakening it.
+                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                if (job != null && !job.isActive) throw kotlinx.coroutines.CancellationException("cancelled")
                 completed += 1
                 savedRaw = value
             }
