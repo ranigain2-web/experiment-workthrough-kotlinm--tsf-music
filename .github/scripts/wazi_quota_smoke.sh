@@ -68,6 +68,33 @@ except Exception:
 ' "$EGRESS_JSON" 2>/dev/null || echo unknown
 }
 
+# Per-rotation evidence: every history entry the app wrote carries the
+# transport that was promoted + its exit IP — print "transport:ip" pairs so
+# the smoke proves WHICH method carried the workload through each rotation.
+egress_transport_history() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as handle:
+        state = json.load(handle)
+    pairs = []
+    for item in state.get("history") or []:
+        transport = item.get("transport") or "?"
+        ip = item.get("ip") or "?"
+        pair = "%s:%s" % (transport, ip)
+        if pair not in pairs:
+            pairs.append(pair)
+    active = state.get("active") or {}
+    if active.get("transport"):
+        pair = "*%s:%s" % (active.get("transport"), active.get("ip") or "?")
+        if pair not in pairs:
+            pairs.append(pair)
+    print(" | ".join(pairs) if pairs else "none")
+except Exception as exc:
+    print("unreadable: %s" % exc)
+' "$EGRESS_JSON" 2>/dev/null || echo unknown
+}
+
 # 0 = ok, 2 = free-limit, 3 = other failure.
 call_llm() {
   local seq="$1"
@@ -135,6 +162,7 @@ ELAPSED=$(( $(date +%s) - START_TS ))
   echo "calls_failed: ${FAILED}"
   echo "app_rotations_during_run: ${ROTS_START} -> ${ROTS_END}"
   echo "exit_ips_seen: $(egress_exits)"
+  echo "transport_history: $(egress_transport_history)"
   echo "elapsed_s: ${ELAPSED}"
   if [ "$FAILED" -eq 0 ]; then
     echo "VERDICT: PASS — every call answered; quota never stopped the workload."
