@@ -1,15 +1,25 @@
 # HANDOFF — lane/audio (Wave 5)
 
-**Updated:** 2026-12-30T21:47:56Z (UTC)
+**Updated:** 2026-12-30T22:08:00Z (UTC)
 **Branch:** `lane/audio` (local commits only; no push performed)
 **Allowed paths:** `native/core/audio/` and this handoff only.
 
 ## Current topology (verified UTC)
 
-- Local checkpoint: `0c84c23` (`fix(audio): harden D30 queue-persist cancel race`) on `lane/audio` (ahead of `origin/lane/audio@80a60a9` locally; no push).
+- Local HEAD: `c52a10a` (`docs(audio): re-verify P0 #112 infra gate (no code change)`) on `lane/audio` (ahead of `origin/lane/audio@80a60a9` locally; no push).
 - Open `lane:audio` issues: **#112** (P0-blocker, "P0: audio lane fails integration gate") — infra (Maven Central 429 during CI dep resolution), not a lane-code defect; no in-lane fix possible.
-- No `wip/lane-audio-*` remote branches referenced by #112.
-- W5 scope (D1–D44 + A33) is already implemented/verified in tree; this session was a recon + P0 verification/comment pass (no code changes).
+- No `wip/lane-audio-*` remote branches referenced by #112. No P1/P2 lane:audio issues open.
+- W5 scope (D1–D44 + A33) complete/verified in tree; no new lane-code work needed.
+
+## This checkpoint — recon + P0 #112 verification (2026-12-30T22:08:00Z UTC, no code change)
+
+- **Recon:** read `HANDOFF_LANE_AUDIO.md`, `WHATS_NOT_BUILT.md`, `docs/native-port/INVARIANTS.md` (D1–D44), git log/stat, full `native/core/audio/` source+test inventory (22 main Kotlin files + 14 test classes + `yt_po_page_engine.js`), and open lane issues (`gh issue list --state open --label "lane:audio"` → only #112). No `wip/lane-audio-*` branches. No TODO/FIXME/NotImplementedError in `native/core/audio/src/main/`. Working tree clean.
+- **Issue #112 (P0-blocker, infra):** root cause is Maven Central HTTP 429 during CI dependency resolution (build failed before JUnit ran; "no JUnit test cases found" is downstream). Not fixable inside allowed paths. Did **not** close (lane-branch rule). Posted factual evidence comment: https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/issues/112#issuecomment-8236157423.
+- **Verification (this run, local `lane/audio@c52a10a`, no code changes):**
+  - `cd native && ./gradlew :core:audio:testDebugUnitTest --quiet --console=plain` → EXIT 0. **119/119 passed, 0 failed, 0 skipped** (14 suites: AudioCancellationTest 22, AudioCinemaHapticsTest 4, AudioControllerTest 33, AudioGainVolumeTest 12, AudioMedia3EngineTest 2, AudioPrewarmTest 8, AudioQueueOptimizerTest 4, AudioQueuePersistenceTest 11, AudioServiceTest 8, AudioSingalongTest 3, AudioTimersTest 3, AudioVisualizerFftTest 4, HiddenPoWebViewHostTest 4, Media3CrossfadeCancelTest 1).
+  - `python3 .github/scripts/verify_invariants.py` → **220/220 verified** (`A:47/47 · B:27/27 · C:50/50 · D:44/44 · E:12/12 · F:32/32 · G:8/8`), **1193/1193** JUnit passed, 0 failed, 0 skipped, 209 XML reports, Anti-Cheat PASS (0 stubs, 0 forbidden RNG).
+  - Full `testDebugUnitTest assembleDebug` **not run this session** (no code change; same commit previously green per handoff; #112 demonstrates full-gate Maven 429 infra flake risk; would be redundant/confounding). Module + invariants gates are green.
+- **Code changes:** none. No commit made.
 
 ## This checkpoint — P0 #112 infra-gate re-verification (2026-12-30T21:47:56Z UTC, no code change)
 
