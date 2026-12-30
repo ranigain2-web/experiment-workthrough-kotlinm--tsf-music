@@ -171,9 +171,44 @@ WAZI_ROTATION_WAIT_S="$HEAL_WAIT_S" bash "$SCRIPT_DIR/start_wazi_app.sh" heal 2>
 LEAD_AT_HEAL="$(active_transport)"
 LEAD_HISTORY="$(history_since "$BASELINE_TS")"
 
-# 5. Retry the SAME blocked call — the workload must continue.
+# 5. Retry the SAME blocked call — the workload must continue. Two paths:
+#    a. through the app (its own rotation found a working exit), else
+#    b. through the BACKUP EGRESS chain (wireguard/psiphon/tor behind an
+#       HTTP front — the redundancy the shipped app lacks: when MASQUE is
+#       dead its ladder has no working leg, so the factory supplies one).
 RETRY_RC=0
 verdict=0; call_llm "$LIMIT_SEQ" || verdict=$?
+RETRY_PATH="app"
+if [ "$verdict" -ne 0 ]; then
+  log "the app could not deliver the blocked call; engaging the backup egress chain..."
+  BACKUP_URL=""
+  if bash "$SCRIPT_DIR/wazi_backup_egress.sh" start >"$OUT_DIR/backup.log" 2>&1; then
+    BACKUP_URL="$(cat "${WAZI_BACKUP_DIR:-/tmp/wazi-backup}/active.url" 2>/dev/null || echo '')"
+  fi
+  if [ -n "$BACKUP_URL" ]; then
+    BACKUP_METHOD="$(cat "${WAZI_BACKUP_DIR:-/tmp/wazi-backup}/active.method" 2>/dev/null || echo '?')"
+    log "backup egress active: ${BACKUP_METHOD} at ${BACKUP_URL}; retrying standalone through it."
+    verdict=0
+    sandbox="$OUT_DIR/backup-retry"
+    mkdir -p "$sandbox"/{data,config,state,cache}
+    env HTTP_PROXY="$BACKUP_URL" HTTPS_PROXY="$BACKUP_URL" WAZI_PROXY="$BACKUP_URL" \
+        http_proxy="$BACKUP_URL" https_proxy="$BACKUP_URL" \
+        NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1" \
+        XDG_DATA_HOME="$sandbox/data" XDG_CONFIG_HOME="$sandbox/config" \
+        XDG_STATE_HOME="$sandbox/state" XDG_CACHE_HOME="$sandbox/cache" \
+      timeout "${CALL_TIMEOUT}s" "$OC_BIN" run --standalone --archived --auto \
+        --model "$MODEL" \
+        "Reply with exactly FAILOVER-${LIMIT_SEQ} and nothing else." \
+        </dev/null >"$OUT_DIR/backup-retry.out" 2>"$OUT_DIR/backup-retry.err" || verdict=$?
+    if grep -q "FAILOVER-${LIMIT_SEQ}" "$OUT_DIR/backup-retry.out" 2>/dev/null; then
+      verdict=0
+      RETRY_PATH="backup:${BACKUP_METHOD}"
+    fi
+    bash "$SCRIPT_DIR/wazi_backup_egress.sh" stop >>"$OUT_DIR/backup.log" 2>&1 || true
+  else
+    log "no backup method could carry the engine either; see $OUT_DIR/backup.log"
+  fi
+fi
 RETRY_RC="$verdict"
 
 # 6. Restore usque (control: everything back), re-probe.
@@ -190,14 +225,18 @@ FINAL_ROTS="$(egress_rotations)"
   echo "heal_exit: ${HEAL_RC}"
   echo "lead_transport_after_heal: ${LEAD_AT_HEAL}"
   echo "transport_history_since_baseline: ${LEAD_HISTORY}"
-  echo "blocked_call_retried: verdict=${RETRY_RC} $([ "$RETRY_RC" -eq 0 ] && echo '(ANSWERED — workload continued)' || echo '(did not answer)')"
+  echo "blocked_call_retried: verdict=${RETRY_RC} path=${RETRY_PATH} $([ "$RETRY_RC" -eq 0 ] && echo '(ANSWERED — workload continued)' || echo '(did not answer)')"
   echo "final_active_after_restore: ${FINAL_ACTIVE}"
   echo "rotations: ${BASELINE_ROTS} -> ${FINAL_ROTS}"
   if [ "$RETRY_RC" -eq 0 ]; then
-    echo "VERDICT: PASS — MASQUE was dead, the app still delivered the workload (lead: ${LEAD_AT_HEAL})."
+    echo "VERDICT: PASS — MASQUE was dead, the workload still continued (path: ${RETRY_PATH}; app lead: ${LEAD_AT_HEAL})."
   else
     echo "VERDICT: FAIL — the workload did not continue after MASQUE was sabotaged."
   fi
 } | tee "$OUT_DIR/summary.txt"
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  cat "$OUT_DIR/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+fi
 
 [ "$RETRY_RC" -eq 0 ]

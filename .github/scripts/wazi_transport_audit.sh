@@ -8,14 +8,18 @@ set -uo pipefail
 #   masque    usque register --accept-tos --config <cfg>
 #             usque l4-http-proxy --config <cfg> --bind 127.0.0.1
 #                 --port <port> --username wazi --password wazi
+#             (an HTTP proxy — the one transport the engine can ride natively)
 #   wireguard wgcf --config <acct.toml> register --accept-tos
 #             wgcf --config <acct.toml> generate -p <profile.conf>
 #             wireproxy -c <wireproxy.conf>
-#             (TWO variants: the app-exact config template as shipped, and a
-#              corrected [Socks5] variant — see AUDIT findings)
+#             (TWO variants: the app-exact config template as shipped —
+#              wireproxy rejects it — and a corrected [Socks5] form; the
+#              engine rides the corrected one behind the HTTP->SOCKS5 bridge
+#              because the engine rejects socks5:// proxy URLs)
 #   psiphon   psiphon-tunnel-core -config <conf> -serverList server-list.dat
-#                 -dataRootDirectory <dir>   (local SOCKS proxy)
+#                 -dataRootDirectory <dir>   (local SOCKS + HTTP proxies)
 #   tor       tor --SocksPort 127.0.0.1:<port> --DataDirectory <dir>
+#             (bundled tor needs LD_LIBRARY_PATH for its bundled libevent)
 #
 # Per transport the audit proves, end to end:
 #   1. spawn      the transport process starts and listens,
@@ -47,6 +51,7 @@ AUDIT_DIR="${WAZI_AUDIT_ARTIFACT_DIR:-/tmp/wazi-audit}"
 PROBE_MODEL="${WAZI_AUDIT_PROBE_MODEL:-opencode/deepseek-v4.1-flash-free}"
 TRACE_WAIT_S="${WAZI_AUDIT_TRACE_WAIT_S:-45}"
 PROBE_S="${WAZI_AUDIT_PROBE_S:-90}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ -x "$HOME/.local/bin/opencode" ]; then
   OC_BIN="$HOME/.local/bin/opencode"
@@ -62,7 +67,6 @@ log() { echo "[audit] $*"; }
 
 # --- helpers ------------------------------------------------------------------
 
-# Free loopback port from a start port (mirrors the app's own td() scan).
 free_port() {
   python3 - "$1" <<'PY'
 import socket
@@ -81,14 +85,12 @@ print(start)
 PY
 }
 
-# trace through a proxy: $1 = curl -x proxy URL, rest = curl flags
 trace_once() {
   local proxy_url="$1"
   curl -s --max-time 12 -x "$proxy_url" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null \
     | grep -E '^(ip|warp|colo)=' | sort
 }
 
-# Wait until the transport's exit answers traces (bounded).
 wait_for_trace() {
   local proxy_url="$1" budget="$2" waited=0 trace
   while [ "$waited" -lt "$budget" ]; do
@@ -134,6 +136,20 @@ fc_ok_probe() {
     PROBE_RESULT="unverified (rc=${rc})"
   fi
   return 0
+}
+
+# Start the HTTP->SOCKS5 bridge in front of a SOCKS5 upstream (engine rides
+# http:// bridges natively). Echoes the bridge proxy URL.
+start_bridge() {
+  local socks_host="$1" socks_port="$2" user="$3" password="$4" tag="$5"
+  local bridge_port bridge_log
+  bridge_port="$(free_port 49900)"
+  bridge_log="$AUDIT_DIR/bridge-$tag.log"
+  setsid python3 "$SCRIPT_DIR/http_socks5_bridge.py" \
+    "$bridge_port" "$socks_host" "$socks_port" "$user" "$password" \
+    >"$bridge_log" 2>&1 &
+  sleep 1
+  echo "http://127.0.0.1:${bridge_port}"
 }
 
 stop_tree() {
@@ -193,18 +209,17 @@ audit_wireguard() {
   printf 'WGConfig = %s\nttp]\nBindAddress = 127.0.0.1:49800\nUsername = wazi\nPassword = wazi\n' \
     "$d/wgcf-profile.conf" > "$d/wireproxy-app-exact.conf"
   timeout 6 "$TUN/wireproxy" -c "$d/wireproxy-app-exact.conf" >"$d/app-exact.log" 2>&1 || true
-  local app_exact_err
-  app_exact_err="$(head -2 "$d/app-exact.log" 2>/dev/null | head -1)"
   if grep -qiE 'key-value delimiter|parse|invalid|error' "$d/app-exact.log" 2>/dev/null; then
-    echo "wireguard(app-exact config): BROKEN-CONFIG — wireproxy rejects the app's shipped template: ${app_exact_err}"
+    echo "wireguard(app-exact config): BROKEN-CONFIG — wireproxy rejects the app's shipped template: $(head -1 "$d/app-exact.log")"
     APP_EXACT="broken"
   else
     echo "wireguard(app-exact config): accepted"
     APP_EXACT="accepted"
   fi
 
-  # Variant 2 — the corrected [Socks5] template (what the app clearly meant).
-  local port proxy_url
+  # Variant 2 — the corrected [Socks5] template, fronted by the HTTP->SOCKS5
+  # bridge so the engine (which rejects socks5:// proxy URLs) can ride it.
+  local port proxy_url bridge_url
   port="$(free_port 49800)"
   proxy_url="socks5h://wazi:wazi@127.0.0.1:${port}"
   printf 'WGConfig = %s\n[Socks5]\nBindAddress = 127.0.0.1:%s\nUsername = wazi\nPassword = wazi\n' \
@@ -220,31 +235,32 @@ audit_wireguard() {
   t2="$(trace_once "$proxy_url")"
   ip1="$(echo "$t1" | grep '^ip=' | head -1)"
   ip2="$(echo "$t2" | grep '^ip=' | head -1)"
-  # Engine probe: try the socks URL first; fall back to the http:// form the
-  # app passes for wireproxy (records which scheme the engine honors).
-  fc_ok_probe "$proxy_url" "wg-socks"
-  local socks_verdict="$PROBE_RESULT"
-  fc_ok_probe "http://wazi:wazi@127.0.0.1:${port}" "wg-http"
-  local http_verdict="$PROBE_RESULT"
-  if [ "$socks_verdict" = "ok" ] || [ "$socks_verdict" = "rotate" ]; then
-    WIREGUARD_VERDICT="$socks_verdict (engine honors socks5:// proxy env)"
-  elif [ "$http_verdict" = "ok" ] || [ "$http_verdict" = "rotate" ]; then
-    WIREGUARD_VERDICT="$http_verdict (engine honors the app's http:// form)"
+  # Evidence: the app's own proxy URL form (http:// -> SOCKS port) cannot
+  # carry the engine; the bridge front can.
+  fc_ok_probe "http://wazi:wazi@127.0.0.1:${port}" "wg-app-form"
+  local app_form="$PROBE_RESULT"
+  bridge_url="$(start_bridge 127.0.0.1 "$port" wazi wazi wg)"
+  fc_ok_probe "$bridge_url" "wg-bridge"
+  local bridged="$PROBE_RESULT"
+  if [ "$bridged" = "ok" ] || [ "$bridged" = "rotate" ]; then
+    WIREGUARD_VERDICT="$bridged via bridge (app's own http:// form: $app_form)"
   else
-    WIREGUARD_VERDICT="unverified (socks=$socks_verdict http=$http_verdict)"
+    WIREGUARD_VERDICT="unverified (bridge=$bridged app-form=$app_form)"
   fi
   echo "wireguard(fixed config): $WIREGUARD_VERDICT | $ip1 $( [ "$ip1" = "$ip2" ] && echo 'stable' || echo "unstable($ip2)") $(echo "$t1" | grep '^warp=' | head -1)"
   stop_tree "wireproxy -c $d"
+  stop_tree "http_socks5_bridge.py"
 }
 
 audit_psiphon() {
-  local d="$AUDIT_DIR/psiphon" port
+  local d="$AUDIT_DIR/psiphon" port http_port
   rm -rf "$d"; mkdir -p "$d/root"
   if [ ! -x "$TUN/psiphon-tunnel-core-linux-amd64" ]; then
     echo "psiphon: unverified (psiphon binary missing)"; PSIPHON_VERDICT="unverified"; return 0
   fi
   port="$(free_port 49300)"
-  python3 - "$TUN/psiphon.json" "$d/psiphon.conf" "$port" <<'PY'
+  http_port=$((port+1))
+  python3 - "$TUN/psiphon.json" "$d/psiphon.conf" "$port" "$http_port" <<'PY'
 import json
 import sys
 
@@ -253,11 +269,12 @@ base.update({
     "ClientPlatform": "Linux",
     "UseLocalSocksProxy": True,
     "LocalSocksProxyPort": int(sys.argv[3]),
-    "UseLocalHttpProxy": False,
+    "UseLocalHttpProxy": True,
+    "LocalHttpProxyPort": int(sys.argv[4]),
 })
 json.dump(base, open(sys.argv[2], "w"), indent=1)
 PY
-  log "psiphon: starting the tunnel core (server-list.dat)..."
+  log "psiphon: starting the tunnel core (server-list.dat) with local SOCKS+HTTP proxies..."
   setsid "$TUN/psiphon-tunnel-core-linux-amd64" -config "$d/psiphon.conf" \
     -serverList "$TUN/server-list.dat" -dataRootDirectory "$d/root" \
     -formatNotices >"$d/psiphon.out" 2>&1 &
@@ -271,10 +288,19 @@ PY
   t2="$(trace_once "$proxy_url")"
   ip1="$(echo "$t1" | grep '^ip=' | head -1)"
   ip2="$(echo "$t2" | grep '^ip=' | head -1)"
-  fc_ok_probe "$proxy_url" "psiphon"
-  echo "psiphon: $PROBE_RESULT | $ip1 $( [ "$ip1" = "$ip2" ] && echo 'stable' || echo "unstable($ip2)")"
-  PSIPHON_VERDICT="$PROBE_RESULT"
+  # Engine ride: psiphon's own local HTTP proxy first, the bridge second.
+  fc_ok_probe "http://127.0.0.1:${http_port}" "psiphon-http"
+  local http_verdict="$PROBE_RESULT"
+  local bridge_url=""
+  if [ "$http_verdict" != "ok" ] && [ "$http_verdict" != "rotate" ]; then
+    bridge_url="$(start_bridge 127.0.0.1 "$port" - - psiphon)"
+    fc_ok_probe "$bridge_url" "psiphon-bridge"
+    http_verdict="$PROBE_RESULT (bridge)"
+  fi
+  PSIPHON_VERDICT="$http_verdict"
+  echo "psiphon: $PSIPHON_VERDICT | $ip1 $( [ "$ip1" = "$ip2" ] && echo 'stable' || echo "unstable($ip2)")"
   stop_tree "psiphon-tunnel-core"
+  stop_tree "http_socks5_bridge.py"
 }
 
 audit_tor() {
@@ -285,14 +311,15 @@ audit_tor() {
     echo "tor: unverified (tor binary missing)"; TOR_VERDICT="unverified"; return 0
   fi
   port="$(free_port 49400)"
-  log "tor: bootstrapping..."
-  setsid "$torex" --SocksPort "127.0.0.1:${port}" --DataDirectory "$d/root" \
+  log "tor: bootstrapping (bundled libevent via LD_LIBRARY_PATH)..."
+  LD_LIBRARY_PATH="$TUN/tor" setsid "$torex" --SocksPort "127.0.0.1:${port}" \
+    --DataDirectory "$d/root" \
     --GeoIPFile "$TUN/tor/geoip" --GeoIPv6File "$TUN/tor/geoip6" \
     >"$d/tor.out" 2>&1 &
   local waited=0
   while [ "$waited" -lt 120 ]; do
     grep -q "Bootstrapped 100" "$d/tor.out" 2>/dev/null && break
-    pgrep -f "tor --SocksPort" >/dev/null || { echo "tor: unverified (tor exited)"; tail -2 "$d/tor.out" | sed 's/^/  | /'; TOR_VERDICT="unverified"; return 0; }
+    pgrep -f "tor --SocksPort" >/dev/null || { echo "tor: unverified (tor exited)"; head -2 "$d/tor.out" | sed 's/^/  | /'; TOR_VERDICT="unverified"; return 0; }
     sleep 4; waited=$((waited+4))
   done
   grep -q "Bootstrapped 100" "$d/tor.out" 2>/dev/null || { echo "tor: unverified (bootstrap incomplete in 120s)"; stop_tree "tor --SocksPort"; TOR_VERDICT="unverified"; return 0; }
@@ -301,16 +328,20 @@ audit_tor() {
   t2="$(trace_once "$proxy_url")"
   ip1="$(echo "$t1" | grep '^ip=' | head -1)"
   ip2="$(echo "$t2" | grep '^ip=' | head -1)"
-  fc_ok_probe "$proxy_url" "tor"
-  echo "tor: $PROBE_RESULT | $ip1 $( [ "$ip1" = "$ip2" ] && echo 'stable' || echo "unstable($ip2)")"
+  # The engine cannot ride socks5:// directly: front tor with the bridge.
+  local bridge_url
+  bridge_url="$(start_bridge 127.0.0.1 "$port" - - tor)"
+  fc_ok_probe "$bridge_url" "tor-bridge"
   TOR_VERDICT="$PROBE_RESULT"
+  echo "tor: $TOR_VERDICT | $ip1 $( [ "$ip1" = "$ip2" ] && echo 'stable' || echo "unstable($ip2)")"
   stop_tree "tor --SocksPort"
+  stop_tree "http_socks5_bridge.py"
 }
 
 # --- run ------------------------------------------------------------------------
 
 TRANSPORTS="${WAZI_TRANSPORTS:-masque,wireguard,psiphon,tor}"
-echo "=== Wazi transport audit: $TRANSPORTS | engine $(  "$OC_BIN" --version 2>/dev/null | head -1) ==="
+echo "=== Wazi transport audit: $TRANSPORTS | engine $("$OC_BIN" --version 2>/dev/null | head -1) ==="
 MASQUE_VERDICT="-"; WIREGUARD_VERDICT="-"; APP_EXACT="-"; PSIPHON_VERDICT="-"; TOR_VERDICT="-"
 
 case ",$TRANSPORTS," in *,masque,*) audit_masque ;; esac
@@ -323,11 +354,11 @@ case ",$TRANSPORTS," in *,tor,*) audit_tor ;; esac
 # gate the verdict only under WAZI_AUDIT_STRICT=1.
 functional() { case "$1" in ok|rotate|"ok "*|"rotate "*) return 0 ;; *) return 1 ;; esac }
 PASS=1
-functional "$MASQUE_VERDICT" || PASS=0
-functional "$WIREGUARD_VERDICT" || PASS=0
+case ",$TRANSPORTS," in *,masque,*) functional "$MASQUE_VERDICT" || PASS=0 ;; esac
+case ",$TRANSPORTS," in *,wireguard,*) functional "$WIREGUARD_VERDICT" || PASS=0 ;; esac
 if [ "${WAZI_AUDIT_STRICT:-0}" = "1" ]; then
-  functional "$PSIPHON_VERDICT" || PASS=0
-  functional "$TOR_VERDICT" || PASS=0
+  case ",$TRANSPORTS," in *,psiphon,*) functional "$PSIPHON_VERDICT" || PASS=0 ;; esac
+  case ",$TRANSPORTS," in *,tor,*) functional "$TOR_VERDICT" || PASS=0 ;; esac
 fi
 
 {
@@ -344,5 +375,9 @@ fi
     echo "VERDICT: FAIL — at least one required transport could not carry engine traffic."
   fi
 } | tee "$AUDIT_DIR/summary.txt"
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  cat "$AUDIT_DIR/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+fi
 
 [ "$PASS" -eq 1 ]

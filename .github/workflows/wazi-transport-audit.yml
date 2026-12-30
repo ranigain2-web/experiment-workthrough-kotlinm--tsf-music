@@ -66,6 +66,10 @@ jobs:
         run: bash .github/scripts/install_wazi_cli.sh
 
       - name: Per-transport audit (MASQUE / WireGuard / Psiphon / Tor)
+        # The audit is EVIDENCE, not a gate: its findings (e.g. the shipped
+        # app's broken WireGuard template) must never skip the failover and
+        # marathon batteries that follow.
+        continue-on-error: true
         if: ${{ github.event.inputs.mode != 'failover' }}
         run: bash .github/scripts/wazi_transport_audit.sh
 
