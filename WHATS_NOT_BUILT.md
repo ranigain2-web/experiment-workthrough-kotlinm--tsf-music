@@ -1,13 +1,21 @@
 # What's Not Built — TSF Music Native Android Port (`v6.0.0`)
 
 <!-- TELEMETRY:START -->
-### Live CI Telemetry (`2026-12-24 00:41 UTC`)
+### Live CI Telemetry (`2026-12-31 02:56 UTC`)
 - **Verified Invariants (from real JUnit XML):** `220 / 220` [████████████] 100%
 - **Slice Coverage:** `A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`
-- **JUnit Suite:** `1193 passed` / `1193 total` (`0 failed`, `0 skipped` across 209 XML reports)
+- **JUnit Suite:** `1196 passed` / `1196 total` (`0 failed`, `0 skipped` across 211 XML reports)
 - **Anti-Cheat Gate:** `PASS (0 stubs, 0 forbidden RNG)`
 - **Latest Debug APK:** [nightly-kotlin-debug Release](https://github.com/ranigain2-web/experiment-workthrough-kotlinm--tsf-music/releases/tag/nightly-kotlin-debug)
 <!-- TELEMETRY:END -->
+
+### Post-Wave-7 Integration Drain — lane/audio merge + resolved play-count wiring (`2026-12-31 02:56 UTC`, 1196 green tests, `63e9db5`)
+
+Verified with `cd native && ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug --no-daemon --console=plain` → **BUILD SUCCESSFUL in 1m 16s** (494 actionable tasks), and `python3 .github/scripts/verify_invariants.py` → exit 0, **220 / 220** invariants (`A:47/47` · `B:27/27` · `C:50/50` · `D:44/44` · `E:12/12` · `F:32/32` · `G:8/8`), **1196 passed / 1196 total** (`0 failed`, `0 skipped` across 211 XML reports), `PASS (0 stubs, 0 forbidden RNG)`.
+
+- **lane/audio integrated (`5e6804e`):** merged `origin/lane/audio` (5 commits, allowed paths only: `native/core/audio/**` + `HANDOFF_LANE_AUDIO.md`) into `native-kotlin-compose`. Code change is the D30 `DebouncedQueueSaver` cancel-generation hardening + deterministic cancel test (`QueuePersistence.kt` / `AudioQueuePersistenceTest.kt`, commit `0c84c23` on lane). Merge gates green on the merged tree (`./gradlew testDebugUnitTest assembleDebug` BUILD SUCCESSFUL; verifier `220/220`, `1193/1193`, PASS). Closed **#114** (P0, stale/infra-flake gate report; not reproduced) with the verified merge SHA.
+- **#111 — production Genre/Decade/Concert play wrappers return resolved counts (D4):** `TsfGenreExplorerScreen` now returns `runtime.audio.controller.playQueue(...)`'s actual result (not `rows.size`); `TsfStatsScreen` and `TsfWireScreen` accept a suspend `playQueue` seam (default = real controller result) and pass it to `dialDecadeRadio` / `startConcertRoom`; `TsfApp` provides `playQueueResolved(...)` (returns controller count, navigates to Player only when `queued > 0`) to both screens. Locked by `AppGenreExplorerWiringTest.productionGenreExplorerReportsUnresolvedWhenQueueResolvesZeroRows` ("COULD NOT START POP — NOTHING RESOLVED", queue empty), `AppStatsNavigationWiringTest.decadeRadioReportsUnresolvedWhenPlaybackResolvesZeroRows` ("COULD NOT START PLAYBACK — THE DECADE DID NOT RESOLVE", queue empty), and `AppWirePlaybackWiringTest.wireConcertImportReportsUnresolvedWhenPlaybackResolvesZeroRows` ("THE ROOM DID NOT RESOLVE — ASK FOR A FRESH CODE", queue empty). Fix commit `63e9db5`.
+- **Lane status / open issues:** `origin/lane/ui-ai` and `origin/lane/ui-core` 0 commits ahead of `native-kotlin-compose`; `origin/lane/audio` merged at `5e6804e` (no remaining lane commits ahead after merge). No open `lane:contract-request` issues. **#111/#114 closed this run.** Remaining open issues: none observed on GitHub at drain time (`gh issue list --state open`).
 
 ### Post-Wave-7 Integration Drain — Catalog safety filter + pager lifecycle + seeded shuffle (`2026-12-24 00:37 UTC`, 1193 green tests, `b2b566f`)
 
