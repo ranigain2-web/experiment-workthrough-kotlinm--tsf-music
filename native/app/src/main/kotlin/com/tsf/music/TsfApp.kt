@@ -132,10 +132,18 @@ fun TsfApp(
     }
     fun play(tracks: List<Track>, index: Int) {
         if (tracks.isEmpty()) return
-        scope.launch { runtime.audio.controller.playQueue(tracks, index) }
-        // TS F9 parity: pressing a track opens the now-playing screen; the
-        // mini player keeps serving background playback after dismissal.
-        navigate(TsfRoutes.PLAYER)
+        scope.launch {
+            val queued = runtime.audio.controller.playQueue(
+                tracks,
+                index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+            )
+            // D4/F9: open Player only when playback actually started.
+            if (queued > 0) {
+                navigate(TsfRoutes.PLAYER)
+            } else {
+                toast.show("COULD NOT START PLAYBACK — NOTHING RESOLVED", "alert-outline")
+            }
+        }
     }
     suspend fun playQueueResolved(tracks: List<Track>, index: Int): Int {
         if (tracks.isEmpty()) return 0
@@ -263,18 +271,22 @@ fun TsfApp(
                                                     )
                                                     val track = result.tracks.firstOrNull()
                                                     if (track == null) {
-                                                        toast.show(
-                                                            "THAT RECORDING IS NOT IN THE CATALOG ANYMORE",
-                                                            "alert-outline",
-                                                        )
+                                                        toast.show("THAT RECORDING IS NOT IN THE CATALOG ANYMORE", "alert-outline")
                                                     } else {
-                                                        runtime.audio.controller.playQueue(
+                                                        val queued = runtime.audio.controller.playQueue(
                                                             listOf(track),
                                                             0,
                                                             SourceSurface.SEARCH,
                                                         )
-                                                        navigate(TsfRoutes.PLAYER)
-                                                        toast.show(note.text, "book-outline")
+                                                        if (queued > 0) {
+                                                            navigate(TsfRoutes.PLAYER)
+                                                            toast.show(note.text, "book-outline")
+                                                        } else {
+                                                            toast.show(
+                                                                "COULD NOT START PLAYBACK — NOTHING RESOLVED",
+                                                                "alert-outline",
+                                                            )
+                                                        }
                                                     }
                                                 } catch (cancelled: CancellationException) {
                                                     throw cancelled

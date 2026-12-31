@@ -229,6 +229,44 @@ class AppMindbeatSurfaceWiringTest {
             }
         }
     }
+
+    @Test
+    fun startRadioReturnsFailureWhenNoActiveTrackAndNothingResolves() = runBlocking {
+        val runtime = boot() // boots with the healthy catalogBody() from @Before
+        assertTrue(runtime.audio.controller.ui.value.queue.isEmpty())
+
+        val undecipherable = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        fun badRow(id: String, title: String, artist: String): String =
+            """{"id":"$id","title":"$title","image":"https://cdn/150x150.jpg","encrypted_media_url":"$undecipherable","duration":"200","more_info":{"artistMap":{"primary_artists":[{"name":"$artist","id":"artist-$id"}]}}}"""
+        // Switch to undecipherable rows AFTER boot so radio candidates exist but
+        // PlayerControllerCore.playQueue() cannot resolve any of them (D4 => 0).
+        val badBody = """{"results":[
+                    ${badRow("allowed1", "Allowed Song", "Artist A")},
+                    ${badRow("charlie1", "Charlie Song", "Artist B")},
+                    ${badRow("delta1", "Delta Song", "Artist C")},
+                    ${badRow("echo1", "Echo Song", "Artist D")}
+                ]}""".trimIndent()
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            if (url.contains("__call=search.getResults")) {
+                FetchResponse(200, badBody)
+            } else {
+                // no song.getDetails / no refresh path → unresolvable
+                FetchResponse(200, "{}")
+            }
+        }
+
+        val outcome = runtime.playback.startRadio(seedTrack("seed-app", "Seed Singer"))
+
+        assertEquals(
+            "startRadio must report honest failure when candidates existed but nothing resolved: $outcome",
+            PulseRadioOutcome.Failed,
+            outcome,
+        )
+        assertTrue(
+            "engine queue must remain empty on zero-resolve radio start: ${runtime.audio.controller.ui.value.queue.map { it.id }}",
+            runtime.audio.controller.ui.value.queue.isEmpty(),
+        )
+    }
     private suspend fun skipRecommended(runtime: TsfContainer.Runtime, id: String) {
         val rec = seedTrack(id, "Artist A", "Rec $id").copy(isRecommended = true)
         runtime.audio.bridge.trackStarted(rec, SourceSurface.SMART_SHUFFLE, wasRecommended = true)

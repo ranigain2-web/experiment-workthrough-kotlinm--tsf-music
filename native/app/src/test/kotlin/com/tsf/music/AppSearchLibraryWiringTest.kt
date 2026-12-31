@@ -93,6 +93,7 @@ class AppSearchLibraryWiringTest {
         NetworkRuntime.resetForTests()
         clearArtistCachesForTests()
         resetSaavnMemosForTests()
+        com.tsf.music.core.search.clearSearchCaches()
     }
 
     @After
@@ -101,6 +102,7 @@ class AppSearchLibraryWiringTest {
         NetworkRuntime.resetForTests()
         clearArtistCachesForTests()
         resetSaavnMemosForTests()
+        com.tsf.music.core.search.clearSearchCaches()
         NetworkRuntime.fetchImpl = null
     }
 
@@ -305,6 +307,48 @@ class AppSearchLibraryWiringTest {
         compose.onAllNodesWithTag("player-screen").assertCountEquals(0)
     }
 
+    @Test
+    fun searchNoteHitReportsUnresolvedWhenPlaybackResolvesZeroRows() {
+        val note = "Kesariya memory that will not resolve into playback"
+        // encrypted_media_url is present (so search mapping keeps the row) but
+        // its ciphertext decrypts to a non-http value → mapped streamUrl is null.
+        // buildPlayable cannot resolve it (no song.getDetails / no usable URL),
+        // so PlayerControllerCore.playQueue returns 0 (D4 honest-failure path).
+        val undecipherable = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val unresolvedRow =
+            """{"id":"ks1","title":"Kesariya","image":"https://cdn/150x150.jpg","encrypted_media_url":"$undecipherable","duration":"200","more_info":{"artistMap":{"primary_artists":[{"name":"Arijit Singh","id":"artist-ks1"}]}}}"""
+        installSaavnFetch(searchRows = { listOf(unresolvedRow) })
+        val runtime = bootGatelessRuntime()
+        runBlocking { runtime.playback.saveTrackStory(catalogTrack(), note) }
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        settle()
+
+        awaitTag("tab-search")
+        compose.onNodeWithTag("tab-search").performClick()
+        awaitTag("search-screen")
+        compose.onNodeWithTag("search-input").performTextInput("kesariya")
+        settle()
+        compose.onNodeWithTag("search-input").performImeAction()
+        awaitTag("note-hit-row")
+        compose.onAllNodesWithTag("note-hit-row")[0].performScrollTo().performClick()
+
+        awaitCondition(10_000, "unresolved note-hit toast shown") {
+            compose.onAllNodesWithText("COULD NOT START PLAYBACK \u2014 NOTHING RESOLVED")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        // D4: nothing resolved, so the note-hit must not open Player or claim success.
+        compose.onAllNodesWithTag("player-screen").assertCountEquals(0)
+        assertTrue(
+            "note hit must not toast the full note text on zero-resolve: ${runtime.audio.controller.ui.value.queue.map { it.id }}",
+            compose.onAllNodesWithText(note.uppercase()).fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            "engine queue must remain empty when nothing resolved",
+            runtime.audio.controller.ui.value.queue.isEmpty(),
+        )
+    }
+
     /* ── #103: Library provider + local-only albums ──────────────────── */
 
     @Test
@@ -483,6 +527,48 @@ class AppSearchLibraryWiringTest {
         compose.onNodeWithTag("collection-play").assertExists()
         compose.onNodeWithTag("collection-wash-liked").assertExists()
         compose.onNodeWithText("\u2665", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun likedTrackTapReportsUnresolvedAndDoesNotOpenPlayer() {
+        installSaavnFetch() // no song.getDetails rescue
+        val runtime = bootGatelessRuntime()
+        runtime.store.toggleFavorite(
+            Track(
+                id = "saavn-bad1",
+                title = "Broken Song",
+                artist = "Broken Artist",
+                artwork = "",
+                duration = 200.0,
+                source = TrackSource.SAAVN,
+                saavnId = "bad1",
+                streamUrl = "",
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+        settle()
+
+        awaitTag("tab-library")
+        compose.onNodeWithTag("tab-library").performClick()
+        awaitTag("library-screen")
+        awaitTag("liked-hero")
+        settle()
+        compose.onNodeWithTag("liked-hero").performScrollTo().performClick()
+        awaitTag("collection-screen")
+        awaitTag("collection-play")
+        compose.onNodeWithTag("collection-play").performScrollTo().performClick()
+
+        awaitCondition(10_000, "unresolved play toast shown") {
+            compose.onAllNodesWithText("COULD NOT START PLAYBACK \u2014 NOTHING RESOLVED")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        // D4: no honest playback started, so the app must not open the Player.
+        compose.onAllNodesWithTag("player-screen").assertCountEquals(0)
+        assertTrue(
+            "engine queue must remain empty when nothing resolved",
+            runtime.audio.controller.ui.value.queue.isEmpty(),
+        )
     }
 
     /* ── helpers ─────────────────────────────────────────────────────── */

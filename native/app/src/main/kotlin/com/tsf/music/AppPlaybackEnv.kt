@@ -520,11 +520,13 @@ class AppPlaybackEnv(
             if (activeIdx >= 0) {
                 // Keep the active track playing; only replace the upcoming tail.
                 for (old in currentQueue.drop(activeIdx + 1)) core.removeFromQueue(old.id)
-                for (rec in recs) core.addToQueue(rec)
+                var added = 0
+                for (rec in recs) if (core.addToQueue(rec)) added++
+                if (added > 0) PulseRadioOutcome.Queued(added) else PulseRadioOutcome.Failed
             } else {
-                core.playQueue(recs, 0)
+                val queued = core.playQueue(recs, 0)
+                if (queued > 0) PulseRadioOutcome.Queued(queued) else PulseRadioOutcome.Failed
             }
-            PulseRadioOutcome.Queued(recs.size)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
