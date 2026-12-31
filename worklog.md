@@ -3081,3 +3081,54 @@ Stage Summary:
   seven on-device upgrades, every one literal-locked and
   mutation-proofed; the pipeline green end to end; the released APK
   binary-verified. Verdict: SHIP IT.
+
+---
+Task ID: WAZI-TRANSPORT-BATTERY-R3
+Agent: Super Z (main agent)
+Task: close the marathon storm failure the brutal test exposed (round-2 run 52754689058).
+
+Work Log:
+- ROUND 2 (commit c6de8a5, run 52754689058, mode=all): audit PASS
+  (every transport end to end); failover PASS (MASQUE sabotaged at burn
+  call 38, WireGuard led, blocked call ANSWERED through the app);
+  marathon FAIL — 263/300 ok, 3 healed, 34 failed in 7 bursts
+  (23 · 99-100 · 121-124 · 161-163 · 212-215 · 241-252 · 274-281).
+- FORENSICS: every burst began with an explicit free-limit (verdict=2);
+  the smoke's shallow 240s heal rotated + bounced but its ONE probe
+  failed when the rotated-to exit was ALSO throttled (10 of 16 heals;
+  all 16 rotations stayed on WARP built-in WireGuard); the retried
+  call was marked failed and the loop burned the following calls into
+  the throttled exit (~87s each, verdict=3, no free-limit text) until
+  the TIME-based window expired on its own 10-20 min later. No call was
+  ever permanently broken — the harness never waited.
+- FIX (commit bb54b02, "marathon storm-wait"): heal gets the
+  failover-proven 700s rotation budget (WAZI_SMOKE_HEAL_WAIT_S);
+  new probe-only mode (start_wazi_app.sh probe, purely additive exit
+  0/2/3 classifier) powers a STORM-WAIT: after a failed heal, poll the
+  engine on a 60s cadence up to 1500s for window expiry, then retry the
+  SAME call; first-attempt plain failures get the cheap probe-first
+  poll (transients clear ~0s); post-storm re-bind heals (<=3/call).
+  Honest summary: heals/storms/stall seconds; PASS = "quota SLOWED the
+  workload ... but never STOPPED it". Job timeout 240 -> 330 min.
+- VERIFICATION: ladder dry-run 6/6 scenarios bounded as designed
+  (scripts/test_marathon_ladder.sh pattern, incl. permanent-failure
+  bounded at 3 heals + 1 storm).
+- ROUND 3 (commit bb54b02): marathon run 52894157719 — 300/300
+  answered (293 ok + 6 healed + 1 storm-recovered), 0 failed, 39 min
+  (round-2 took 2h1m burning failures). THE EXACT round-2 failure mode
+  returned at call 88 (heal probe failed, exit 124) and the ladder
+  closed it: storm-wait 60s -> same call answered -> zero collateral
+  (round-2's equivalent killed 12 calls). 14 rotations across BOTH
+  families (MASQUE + WireGuard), 12 exit IPs. Failover re-verified on
+  bb54b02 (run 52900225705): PASS, same shape (limit at 38, blocked
+  call answered, lead WireGuard). Audit re-passed on bb54b02 in the
+  same marathon run.
+
+Stage Summary:
+- Full battery green on one commit (bb54b02): audit PASS, failover
+  PASS, marathon PASS 300/300. The honest claim the evidence reads:
+  the quota SLOWED the 300-call workload (1 storm, max stall 742s) but
+  never STOPPED it — 7 free-limit windows, 14 rotations, zero human in
+  the loop. App-side future work (documented, not fixed): a merely
+  throttled transport family keeps the lead (round-2 rotated within
+  WARP 16/16) — transport-switch-on-throttle remains open.
