@@ -23,6 +23,8 @@ set -uo pipefail
 #   heal    wait for a NEW egress rotation (vs the current count), bounce,
 #           then verify with a live probe. Exit 0 only when the probe passes.
 #   status  print app/service/egress state.
+#   probe   ONE live FC_OK probe, no app changes: exit 0 ok / 2 free-limit /
+#           3 other failure (the storm-wait watcher for long batteries).
 #
 # Env: WAZI_HOME (default ~/wazi), WAZI_DISPLAY (:99), WAZI_START_PASSES (3),
 #      WAZI_ROTATION_WAIT_S (240), WAZI_PROBE_MODEL, WAZI_SERVICE_WAIT_S (240).
@@ -289,5 +291,9 @@ case "$MODE" in
   bounce) bounce ;;
   heal)   do_heal ;;
   status) do_status ;;
-  *) echo "usage: start_wazi_app.sh [start|bounce|heal|status]" >&2; exit 2 ;;
+  # Probe-only: run one live FC_OK probe WITHOUT touching the app. Exit codes
+  # match the classifier (0 ok / 2 free-limit / 3 other failure) — used by the
+  # marathon's storm-wait loop to watch for window expiry without healing.
+  probe)  probe_engine ;;
+  *) echo "usage: start_wazi_app.sh [start|bounce|heal|status|probe]" >&2; exit 2 ;;
 esac

@@ -43,7 +43,10 @@ permissions:
 jobs:
   transport-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # Round-3: the marathon's storm-wait can hold a call up to ~25 min per
+    # storm (window expiry is time-based); mode=all now needs the full
+    # audit (~35m) + failover (~25m) + marathon (2h+) + storm waits.
+    timeout-minutes: 330
     concurrency:
       group: wazi-transport-audit
       cancel-in-progress: false

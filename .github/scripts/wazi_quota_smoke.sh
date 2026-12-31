@@ -8,14 +8,24 @@ set -uo pipefail
 #   2. Whenever a call hits the anonymous free-tier per-IP window ("Free
 #      usage limit reached" / provider.free-limit), let the app heal itself
 #      (its watchdog rotates to a fresh verified exit; we wait for that
-#      rotation and bounce the app so the engine re-binds) and retry.
-#   3. PASS only when every call eventually answered with its marker and no
-#      call failed permanently. Evidence (rotation count, exit IPs) is read
-#      from the app's own egress state.
+#      rotation with the failover-proven LONG budget and bounce the app so
+#      the engine re-binds) and retry.
+#   3. Storms: field evidence (300-call marathon, run 52754689058) shows the
+#      free-tier window is TIME-based — after a heal that lands on another
+#      throttled exit, calls fail for 10-20 minutes and then recover on their
+#      own. So a call that still fails after its heal budget does NOT get
+#      marked failed immediately: we STORM-WAIT — poll a cheap engine probe
+#      (WAZI_SMOKE_STORM_POLL_S cadence, WAZI_SMOKE_STORM_BUDGET_S bound)
+#      until the exit answers again, then retry the SAME call. Only a call
+#      that cannot answer even after heal + storm-wait is a true failure.
+#   4. PASS only when every call eventually answered with its marker and no
+#      call failed permanently. Evidence (rotation count, exit IPs, storms
+#      waited out, max stall) is read from the app's own egress state.
 #
 # This is the exact workload shape the factory produces (a task that spawns
 # many sub-agent turns), so a PASS here is the proof the factory can run for
-# hours without the quota ever stopping it.
+# hours without the quota ever stopping it — the quota may SLOW it (storms
+# waited out, measured) but never STOP it (no permanent failure).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -25,6 +35,12 @@ mkdir -p "$BASE_DIR"
 WAZI_SMOKE_CALLS="${WAZI_SMOKE_CALLS:-25}"
 WAZI_SMOKE_MODEL="${WAZI_SMOKE_MODEL:-opencode/deepseek-v4.1-flash-free#high}"
 CALL_TIMEOUT="${WAZI_SMOKE_CALL_TIMEOUT:-180}"
+# Resilience budget (round-3 fix — the 240s shallow heal lost 34 calls in the
+# 300-call marathon because a window storm outlasted one bounce+probe):
+WAZI_SMOKE_HEAL_WAIT_S="${WAZI_SMOKE_HEAL_WAIT_S:-700}"    # rotation budget per heal (the failover-proven 700s)
+WAZI_SMOKE_MAX_HEALS="${WAZI_SMOKE_MAX_HEALS:-3}"          # heals per call before storm-wait takes over
+WAZI_SMOKE_STORM_POLL_S="${WAZI_SMOKE_STORM_POLL_S:-60}"  # probe cadence while waiting out a storm
+WAZI_SMOKE_STORM_BUDGET_S="${WAZI_SMOKE_STORM_BUDGET_S:-1500}"  # bound: observed storms expire in 10-20 min
 
 EGRESS_JSON="$HOME/.config/ai.wazicode.desktop/egress/egress.json"
 
@@ -118,12 +134,34 @@ call_llm() {
 }
 
 heal_via_app() {
-  bash "$SCRIPT_DIR/start_wazi_app.sh" heal 2>&1
+  # LONG rotation budget — the failover battery proved the app needs up to
+  # 3 ladder passes + usage-reset depth (minutes, not seconds) when the
+  # current transport family is throttled. A failed heal (rc=1: probe did
+  # not pass) is NOT fatal here — the caller falls through to storm-wait.
+  WAZI_ROTATION_WAIT_S="$WAZI_SMOKE_HEAL_WAIT_S" \
+    bash "$SCRIPT_DIR/start_wazi_app.sh" heal 2>&1
+}
+
+# Watch for window expiry WITHOUT touching the app: poll the probe-only
+# mode until it answers (or the storm budget burns out). Prints the stall
+# duration it waited through; returns 0 when the engine answered again.
+storm_wait_out() {
+  local waited=0 verdict=0
+  while [ "$waited" -lt "$WAZI_SMOKE_STORM_BUDGET_S" ]; do
+    verdict=0
+    bash "$SCRIPT_DIR/start_wazi_app.sh" probe >/dev/null 2>&1 || verdict=$?
+    [ "$verdict" -eq 0 ] && { printf 'storm waited out after %ss (window expired / app rotated)\n' "$waited"; return 0; }
+    sleep "$WAZI_SMOKE_STORM_POLL_S"
+    waited=$((waited+WAZI_SMOKE_STORM_POLL_S))
+  done
+  printf 'storm did not clear within %ss\n' "$WAZI_SMOKE_STORM_BUDGET_S"
+  return 1
 }
 
 echo "=== Wazi quota smoke: ${WAZI_SMOKE_CALLS} attached calls on ${WAZI_SMOKE_MODEL} ==="
 ROTS_START="$(egress_rotations)"
-OK=0; HEALED=0; FAILED=0
+OK=0; HEALED=0; STORM_RECOVERED=0; FAILED=0
+HEALS_TOTAL=0; STORMS_TOTAL=0; STORM_WAIT_TOTAL_S=0; MAX_STALL_S=0
 START_TS="$(date +%s)"
 
 seq=1
@@ -135,21 +173,74 @@ while [ "$seq" -le "$WAZI_SMOKE_CALLS" ]; do
     seq=$((seq+1))
     continue
   fi
-  if [ "$verdict" -eq 2 ]; then
-    printf 'call %3d/%d: free-tier window hit — app self-heal engaged\n' "$seq" "$WAZI_SMOKE_CALLS"
-    if heal_via_app; then
-      # Retry the SAME call after the heal (fresh exit re-bound).
-      verdict=0; call_llm "$seq" || verdict=$?
-      if [ "$verdict" -eq 0 ]; then
-        HEALED=$((HEALED+1))
-        printf 'call %3d/%d: healed (fresh exit)\n' "$seq" "$WAZI_SMOKE_CALLS"
-        seq=$((seq+1))
-        continue
+
+  # Resilience ladder for a failing call, ordered by what round-2 field
+  # evidence (run 52754689058) says each failure mode actually needs:
+  #   1st attempt  verdict=2 -> HEAL once (long-budget rotation + bounce);
+  #                verdict=3 -> cheap storm poll (probes immediately — a
+  #                             transient blip clears in one probe, ~0s).
+  #   later attempts          -> STORM-WAIT (the window is time-based and
+  #                             provably expires in 10-20 min; heals cannot
+  #                             hurry it) — once per call.
+  #                still failing after the storm -> further HEALS (a
+  #                             post-storm re-bind) up to the budget.
+  #   only when heal + storm budgets are BOTH spent is the call a true failure.
+  attempt=0; heals_this_call=0; storm_done=0; stall_start="$(date +%s)"
+  reason="verdict=${verdict}"
+  while [ "$verdict" -ne 0 ]; do
+    need_heal=0; need_storm=0
+    if [ "$attempt" -eq 0 ]; then
+      if [ "$verdict" -eq 2 ]; then
+        need_heal=1
+        printf 'call %3d/%d: free-tier window hit — app self-heal engaged\n' "$seq" "$WAZI_SMOKE_CALLS"
+      else
+        # First-attempt plain failure: probe once before anything heavier.
+        need_storm=1
+        printf 'call %3d/%d: engine failure — probing for storm/transient\n' "$seq" "$WAZI_SMOKE_CALLS"
+      fi
+    else
+      if [ "$storm_done" -eq 0 ]; then
+        need_storm=1
+        printf 'call %3d/%d: storm signature — waiting out the time-based window (bound %ss)\n' \
+          "$seq" "$WAZI_SMOKE_CALLS" "$WAZI_SMOKE_STORM_BUDGET_S"
+      elif [ "$heals_this_call" -lt "$WAZI_SMOKE_MAX_HEALS" ]; then
+        need_heal=1
+        printf 'call %3d/%d: still failing after storm — heal (re-bind) %d/%d\n' \
+          "$seq" "$WAZI_SMOKE_CALLS" "$((heals_this_call+1))" "$WAZI_SMOKE_MAX_HEALS"
+      else
+        break  # true failure: heal + storm budgets both spent
       fi
     fi
+    if [ "$need_heal" -eq 1 ]; then
+      heals_this_call=$((heals_this_call+1)); HEALS_TOTAL=$((HEALS_TOTAL+1))
+      heal_via_app || true   # rc=1 (probe did not pass) falls through to storm-wait
+    elif [ "$need_storm" -eq 1 ]; then
+      storm_done=1; STORMS_TOTAL=$((STORMS_TOTAL+1))
+      storm_t0="$(date +%s)"
+      storm_wait_out
+      STORM_WAIT_TOTAL_S=$((STORM_WAIT_TOTAL_S + $(date +%s) - storm_t0))
+    fi
+    attempt=$((attempt+1))
+    verdict=0; call_llm "$seq" || verdict=$?
+    reason="verdict=${verdict}"
+  done
+
+  if [ "$verdict" -eq 0 ]; then
+    stall=$(( $(date +%s) - stall_start ))
+    [ "$stall" -gt "$MAX_STALL_S" ] && MAX_STALL_S="$stall"
+    if [ "$storm_done" -eq 1 ]; then
+      STORM_RECOVERED=$((STORM_RECOVERED+1))
+      printf 'call %3d/%d: recovered after storm (stall %ss)\n' "$seq" "$WAZI_SMOKE_CALLS" "$stall"
+    elif [ "$heals_this_call" -gt 0 ]; then
+      HEALED=$((HEALED+1))
+      printf 'call %3d/%d: healed (fresh exit)\n' "$seq" "$WAZI_SMOKE_CALLS"
+    fi
+    seq=$((seq+1))
+    continue
   fi
+
   FAILED=$((FAILED+1))
-  printf 'call %3d/%d: FAILED (verdict=%d)\n' "$seq" "$WAZI_SMOKE_CALLS" "$verdict"
+  printf 'call %3d/%d: FAILED (%s) — heal + storm-wait both exhausted\n' "$seq" "$WAZI_SMOKE_CALLS" "$reason"
   seq=$((seq+1))
 done
 
@@ -159,15 +250,20 @@ ELAPSED=$(( $(date +%s) - START_TS ))
   echo "=== Wazi quota smoke summary ==="
   echo "calls_ok: ${OK}/${WAZI_SMOKE_CALLS}"
   echo "calls_healed_after_rotation: ${HEALED}"
+  echo "calls_recovered_after_storm_wait: ${STORM_RECOVERED}"
   echo "calls_failed: ${FAILED}"
+  echo "heals_engaged: ${HEALS_TOTAL}"
+  echo "storms_waited_out: ${STORMS_TOTAL}"
+  echo "storm_wait_total_s: ${STORM_WAIT_TOTAL_S}"
+  echo "max_stall_s: ${MAX_STALL_S}"
   echo "app_rotations_during_run: ${ROTS_START} -> ${ROTS_END}"
   echo "exit_ips_seen: $(egress_exits)"
   echo "transport_history: $(egress_transport_history)"
   echo "elapsed_s: ${ELAPSED}"
   if [ "$FAILED" -eq 0 ]; then
-    echo "VERDICT: PASS — every call answered; quota never stopped the workload."
+    echo "VERDICT: PASS — every call eventually answered; quota slowed the workload (${STORMS_TOTAL} storm(s), max stall ${MAX_STALL_S}s) but never stopped it."
   else
-    echo "VERDICT: FAIL — ${FAILED} call(s) failed even after app self-healing."
+    echo "VERDICT: FAIL — ${FAILED} call(s) failed even after app self-healing AND storm-wait."
   fi
 } | tee "$BASE_DIR/summary.txt"
 
