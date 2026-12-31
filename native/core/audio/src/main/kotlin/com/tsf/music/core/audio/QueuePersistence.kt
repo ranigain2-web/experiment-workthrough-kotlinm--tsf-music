@@ -275,6 +275,11 @@ class DebouncedQueueSaver(
     private suspend fun writeSnapshot(snap: Snapshot) {
         writeMutex.withLock {
             if (snap.seq <= lastWrittenSeq) return@withLock
+            // D30: cancel() bumps generation and drops pending state; a snapshot
+            // from a cancelled generation must never land even if it was already
+            // in flight when cancellation won the race before the mutex.
+            val cancelledByGeneration = synchronized(lock) { snap.generation != generation }
+            if (cancelledByGeneration) return@withLock
             QueuePersistenceCore.save(deps, snap.queue, snap.activeId)
             if (snap.seq > lastWrittenSeq) lastWrittenSeq = snap.seq
         }
