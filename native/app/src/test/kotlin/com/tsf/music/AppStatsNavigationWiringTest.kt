@@ -229,6 +229,53 @@ class AppStatsNavigationWiringTest {
         compose.onNodeWithTag("stats-back").assertExists()
     }
 
+    @Test
+    fun decadeRadioReportsUnresolvedWhenPlaybackResolvesZeroRows() {
+        val undecipherable = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val body = """{"results":[{"id":"decade1","title":"Decade Song","image":"https://cdn/150x150.jpg","encrypted_media_url":"$undecipherable","duration":"200","more_info":{"artistMap":{"primary_artists":[{"name":"Decade Artist","id":"artist-decade1"}]},"release_date":"1994-01-01"}}]}"""
+        com.tsf.music.core.network.NetworkRuntime.fetchImpl =
+            com.tsf.music.core.network.FetchFn { url, _, _ ->
+                val idx = url.indexOf('?')
+                val params = if (idx < 0) emptyMap<String, String>() else url.substring(idx + 1)
+                    .split('&')
+                    .filter { it.isNotEmpty() }
+                    .associate {
+                        val eq = it.indexOf('=')
+                        val k = if (eq < 0) it else it.substring(0, eq)
+                        val v = if (eq < 0) "" else it.substring(eq + 1)
+                        java.net.URLDecoder.decode(k, "UTF-8") to
+                            java.net.URLDecoder.decode(v, "UTF-8")
+                    }
+                if (params["__call"] == "search.getResults") {
+                    com.tsf.music.core.network.FetchResponse(200, body)
+                } else {
+                    com.tsf.music.core.network.FetchResponse(200, "{}")
+                }
+            }
+
+        val runtime = bootGatelessRuntime()
+        runBlocking { seedStatsData(runtime, runtime.now()) }
+        compose.setContent { PulseTheme { TsfApp(runtime) } }
+
+        waitForTag("home-avatar")
+        compose.onNodeWithTag("home-avatar").performClick()
+        waitForTag("stats-taste")
+        waitForTag("time-machine-card")
+        scrollStatsTo("decade-radio-btn")
+        compose.onNodeWithTag("decade-radio-btn").performClick()
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(
+                "COULD NOT START PLAYBACK — THE DECADE DID NOT RESOLVE",
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
+        org.junit.Assert.assertEquals(
+            emptyList<String>(),
+            runtime.audio.controller.ui.value.queue.map { it.id },
+        )
+    }
+
     private fun scrollStatsTo(tag: String) {
         val screen = compose.onNodeWithTag("stats-scroll")
         screen.performScrollToNode(hasTestTag(tag))

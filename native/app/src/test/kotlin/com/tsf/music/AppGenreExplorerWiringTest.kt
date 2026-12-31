@@ -128,6 +128,49 @@ class AppGenreExplorerWiringTest {
         assertEquals("POP · 1 SONGS", toast.current?.message)
     }
 
+    @Test
+    fun productionGenreExplorerReportsUnresolvedWhenQueueResolvesZeroRows() {
+        val queries = mutableListOf<String>()
+        // encrypted_media_url is present (so search mapping keeps the row) but
+        // its ciphertext decrypts to a non-http value → mapped streamUrl is null.
+        // buildPlayable cannot resolve it (no song.getDetails / no usable URL),
+        // so PlayerControllerCore.playQueue returns 0 (D4 honest-failure path).
+        val undecipherable = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val body = """{"results":[
+            {"id":"clean1","title":"Clean Song","image":"https://cdn/150x150.jpg",
+             "encrypted_media_url":"$undecipherable","duration":"200",
+             "more_info":{"artistMap":{"primary_artists":[{"name":"Clean Artist","id":"artist-clean1"}]}}}
+        ]}"""
+        NetworkRuntime.fetchImpl = FetchFn { url, _, _ ->
+            val params = queryParams(url)
+            if (params["__call"] == "search.getResults") {
+                queries += params["q"].orEmpty()
+                FetchResponse(200, body)
+            } else {
+                // no song.getDetails / no refresh path → unresolvable
+                FetchResponse(200, "{}")
+            }
+        }
+
+        val runtime = TsfContainer.init(RuntimeEnvironment.getApplication())
+        val toast = ToastController()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PulseTheme {
+                TsfGenreExplorerScreen(runtime = runtime, toast = toast, onBack = {})
+            }
+        }
+        settle()
+        compose.onNodeWithTag("genre-pop").performClick()
+        awaitCondition(10_000, "unresolved toast shown") { toast.current != null }
+
+        assertEquals(listOf("pop songs"), queries)
+        // The row was a valid candidate, but nothing resolved into the engine.
+        assertEquals(emptyList<String>(), runtime.audio.controller.ui.value.queue.map { it.id })
+        assertNotNull(toast.current)
+        assertEquals("COULD NOT START POP — NOTHING RESOLVED", toast.current?.message)
+    }
+
     private fun settle() {
         compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()

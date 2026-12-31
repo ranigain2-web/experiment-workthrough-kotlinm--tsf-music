@@ -137,6 +137,16 @@ fun TsfApp(
         // mini player keeps serving background playback after dismissal.
         navigate(TsfRoutes.PLAYER)
     }
+    suspend fun playQueueResolved(tracks: List<Track>, index: Int): Int {
+        if (tracks.isEmpty()) return 0
+        val queued = runtime.audio.controller.playQueue(
+            tracks,
+            index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+        )
+        // Navigate only when playback actually started (D4/F9 honest count).
+        if (queued > 0) navigate(TsfRoutes.PLAYER)
+        return queued
+    }
     fun openLocalAlbum(title: String, tracks: List<Track>) {
         val localId = "local-" + title.lowercase(Locale.ROOT)
             .replace(Regex("[^a-z0-9]+"), "-")
@@ -320,6 +330,7 @@ fun TsfApp(
                                         onOpenStats = { navigate(TsfRoutes.STATS) },
                                         onOpenPlayer = { navigate(TsfRoutes.PLAYER) },
                                         onPlay = ::play,
+                                        playQueue = { tracks, index -> playQueueResolved(tracks, index) },
                                     )
                                 }
                                 composable(TsfRoutes.STATS) {
@@ -330,6 +341,7 @@ fun TsfApp(
                                         onPlay = ::play,
                                         onBack = { navController.navigateUp() },
                                         shareHost = host,
+                                        playQueue = { tracks, index -> playQueueResolved(tracks, index) },
                                     )
                                 }
                                 composable(TsfRoutes.TASTE) {

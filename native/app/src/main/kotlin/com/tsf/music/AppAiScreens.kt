@@ -73,6 +73,13 @@ fun TsfWireScreen(
     onOpenStats: () -> Unit,
     onOpenPlayer: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
+    playQueue: suspend (List<Track>, Int) -> Int = { tracks, index ->
+        if (tracks.isEmpty()) 0
+        else runtime.audio.controller.playQueue(
+            tracks,
+            index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+        )
+    },
 ) {
     val scope = rememberCoroutineScope()
     var prompt by remember { mutableStateOf("") }
@@ -166,10 +173,7 @@ fun TsfWireScreen(
         onOpenPlayer = onOpenPlayer,
         onToast = { toast.show(it) },
         now = { runtime.now() },
-        playQueue = { tracks, index ->
-            onPlay(tracks, index)
-            tracks.size
-        },
+        playQueue = playQueue,
         isBrainDisabled = { runtime.brainDisabled },
         onMoodJourney = { from: MoodPoint, to: MoodPoint ->
             if (runtime.brainDisabled) {
@@ -191,6 +195,13 @@ fun TsfStatsScreen(
     onPlay: (List<Track>, Int) -> Unit,
     onBack: () -> Unit = {},
     shareHost: PulseShareHost? = null,
+    playQueue: suspend (List<Track>, Int) -> Int = { tracks, index ->
+        if (tracks.isEmpty()) 0
+        else runtime.audio.controller.playQueue(
+            tracks,
+            index.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+        )
+    },
 ) {
     val scope = rememberCoroutineScope()
     val host = remember(runtime, shareHost) {
@@ -302,10 +313,7 @@ fun TsfStatsScreen(
                                 year = statsTimeMachineYear(day.dayStartTs),
                                 isDisabled = { runtime.brainDisabled },
                                 radio = { year -> buildDecadeRadio(runtime.surfaceCtx(), year) },
-                                playQueue = { tracks, index ->
-                                    onPlay(tracks, index)
-                                    tracks.size
-                                },
+                                playQueue = playQueue,
                             )
                             toast.show(message)
                         }
@@ -581,8 +589,10 @@ fun TsfGenreExplorerScreen(
 
             override suspend fun playQueue(rows: List<Track>, startIndex: Int): Int {
                 if (rows.isEmpty()) return 0
-                runtime.audio.controller.playQueue(rows, startIndex.coerceIn(0, rows.size - 1))
-                return rows.size
+                return runtime.audio.controller.playQueue(
+                    rows,
+                    startIndex.coerceIn(0, rows.size - 1),
+                )
             }
         }
     }
